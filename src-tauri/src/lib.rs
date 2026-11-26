@@ -7,9 +7,11 @@
 mod assets;
 mod backup;
 mod bible;
+mod coordinator;
 mod db;
 mod error;
 mod library;
+mod outputs;
 mod workspace;
 
 use std::sync::{Arc, RwLock};
@@ -45,10 +47,12 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
+        .manage(coordinator::Coordinator::default())
         .setup(|app| {
             if let Err(e) = workspace::open_initial(app.handle()) {
                 eprintln!("Failed to open workspace: {e}");
             }
+            outputs::spawn_display_watch(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -88,7 +92,41 @@ pub fn run() {
             backup::backup_create,
             backup::backup_list,
             backup::backup_restore,
+            coordinator::live_state,
+            coordinator::live_frame,
+            coordinator::live_preview,
+            coordinator::live_go,
+            coordinator::live_step,
+            coordinator::live_goto,
+            coordinator::live_mode,
+            coordinator::live_clear_text,
+            coordinator::live_set_logo,
+            coordinator::live_transition,
+            coordinator::live_overlay,
+            coordinator::live_hide_overlays,
+            coordinator::live_media,
+            coordinator::live_countdown,
+            coordinator::live_stage_message,
+            coordinator::live_clear,
+            coordinator::output_ack,
+            outputs::monitors_list,
+            outputs::output_open,
+            outputs::output_close,
+            outputs::output_identify,
         ])
+        .on_window_event(|window, event| {
+            // Closing the control window ends the session: close every output window too.
+            if window.label() == "control" {
+                if let tauri::WindowEvent::CloseRequested { .. } = event {
+                    use tauri::Manager;
+                    for (label, w) in window.app_handle().webview_windows() {
+                        if label != "control" {
+                            let _ = w.destroy();
+                        }
+                    }
+                }
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running Altar Studio");
 }

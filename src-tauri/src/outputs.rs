@@ -1,0 +1,249 @@
+//! Output windows and display assignment (EXT01–EXT06, FR23, FR24, FR29).
+
+use std::time::Duration;
+
+use serde::Serialize;
+use tauri::{
+    AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
+
+use crate::coordinator::{Coordinator, OutputInfo, OutputMode, broadcast};
+use crate::error::{AppError, AppResult};
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorInfo {
+    /// Stable-ish key for this session: name + position. Revalidated at every launch.
+    pub key: String,
+    pub index: usize,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub x: i32,
+    pub y: i32,
+    pub scale_factor: f64,
+    pub is_primary: bool,
+    pub is_control: bool,
+}
+
+fn monitor_key(m: &Monitor) -> String {
+    format!("{}@{},{}", m.name().cloned().unwrap_or_default(), m.position().x, m.position().y)
+}
+
+fn control(app: &AppHandle) -> AppResult<WebviewWindow> {
+    app.get_webview_window("control").ok_or_else(|| AppError::invalid("Control window missing"))
+}
+
+pub fn list_monitors(app: &AppHandle) -> AppResult<Vec<MonitorInfo>> {
+    let ctl = control(app)?;
+    let monitors = ctl.available_monitors()?;
+    let primary = ctl.primary_monitor()?.map(|m| monitor_key(&m));
+    let current = ctl.current_monitor()?.map(|m| monitor_key(&m));
+    Ok(monitors
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let key = monitor_key(m);
+            MonitorInfo {
+                index: i,
+                name: m.name().cloned().unwrap_or_else(|| format!("Display {}", i + 1)),
+                width: m.size().width,
+                height: m.size().height,
+                x: m.position().x,
+                y: m.position().y,
+                scale_factor: m.scale_factor(),
+                is_primary: primary.as_deref() == Some(key.as_str()),
+                is_control: current.as_deref() == Some(key.as_str()),
+                key,
+            }
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub fn monitors_list(app: AppHandle) -> AppResult<Vec<MonitorInfo>> {
+    list_monitors(&app)
+}
+
+fn find_monitor(app: &AppHandle, key: &str) -> AppResult<Monitor> {
+    let ctl = control(app)?;
+    ctl.available_monitors()?
+        .into_iter()
+        .find(|m| monitor_key(m) == key)
+        .ok_or_else(|| AppError::invalid("That display is no longer connected. Choose a display again."))
+}
+
+/// Create (or recreate) an output window on the chosen monitor. The window is created hidden with a
+/// black background, positioned with physical coordinates, made fullscreen and only then shown.
+#[tauri::command]
+pub fn output_open(app: AppHandle, coord: State<Coordinator>, role: String, monitor_key: String) -> AppResult<()> {
+    if role != "audience" && role != "confidence" {
+        return Err(AppError::invalid("Unknown output role"));
+    }
+    let monitor = find_monitor(&app, &monitor_key)?;
+    if let Some(existing) = app.get_webview_window(&role) {
+        let _ = existing.destroy();
+    }
+    let session = uuid::Uuid::new_v4().to_string();
+    let url = format!("index.html?role={role}&session={session}");
+    let title = if role == "audience" { "Altar Studio — Audience" } else { "Altar Studio — Confidence" };
+    let pos: PhysicalPosition<i32> = *monitor.position();
+    let size: PhysicalSize<u32> = *monitor.size();
+
+    let window = WebviewWindowBuilder::new(&app, &role, WebviewUrl::App(url.into()))
+        .title(title)
+        .decorations(false)
+        .resizable(false)
+        .visible(false)
+        .focused(false)
+        .skip_taskbar(true)
+        .background_color(tauri::window::Color(0, 0, 0, 255))
+        .shadow(false)
+        .build()?;
+    // Physical coordinates; never multiply an already-physical position by the scale factor.
+    window.set_position(pos)?;
+    window.set_size(size)?;
+    window.set_fullscreen(true)?;
+    window.show()?;
+    // Keep keyboard focus on the operator control window.
+    if let Ok(ctl) = control(&app) {
+        let _ = ctl.set_focus();
+    }
+
+    let info = OutputInfo {
+        role: role.clone(),
+        session,
+        monitor: monitor_key,
+        monitor_name: monitor.name().cloned().unwrap_or_default(),
+        ack_revision: 0,
+        ack_at: 0,
+    };
+    let mut st = coord.state.lock().map_err(|_| AppError::invalid("lock poisoned"))?;
+    if role == "audience" {
+        st.audience = Some(info);
+    } else {
+        st.confidence = Some(info);
+    }
+    broadcast(&app, &st);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn output_close(app: AppHandle, coord: State<Coordinator>, role: String) -> AppResult<()> {
+    if let Some(w) = app.get_webview_window(&role) {
+        let _ = w.destroy();
+    }
+    let mut st = coord.state.lock().map_err(|_| AppError::invalid("lock poisoned"))?;
+    match role.as_str() {
+        "audience" => st.audience = None,
+        "confidence" => st.confidence = None,
+        _ => {}
+    }
+    broadcast(&app, &st);
+    Ok(())
+}
+
+/// Show a numbered test pattern on every display for a few seconds.
+#[tauri::command]
+pub fn output_identify(app: AppHandle, seconds: Option<u64>) -> AppResult<()> {
+    let ctl = control(&app)?;
+    let monitors = ctl.available_monitors()?;
+    let mut labels = Vec::new();
+    for (i, m) in monitors.iter().enumerate() {
+        let label = format!("identify-{i}");
+        if let Some(w) = app.get_webview_window(&label) {
+            let _ = w.destroy();
+        }
+        let name = m.name().cloned().unwrap_or_default();
+        let url = format!(
+            "index.html?role=identify&n={}&name={}&w={}&h={}",
+            i + 1,
+            urlencode(&name),
+            m.size().width,
+            m.size().height
+        );
+        let w = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
+            .decorations(false)
+            .visible(false)
+            .focused(false)
+            .skip_taskbar(true)
+            .always_on_top(true)
+            .background_color(tauri::window::Color(0, 0, 0, 255))
+            .build()?;
+        w.set_position(*m.position())?;
+        w.set_size(*m.size())?;
+        w.show()?;
+        labels.push(label);
+    }
+    let _ = ctl.set_focus();
+    let secs = seconds.unwrap_or(4).clamp(1, 30);
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(secs));
+        for l in labels {
+            if let Some(w) = app2.get_webview_window(&l) {
+                let _ = w.destroy();
+            }
+        }
+    });
+    Ok(())
+}
+
+fn urlencode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Bounded display check while an output is armed. If the assigned screen disappears the output is
+/// closed (never rerouted onto the control display), pending transitions are cancelled, foreground
+/// media is paused and the operator is warned (EXT06, FR29).
+pub fn spawn_display_watch(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(2000));
+        let coord = app.state::<Coordinator>();
+        let assigned: Vec<(String, String)> = match coord.state.lock() {
+            Ok(st) => [st.audience.as_ref(), st.confidence.as_ref()]
+                .into_iter()
+                .flatten()
+                .map(|o| (o.role.clone(), o.monitor.clone()))
+                .collect(),
+            Err(_) => continue,
+        };
+        if assigned.is_empty() {
+            continue;
+        }
+        let Ok(ctl) = control(&app) else { continue };
+        let Ok(monitors) = ctl.available_monitors() else { continue };
+        let keys: Vec<String> = monitors.iter().map(monitor_key).collect();
+        for (role, key) in assigned {
+            if keys.contains(&key) {
+                continue;
+            }
+            if let Some(w) = app.get_webview_window(&role) {
+                let _ = w.destroy();
+            }
+            if let Ok(mut st) = coord.state.lock() {
+                if role == "audience" {
+                    st.audience = None;
+                    st.transition = None;
+                    if st.media.state == "playing" {
+                        st.media.state = "paused".into();
+                        st.media.nonce += 1;
+                    }
+                    // Reconnection resumes from black until the operator confirms the new route.
+                    st.mode = OutputMode::Black;
+                    st.revision += 1;
+                } else {
+                    st.confidence = None;
+                }
+                broadcast(&app, &st);
+            }
+            let _ = app.emit("output:lost", serde_json::json!({ "role": role, "monitor": key }));
+        }
+    });
+}
