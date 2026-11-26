@@ -130,6 +130,8 @@ pub async fn output_open(app: AppHandle, coord: State<'_, Coordinator>, role: St
         None => builder,
     };
     let window = builder.build()?;
+    // Cameras in the scene must never trigger a permission prompt on the projector.
+    crate::permissions::grant_camera(&window);
     // Physical coordinates; never multiply an already-physical position by the scale factor.
     window.set_position(pos)?;
     window.set_size(size)?;

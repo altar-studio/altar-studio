@@ -9,15 +9,20 @@ import { SimpleSelect } from "@/components/ui/menu";
 import { api, errorMessage } from "@/lib/api";
 import type { FeedData, Resource } from "@/lib/types";
 import { uid } from "@/lib/utils";
-import { listCameras } from "@/render/camera";
+import { isIriun, listCameras } from "@/render/camera";
 import { BackgroundLayer, ScaledCanvas } from "@/render/SlideRenderer";
 import { useWorkspace } from "@/state/workspace";
+import { useUI } from "@/state/ui";
 import { AssetPicker, AssetThumb, EditorShell, Section, Segmented, useDraft } from "./shared";
 
 export function FeedEditor({ id, subtype, onClose }: { id?: string; subtype?: string; onClose: () => void }) {
   const [loaded, setLoaded] = React.useState<Resource<FeedData> | null>(null);
-  const type = (subtype as FeedData["type"]) ?? "local";
-  const { draft, set, reset } = useDraft({ title: type === "local" ? "Camera" : type === "ip" ? "Network camera" : "Phone camera", data: { type, mirror: false, fit: "fill", fallback: { type: "black" } } as FeedData });
+  const iriunMode = subtype === "iriun";
+  const type = iriunMode ? "local" : ((subtype as FeedData["type"]) ?? "local");
+  const { draft, set, reset } = useDraft({
+    title: iriunMode ? "Phone (Iriun)" : type === "local" ? "Camera" : type === "ip" ? "Network camera" : "Phone camera",
+    data: { type, mirror: false, fit: "fill", fallback: { type: "black" } } as FeedData,
+  });
   const [devices, setDevices] = React.useState<MediaDeviceInfo[]>([]);
   const [pick, setPick] = React.useState(false);
   const d = draft.data;
@@ -30,9 +35,23 @@ export function FeedEditor({ id, subtype, onClose }: { id?: string; subtype?: st
       reset({ title: r.title, data: r.data });
     });
   }, [id, reset]);
+  const refreshDevices = React.useCallback(() => {
+    listCameras()
+      .then((list) => {
+        setDevices(list);
+        // Iriun mode: pick the Iriun virtual camera automatically.
+        if (iriunMode && !id) {
+          const iriun = list.find((x) => isIriun(x.label));
+          if (iriun) set((x) => ({ ...x, data: { ...x.data, deviceId: iriun.deviceId, deviceLabel: iriun.label } }));
+        }
+      })
+      .catch(() => setDevices([]));
+  }, [iriunMode, id, set]);
   React.useEffect(() => {
-    if (d.type === "local") listCameras().then(setDevices).catch(() => setDevices([]));
-  }, [d.type]);
+    if (d.type === "local") refreshDevices();
+  }, [d.type, refreshDevices]);
+  const iriunDevice = devices.find((x) => isIriun(x.label));
+  const showIriunHelp = iriunMode || isIriun(d.deviceLabel);
 
   const setData = (patch: Partial<FeedData>) => set((x) => ({ ...x, data: { ...x.data, ...patch } }));
 
@@ -58,13 +77,23 @@ export function FeedEditor({ id, subtype, onClose }: { id?: string; subtype?: st
       open
       wide={false}
       onClose={onClose}
-      title={loaded ? `Edit feed: ${loaded.title}` : d.type === "local" ? "Add a local camera" : d.type === "ip" ? "Add a network camera" : "Pair the phone companion"}
+      title={loaded ? `Edit feed: ${loaded.title}` : iriunMode ? "Add a phone camera (Iriun Webcam)" : d.type === "local" ? "Add a local camera" : d.type === "ip" ? "Add a network camera" : "Pair the phone companion"}
       subtitle="Feeds are video-only. Previewing never sends the camera to the audience."
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
             {d.type === "phone" ? "Close" : "Cancel"}
           </Button>
+          {d.type === "phone" && (
+            <Button
+              onClick={() => {
+                onClose();
+                setTimeout(() => useUI.getState().openEditor({ kind: "feed", subtype: "iriun" }), 0);
+              }}
+            >
+              <Smartphone /> Use Iriun Webcam instead
+            </Button>
+          )}
           {d.type !== "phone" && <Button onClick={() => void save()}>Save feed</Button>}
         </>
       }
@@ -86,7 +115,7 @@ export function FeedEditor({ id, subtype, onClose }: { id?: string; subtype?: st
               <div>
                 <div className="font-semibold text-warning">Not available in this build</div>
                 <p className="mt-1 text-muted-foreground">
-                  The phone sender app and the desktop signaling listener are still in prototype. Until then, phones that appear as a webcam (for example through a USB or virtual-camera app) can be added as a local camera.
+                  The built-in phone sender is still in prototype. Today you can use a phone through Iriun Webcam, which appears on this computer as a camera.
                 </p>
               </div>
             </div>
@@ -99,6 +128,31 @@ export function FeedEditor({ id, subtype, onClose }: { id?: string; subtype?: st
                   <BackgroundLayer bg={{ type: "camera", color: "#000", feed: d, fit: d.fit, dim: 0, loop: false, muted: true, key: "edit" }} mode="preview" />
                 </ScaledCanvas>
               </div>
+              {showIriunHelp && (
+                <div className="mt-3 flex flex-col gap-2 rounded-md border border-hairline bg-panel-sunken p-3 text-[12px]">
+                  <div className="flex items-center gap-2 font-semibold">
+                    <Smartphone className="size-4 text-[#8fadff]" /> Iriun Webcam
+                    {iriunDevice ? (
+                      <span className="ml-auto rounded bg-success/15 px-1.5 py-px text-[10.5px] font-semibold text-success">Driver found</span>
+                    ) : (
+                      <span className="ml-auto rounded bg-warning/15 px-1.5 py-px text-[10.5px] font-semibold text-warning">Not detected</span>
+                    )}
+                  </div>
+                  <ol className="list-decimal space-y-0.5 pl-4 text-muted-foreground">
+                    <li>Install Iriun Webcam on this computer and open it.</li>
+                    <li>Open the Iriun app on the phone, on the same Wi-Fi network (or connect by USB).</li>
+                    <li>The preview here shows the phone camera once the Iriun PC app says “Connected”.</li>
+                  </ol>
+                  <p className="text-muted-foreground">
+                    Set resolution in the Iriun PC app (1080p recommended). Keep the phone app in the foreground and the screen on. Only video is used — Iriun’s microphone is never opened.
+                  </p>
+                  {!iriunDevice && (
+                    <Button size="xs" variant="secondary" className="self-start" onClick={refreshDevices}>
+                      Search again
+                    </Button>
+                  )}
+                </div>
+              )}
               {d.type === "ip" && (
                 <div className="mt-3 flex items-start gap-2 rounded-md bg-panel-sunken p-3 text-[12px] text-muted-foreground">
                   <ShieldAlert className="mt-0.5 size-4 shrink-0 text-warning" />
@@ -122,7 +176,32 @@ export function FeedEditor({ id, subtype, onClose }: { id?: string; subtype?: st
                     />
                   </Field>
                 )}
-                {d.type === "ip" && (
+                {showIriunHelp && (
+                <div className="mt-3 flex flex-col gap-2 rounded-md border border-hairline bg-panel-sunken p-3 text-[12px]">
+                  <div className="flex items-center gap-2 font-semibold">
+                    <Smartphone className="size-4 text-[#8fadff]" /> Iriun Webcam
+                    {iriunDevice ? (
+                      <span className="ml-auto rounded bg-success/15 px-1.5 py-px text-[10.5px] font-semibold text-success">Driver found</span>
+                    ) : (
+                      <span className="ml-auto rounded bg-warning/15 px-1.5 py-px text-[10.5px] font-semibold text-warning">Not detected</span>
+                    )}
+                  </div>
+                  <ol className="list-decimal space-y-0.5 pl-4 text-muted-foreground">
+                    <li>Install Iriun Webcam on this computer and open it.</li>
+                    <li>Open the Iriun app on the phone, on the same Wi-Fi network (or connect by USB).</li>
+                    <li>The preview here shows the phone camera once the Iriun PC app says “Connected”.</li>
+                  </ol>
+                  <p className="text-muted-foreground">
+                    Set resolution in the Iriun PC app (1080p recommended). Keep the phone app in the foreground and the screen on. Only video is used — Iriun’s microphone is never opened.
+                  </p>
+                  {!iriunDevice && (
+                    <Button size="xs" variant="secondary" className="self-start" onClick={refreshDevices}>
+                      Search again
+                    </Button>
+                  )}
+                </div>
+              )}
+              {d.type === "ip" && (
                   <Field label="RTSP address" hint="Do not include a password in the address.">
                     <Input value={d.url ?? ""} onChange={(e) => setData({ url: e.target.value })} placeholder="rtsp://192.168.1.20:554/stream1" className="font-mono text-[12px]" />
                   </Field>
