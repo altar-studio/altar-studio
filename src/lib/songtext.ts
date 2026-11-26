@@ -99,16 +99,28 @@ export function parseSongText(text: string, filename = ""): ParsedSong {
   };
 
   const body = lines.slice(i);
-  const hasHeaders = body.some((l) => HEADER_RE.test(l));
+  // Abbreviations (V1, C, B…) only count as headers with brackets or a colon, so a lyric line
+  // that happens to be a single letter is never swallowed.
+  const headerOf = (l: string) => {
+    const h = l.match(HEADER_RE);
+    if (!h) return null;
+    const marked = /[[\]:]/.test(l);
+    return h[1].length <= 2 && !marked ? null : h;
+  };
+  const hasHeaders = body.some((l) => headerOf(l));
   const numberedVerse = /^\s*(\d{1,2})[.)]\s+(.*)$/;
+  let prevBlank = true;
   for (const raw of body) {
     const l = raw.replace(/\s+$/, "");
-    const h = l.match(HEADER_RE);
+    const h = headerOf(l);
     if (h) {
       newSection(h[1], h[2] ? Number(h[2]) : undefined);
+      prevBlank = false;
       continue;
     }
-    const nv = !hasHeaders ? l.match(numberedVerse) : null;
+    // "1. First line" after a blank line starts verse 1 (hymn numbering), with or without labels.
+    const nv = prevBlank ? l.match(numberedVerse) : null;
+    prevBlank = !l.trim();
     if (nv) {
       newSection("verse", Number(nv[1]));
       cur!.lines.push(nv[2]);
