@@ -1,5 +1,6 @@
 /* Sample content made from original or public-domain material (spec "Navigation and first run"). */
 import { api } from "./api";
+import { BUNDLED_KJV_ID, installBundledKjv } from "./bundledBible";
 import { itemFromResource, newGroup, noteItem, scriptureItem } from "./items";
 import { buildSearchText, songSubtitle } from "./search";
 import type { BreakerData, LowerThirdData, PresentationData, Resource, SongData, ThemeData } from "./types";
@@ -44,10 +45,7 @@ async function makeLogoPng(): Promise<Uint8Array> {
 }
 
 export async function installSampleContent(opts: { bible: boolean }) {
-  if (opts.bible) {
-    const json = (await import("@/assets/sample/kjv-sample.json?raw")).default;
-    await api.bibleInstallJson(json);
-  }
+  if (opts.bible) await installBundledKjv();
   await document.fonts.ready;
   const logo = await api.assetImportBytes("altar-sample-logo.png", await makeLogoPng());
 
@@ -177,7 +175,7 @@ export async function installSampleContent(opts: { bible: boolean }) {
   await api.settingsSet("app", {
     ...(settings ?? {}),
     defaultThemes: { song: themes[0].id, scripture: themes[1].id, presentation: themes[2].id },
-    defaultTranslation: opts.bible ? "kjv-sample" : undefined,
+    defaultTranslation: opts.bible ? BUNDLED_KJV_ID : undefined,
     church: { name: "Sample Church", logoHash: logo.hash, logoBreakerId: breakers[0].id, transitionBreakerId: breakers[1].id, transitionMs: 1500 },
   });
 
@@ -186,16 +184,16 @@ export async function installSampleContent(opts: { bible: boolean }) {
   items.push(itemFromResource(byTitle("Welcome"))!);
   const ctw = newGroup("CTW", [itemFromResource(byTitle("Call to Worship"))!]);
   if (opts.bible) {
-    const pack = (await api.bibleList()).find((b) => b.id === "kjv-sample");
+    const pack = (await api.bibleList()).find((b) => b.id === BUNDLED_KJV_ID);
     if (pack) {
-      const p1 = await api.biblePassage("kjv-sample", "PSA", 100, 1, 5);
+      const p1 = await api.biblePassage(BUNDLED_KJV_ID, "PSA", 100, 1, 5);
       ctw.children.push({
-        ...scriptureItem({ translation: "kjv-sample", translationName: pack.name, book: "PSA", bookName: "Psalms", chapter: 100, start: 1, end: 5, verses: p1.map((v) => ({ verse: v.verse, text: v.text })), attribution: "KJV" }),
+        ...scriptureItem({ translation: BUNDLED_KJV_ID, translationName: pack.name, book: "PSA", bookName: "Psalms", chapter: 100, start: 1, end: 5, verses: p1.map((v) => ({ verse: v.verse, text: v.text })), attribution: "KJV" }),
         title: "FIRST SCRIPTURAL READING — Psalm 100",
       });
-      const p2 = await api.biblePassage("kjv-sample", "JHN", 3, 16, 17);
+      const p2 = await api.biblePassage(BUNDLED_KJV_ID, "JHN", 3, 16, 17);
       ctw.children.push({
-        ...scriptureItem({ translation: "kjv-sample", translationName: pack.name, book: "JHN", bookName: "John", chapter: 3, start: 16, end: 17, verses: p2.map((v) => ({ verse: v.verse, text: v.text })), attribution: "KJV" }),
+        ...scriptureItem({ translation: BUNDLED_KJV_ID, translationName: pack.name, book: "JHN", bookName: "John", chapter: 3, start: 16, end: 17, verses: p2.map((v) => ({ verse: v.verse, text: v.text })), attribution: "KJV" }),
         title: "SECOND SCRIPTURAL READING — John 3:16-17",
       });
     }

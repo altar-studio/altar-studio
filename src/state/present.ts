@@ -4,7 +4,7 @@ import { create } from "zustand";
 import { toast } from "sonner";
 import { api, errorMessage, listen } from "@/lib/api";
 import { contentHash, findNode, flattenItems } from "@/lib/items";
-import type { LiveState, LiveTarget, RenderSlide, ScheduleGroup, ScheduleItem, ScheduleNode } from "@/lib/types";
+import type { FxSettings, LiveState, LiveTarget, RenderSlide, ScheduleGroup, ScheduleItem, ScheduleNode } from "@/lib/types";
 import { uid } from "@/lib/utils";
 import { breakerSlide, buildItemSlides, isRenderable } from "@/render/layout";
 import { useService } from "./service";
@@ -257,11 +257,15 @@ export const usePresent = create<PresentStore>((set, get) => ({
       get().flash(`Not ready: ${slide.notReadyReason ?? "content is not ready"}`, "error");
       return false;
     }
-    const transition = opts?.skipTransition ? null : resolveTransition(t, get().live);
+    // Every slide carries the effect used when Live arrives at this item (FX01).
+    const fx = resolveFx(t);
+    const pinned: LiveTarget = { ...t, slides: t.slides.map((s) => ({ ...s, fx })) };
+    const breaker = opts?.skipTransition ? null : resolveTransition(pinned, get().live);
+    const transition = breaker ? { ...breaker, slide: { ...breaker.slide, fx } } : null;
     try {
-      await api.liveGo(uid(), t, transition);
+      await api.liveGo(uid(), pinned, transition);
       // Keep Preview in step with what was committed.
-      void api.livePreview(t).catch(() => {});
+      void api.livePreview(pinned).catch(() => {});
       get().flash(transition ? `Live after ${transition.durationMs} ms transition` : "Live", "live");
       return true;
     } catch (e) {
@@ -338,6 +342,14 @@ export const usePresent = create<PresentStore>((set, get) => ({
 
   flash: (message, kind) => set({ ack: { message, kind, at: Date.now() } }),
 }));
+
+/** Visual effect into an item: the item's own setting, else its group's, else the app default. */
+function resolveFx(target: LiveTarget): FxSettings {
+  const ws = useWorkspace.getState();
+  const svc = useService.getState().current;
+  const entry = svc ? flattenItems(svc.data.items).find((f) => f.item.id === target.itemId) : undefined;
+  return entry?.item.fx ?? entry?.group?.fx ?? ws.settings.itemTransition ?? { type: "cut", durationMs: 0 };
+}
 
 /** Resolve whether a timed transition breaker applies to this Go Live (BRK02, BRK04). */
 function resolveTransition(target: LiveTarget, live: LiveState | null): { slide: RenderSlide; durationMs: number } | null {

@@ -29,6 +29,7 @@ import {
   Presentation,
   RefreshCw,
   ScrollText,
+  Sparkles,
   StickyNote,
   Timer,
   Trash2,
@@ -47,6 +48,9 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
   ContextMenuTrigger,
   DropdownMenu,
   DropdownMenuContent,
@@ -55,8 +59,10 @@ import {
 } from "@/components/ui/menu";
 import { api, errorMessage } from "@/lib/api";
 import { KIND_LABEL, findNode, newGroup, noteItem } from "@/lib/items";
-import type { ItemKind, ScheduleGroup, ScheduleItem, ScheduleNode } from "@/lib/types";
+import type { FxType, ItemKind, ScheduleGroup, ScheduleItem, ScheduleNode } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { FX_OPTIONS } from "@/render/fx";
+import { useWorkspace } from "@/state/workspace";
 import { usePresent } from "@/state/present";
 import { useService } from "@/state/service";
 import { useUI } from "@/state/ui";
@@ -489,6 +495,30 @@ function Row({
         >
           <Timer /> {transitionOn ? "Remove timed transition" : "Add timed transition"}
         </ContextMenuItem>
+        <ContextMenuSub>
+          <ContextMenuSubTrigger>
+            <Sparkles /> Transition effect
+          </ContextMenuSubTrigger>
+          <ContextMenuSubContent>
+            {[{ value: "__default", label: isGroup ? "App default" : "Group / app default" }, ...FX_OPTIONS].map((o) => {
+              const cur = isGroup ? (n as ScheduleGroup).fx : item?.fx;
+              const selected = o.value === "__default" ? !cur : cur?.type === o.value;
+              return (
+                <ContextMenuItem
+                  key={o.value}
+                  onSelect={() => {
+                    const ms = useWorkspace.getState().settings.itemTransition?.durationMs ?? 500;
+                    const fx = o.value === "__default" ? undefined : { type: o.value as FxType, durationMs: cur?.durationMs ?? ms, betweenSlides: cur?.betweenSlides };
+                    if (isGroup) useService.getState().updateGroup(row.id, { fx });
+                    else useService.getState().updateItem(row.id, { fx });
+                  }}
+                >
+                  <span className="w-3.5">{selected ? "✓" : ""}</span> {o.label}
+                </ContextMenuItem>
+              );
+            })}
+          </ContextMenuSubContent>
+        </ContextMenuSub>
         <ContextMenuSeparator />
         <ContextMenuItem variant="destructive" onSelect={() => useService.getState().removeNode(row.id)} shortcut="Del">
           <Trash2 /> Remove

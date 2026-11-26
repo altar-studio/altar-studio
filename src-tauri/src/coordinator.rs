@@ -290,13 +290,21 @@ pub async fn live_go(
     }
     // Any newer live command cancels a pending transition.
     st.cancel_transition();
+    // Go Live replaces whatever is on air: Black/Logo, Clear Text and hidden overlays are reset.
     st.mode = OutputMode::Content;
+    st.clear_text = false;
+    st.hide_overlays = false;
     st.message = None;
     let service = target.service_id.clone();
 
     // Lower-third cues hide when leaving their item unless marked keepVisible.
     let leaving_item = st.live.as_ref().map(|l| l.item_id != target.item_id).unwrap_or(true);
     if leaving_item {
+        // A stopped or paused video must not keep the next item's media from playing.
+        if st.media.state != "playing" {
+            st.media.state = "playing".into();
+            st.media.nonce += 1;
+        }
         let new_item = target.item_id.clone();
         st.overlays.retain(|o| {
             o.get("keepVisible").and_then(|v| v.as_bool()) == Some(true)

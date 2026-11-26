@@ -79,7 +79,7 @@ export function DocumentImportDialog() {
     cancel.current = { cancelled: false };
     setBusy("Reading document…");
     try {
-      const ex = await extractDocument(path, cancel.current, (p) => setBusy(`Reading PDF… ${p}%`));
+      const ex = await extractDocument(path, cancel.current, (p) => setBusy(`Reading PDF… ${p}%`), { lyrics: target === "song" || target === "hymn" });
       setDoc(ex);
       setBlocks(proposeRoles(ex.blocks, target));
     } catch (e) {

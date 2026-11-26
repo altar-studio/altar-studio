@@ -9,6 +9,11 @@ import type {
   DeckData,
   EditableSlide,
   FeedData,
+  LowerThirdBand,
+  PresentationLayout,
+  SlideObject,
+  SlideRegion,
+  VAlign,
   ItemKind,
   Margins,
   MediaSnapshot,
@@ -23,7 +28,7 @@ import type {
   TextStyle,
   ThemeData,
 } from "@/lib/types";
-import { defaultTheme, textStyle } from "./defaults";
+import { defaultLowerThirdBand, defaultTheme, textStyle } from "./defaults";
 
 export interface LayoutContext {
   canvas: { w: number; h: number };
@@ -328,43 +333,120 @@ function scriptureSlides(item: ScheduleItem, snap: ScriptureSnapshot, lc: Layout
 
 /* ---------------- Presentations: prayers, sermons, slides (FR12) ---------------- */
 
+/** A region in percent of the content area, as canvas pixels. */
+function regionBox(r: SlideRegion, canvas: { w: number; h: number }, area?: { x: number; y: number; w: number; h: number }) {
+  const a = area ?? { x: 0, y: 0, w: canvas.w, h: canvas.h };
+  const c = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  const x = c(r.x, 0, 95);
+  const y = c(r.y, 0, 95);
+  const w = c(r.w, 5, 100 - x);
+  const h = c(r.h, 5, 100 - y);
+  return { x: a.x + (a.w * x) / 100, y: a.y + (a.h * y) / 100, w: (a.w * w) / 100, h: (a.h * h) / 100 };
+}
+
+function presentationParagraphs(es: EditableSlide) {
+  const paragraphs: string[] = [];
+  if (es.body?.trim()) paragraphs.push(...es.body.split(/\r?\n/));
+  if (es.response?.trim()) paragraphs.push("", ...es.response.split(/\r?\n/).map((l) => `» ${l}`));
+  return paragraphs;
+}
+
+const blockHeight = (t: RenderText) => t.lines.length * t.fontSize * t.style.lineHeight;
+
+/** Full-screen slide text, inside the theme margins or a custom text area (FR12, positioning). */
+function layoutFullText(s: RenderSlide, es: EditableSlide, theme: ThemeData, pl: PresentationLayout | undefined, box: { x: number; y: number; w: number; h: number }, minFont: number) {
+  const bodyStyle = { ...theme.text, ...(pl?.align ? { align: pl.align } : {}), ...(es.style ?? {}) } as TextStyle;
+  const title = es.kind === "title";
+  // Title slides centre by default; other slides read from the top unless positioned otherwise.
+  const valign: VAlign = pl?.valign ?? (title ? "middle" : "top");
+  const footerH = es.reference ? theme.footer.fontSize * 1.7 : 0;
+  const inner = { ...box, h: box.h - footerH };
+  const paragraphs = presentationParagraphs(es);
+  if (es.heading?.trim()) {
+    const hs = {
+      ...theme.heading,
+      align: pl?.headingAlign ?? (title ? "center" : theme.heading.align),
+      valign: title && !paragraphs.length ? valign : "top",
+    } as TextStyle;
+    const hBox = title && !paragraphs.length ? { ...inner } : { x: inner.x, y: inner.y, w: inner.w, h: inner.h * (title ? 0.5 : 0.3) };
+    s.heading = makeText([es.heading], hs, hBox, minFont);
+  }
+  const headingUsed = s.heading && !(title && !paragraphs.length) ? blockHeight(s.heading) + 24 : 0;
+  if (paragraphs.length) {
+    const tb = { x: inner.x, y: inner.y + headingUsed, w: inner.w, h: inner.h - headingUsed };
+    s.text = makeText(paragraphs, { ...bodyStyle, valign: s.heading ? "top" : valign }, tb, minFont);
+    if (s.text.overflow) s.warnings.push("Text exceeds the safe area");
+  }
+  // Middle/bottom alignment moves heading and body together as one block.
+  if (s.heading && s.text && valign !== "top") {
+    const total = headingUsed + blockHeight(s.text);
+    const shift = Math.max(0, (inner.h - total) * (valign === "middle" ? 0.5 : 1));
+    s.heading.box = { ...s.heading.box, y: inner.y + shift, h: blockHeight(s.heading) + 1 };
+    s.text.box = { ...s.text.box, y: inner.y + shift + headingUsed, h: Math.max(blockHeight(s.text) + 1, s.text.box.h - shift) };
+  }
+  if (es.reference) {
+    s.footer = { text: es.reference, fontSize: theme.footer.fontSize, color: theme.footer.color, align: theme.footer.align, box: { x: box.x, y: box.y + box.h - footerH, w: box.w, h: footerH } };
+  }
+}
+
+/** Lower-third slide: a text band over the slide background (often a camera feed). */
+function layoutLowerThird(s: RenderSlide, es: EditableSlide, theme: ThemeData, band: LowerThirdBand, lc: LayoutContext, area?: { x: number; y: number; w: number; h: number }) {
+  const cw = lc.canvas.w;
+  const ch = lc.canvas.h;
+  const A = area ?? { x: 0, y: 0, w: cw, h: ch };
+  const bh = (ch * band.height) / 100;
+  const bx = A.x + (A.w * band.inset) / 100;
+  const bw = A.w - (2 * A.w * band.inset) / 100;
+  const by = band.position === "bottom" ? A.y + A.h - bh - (ch * band.offset) / 100 : A.y + (ch * band.offset) / 100;
+  const pct = (v: number, t: number) => (v / t) * 100;
+  const accentW = band.accent ? Math.max(8, cw * 0.005) : 0;
+  const bandObjects: SlideObject[] = [{ id: "lt-band", type: "rect", x: pct(bx, cw), y: pct(by, ch), w: pct(bw, cw), h: pct(bh, ch), fill: band.fill, opacity: band.opacity, radius: band.radius }];
+  if (band.accent) bandObjects.push({ id: "lt-accent", type: "rect", x: pct(bx, cw), y: pct(by, ch), w: pct(accentW, cw), h: pct(bh, ch), fill: band.accent, radius: Math.min(band.radius, 4) });
+  s.objects = [...bandObjects, ...(s.objects ?? [])];
+
+  const padY = Math.max(14, bh * 0.12);
+  const padX = Math.max(24, bw * 0.025);
+  const inner = { x: bx + accentW + padX, y: by + padY, w: bw - accentW - 2 * padX, h: bh - 2 * padY };
+  const floor = Math.max(22, Math.round(band.fontSize * 0.55));
+  const paragraphs = presentationParagraphs(es);
+  const refSize = Math.round(Math.max(20, band.headingSize * 0.8));
+  const footerH = es.reference ? refSize * 1.4 : 0;
+  const body = { ...theme.text, fontSize: band.fontSize, align: band.align, valign: "middle", ...(es.style ?? {}), lineHeight: Math.min(theme.text.lineHeight, 1.25) } as TextStyle;
+
+  if (es.kind === "title" || !paragraphs.length) {
+    // Title / heading-only slide: the heading fills the band.
+    const text = es.heading?.trim() || paragraphs.join(" ");
+    if (text) s.heading = makeText([text], { ...theme.heading, fontSize: Math.round(band.fontSize * 1.15), align: band.align, valign: "middle", lineHeight: 1.15 } as TextStyle, { ...inner, h: inner.h - footerH }, floor);
+  } else {
+    let top = inner.y;
+    if (band.showHeading && es.heading?.trim() && es.kind !== "prayer") {
+      const hs = { ...theme.heading, fontSize: band.headingSize, align: band.align, valign: "top", lineHeight: 1.15, uppercase: theme.heading.uppercase } as TextStyle;
+      s.heading = makeText([es.heading.replace(/\n/g, " ")], hs, { x: inner.x, y: top, w: inner.w, h: band.headingSize * 1.3 }, Math.min(floor, band.headingSize));
+      top += blockHeight(s.heading) + Math.max(6, band.headingSize * 0.2);
+    }
+    s.text = makeText(paragraphs, body, { x: inner.x, y: top, w: inner.w, h: inner.y + inner.h - top - footerH }, floor);
+    if (s.text.overflow) s.warnings.push("Text is too long for the lower third — split the slide or make the band taller");
+  }
+  if (es.reference) {
+    s.footer = { text: es.reference, fontSize: refSize, color: theme.footer.color, align: band.align === "left" ? "right" : band.align, box: { x: inner.x, y: inner.y + inner.h - footerH, w: inner.w, h: footerH } };
+  }
+}
+
 function presentationSlides(item: ScheduleItem, pres: PresentationData, lc: LayoutContext): RenderSlide[] {
   const theme = themeFor("presentation", item.themeId ?? pres.themeId, lc);
+  const pl = pres.layout;
   return pres.slides.map((es: EditableSlide, i) => {
     const bg = resolveBackground(es.background ?? item.background ?? pres.background ?? theme.background, lc);
     const s = baseSlide(item, lc, `${item.id}:${es.id}`, (es.heading?.trim() || es.body?.trim().split(" ").slice(0, 4).join(" ") || `Slide ${i + 1}`).slice(0, 28), bg);
     const area = applySplit(s, item.layout, bg, lc);
-    const box = marginsBox(theme.margins, lc.canvas, area);
     const minFont = Math.max(30, Math.min(theme.minFontSize, lc.minFontSize));
-    const bodyStyle = { ...theme.text, ...(es.style ?? {}) } as TextStyle;
-    let y = box.y;
-    if (es.heading?.trim()) {
-      const centered = es.kind === "title";
-      const hs = { ...theme.heading, align: centered ? "center" : theme.heading.align, valign: centered ? "middle" : "top" } as TextStyle;
-      const hBox = centered ? { ...box } : { x: box.x, y, w: box.w, h: box.h * 0.3 };
-      s.heading = makeText([es.heading], hs, hBox, minFont);
-      if (!centered) y += s.heading.lines.length * s.heading.fontSize * hs.lineHeight + 24;
+    if (es.objects?.length) s.objects = es.objects.map((o) => ({ ...o, src: o.assetHash ? assetUrl(lc.asset(o.assetHash)?.path) : undefined }));
+    if (pl?.mode === "lowerthird") layoutLowerThird(s, es, theme, defaultLowerThirdBand(pl.lowerThird), lc, area);
+    else {
+      const region = es.region ?? pl?.region;
+      layoutFullText(s, es, theme, pl, region ? regionBox(region, lc.canvas, area) : marginsBox(theme.margins, lc.canvas, area), minFont);
     }
-    const paragraphs: string[] = [];
-    if (es.body?.trim()) paragraphs.push(...es.body.split(/\r?\n/));
-    if (es.response?.trim()) paragraphs.push("", ...es.response.split(/\r?\n/).map((l) => `» ${l}`));
-    const footerH = es.reference ? theme.footer.fontSize * 1.7 : 0;
-    if (paragraphs.length) {
-      const tb = { x: box.x, y, w: box.w, h: box.y + box.h - y - footerH };
-      s.text = makeText(paragraphs, bodyStyle, tb, minFont);
-      if (s.text.overflow) s.warnings.push("Text exceeds the safe area");
-    }
-    if (es.reference) {
-      s.footer = {
-        text: es.reference,
-        fontSize: theme.footer.fontSize,
-        color: theme.footer.color,
-        align: theme.footer.align,
-        box: { x: box.x, y: box.y + box.h - footerH, w: box.w, h: footerH },
-      };
-    }
-    if (es.objects?.length) {
-      s.objects = es.objects.map((o) => ({ ...o, src: o.assetHash ? assetUrl(lc.asset(o.assetHash)?.path) : undefined }));
+    if (s.objects?.length) {
       if (s.objects.some((o) => o.type === "image" && !o.src)) {
         s.ready = false;
         s.notReadyReason = "An image on this slide is missing";

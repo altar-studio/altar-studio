@@ -5,12 +5,12 @@ import { ArrowDown, ArrowUp, BringToFront, Copy, Image as ImageIcon, Plus, SendT
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
-import { Field, ScrollArea, Slider } from "@/components/ui/misc";
+import { Field, Label, ScrollArea, Slider, Switch } from "@/components/ui/misc";
 import { SimpleSelect } from "@/components/ui/menu";
 import { Tip } from "@/components/ui/overlay";
 import { api, errorMessage } from "@/lib/api";
 import { buildSearchText } from "@/lib/search";
-import type { EditableSlide, PresentationData, PresentationSubtype, Resource, ScheduleItem, SlideObject } from "@/lib/types";
+import type { EditableSlide, PresentationData, PresentationSubtype, Resource, ScheduleItem, SlideObject, SlideRegion } from "@/lib/types";
 import { cn, uid } from "@/lib/utils";
 import { buildItemSlides } from "@/render/layout";
 import { SlideView } from "@/render/SlideRenderer";
@@ -18,6 +18,7 @@ import { useWorkspace } from "@/state/workspace";
 import { notifyLibraryChanged } from "../resources/SongsPanel";
 import { AssetPicker, BackgroundPicker, ColorInput, EditorShell, Section, useDraft } from "./shared";
 import { ThemeSelect } from "./SongEditor";
+import { PresentationLayoutSection, REGION_PRESETS, RegionFields } from "./PresentationLayoutControls";
 
 export interface Draft {
   title: string;
@@ -115,6 +116,14 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
   };
 
   const obj = active?.objects?.find((o) => o.id === selObj);
+  const fullLayout = (d.layout?.mode ?? "full") === "full";
+  // The dashed text-area box edits the slide's own position when it has one, else the presentation's.
+  const region = fullLayout ? (active?.region ?? d.layout?.region) : undefined;
+  const setRegion = (r: SlideRegion, merge: boolean) => {
+    if (!active) return;
+    if (active.region) setSlide(active.id, { region: r }, merge);
+    else setData({ layout: { ...(d.layout ?? { mode: "full" }), region: r } }, merge);
+  };
   const label = d.subtype === "prayer" ? "prayer" : d.subtype === "sermon" ? "message" : "slides";
 
   return (
@@ -213,7 +222,7 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
           </div>
           <div className="flex min-h-0 flex-1 items-center justify-center p-5">
             {slides[activeIndex] && (
-              <ObjectCanvas slide={slides[activeIndex]} objects={active?.objects ?? []} selected={selObj} onSelect={setSelObj} onChange={(oid, patch, merge) => setObj(oid, patch, merge)} />
+              <ObjectCanvas slide={slides[activeIndex]} objects={active?.objects ?? []} selected={selObj} onSelect={setSelObj} onChange={(oid, patch, merge) => setObj(oid, patch, merge)} region={region} onRegionChange={setRegion} />
             )}
           </div>
         </div>
@@ -229,7 +238,11 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
               </Field>
             )}
             <ThemeSelect value={d.themeId} onChange={(v) => setData({ themeId: v })} kind="presentation" />
+            <Field label="Background (all slides)" hint="Overrides the theme. Slides can still set their own.">
+              <BackgroundPicker value={d.background} onChange={(b) => setData({ background: b })} allowNone allowCamera />
+            </Field>
           </Section>
+          <PresentationLayoutSection value={d.layout} onChange={(l, merge) => setData({ layout: l }, merge)} />
           {active && (
             <Section title={`Slide ${activeIndex + 1}`}>
               <Field label="Slide type">
@@ -251,6 +264,18 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
               <Field label="Reference" hint={active.kind === "scripture" ? "Quoted text is shown as written; it is not replaced from a Bible pack." : undefined}>
                 <Input value={active.reference ?? ""} onChange={(e) => setSlide(active.id, { reference: e.target.value })} placeholder="e.g. Psalm 95:6" />
               </Field>
+              {fullLayout && (
+                <Field label="Text position">
+                  <Label className="gap-2">
+                    <Switch
+                      checked={!!active.region}
+                      onCheckedChange={(on) => setSlide(active.id, { region: on ? (d.layout?.region ?? REGION_PRESETS[1].region) : undefined }, false)}
+                    />
+                    Custom position for this slide
+                  </Label>
+                  {active.region && <RegionFields value={active.region} allowTheme={false} onChange={(r, merge) => setSlide(active.id, { region: r }, merge ?? false)} />}
+                </Field>
+              )}
               <Field label="Private notes (never projected)">
                 <Textarea value={active.notes ?? ""} onChange={(e) => setSlide(active.id, { notes: e.target.value })} className="min-h-14 border-warning/30" />
               </Field>
@@ -359,12 +384,16 @@ function ObjectCanvas({
   selected,
   onSelect,
   onChange,
+  region,
+  onRegionChange,
 }: {
   slide: import("@/lib/types").RenderSlide;
   objects: SlideObject[];
   selected: string | null;
   onSelect: (id: string | null) => void;
   onChange: (id: string, patch: Partial<SlideObject>, merge?: boolean) => void;
+  region?: SlideRegion;
+  onRegionChange?: (r: SlideRegion, merge: boolean) => void;
 }) {
   const ref = React.useRef<HTMLDivElement>(null);
   const start = (e: React.PointerEvent, o: SlideObject, mode: "move" | "resize") => {
@@ -390,11 +419,48 @@ function ObjectCanvas({
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
   };
+  const startRegion = (e: React.PointerEvent, r: SlideRegion, mode: "move" | "resize") => {
+    e.stopPropagation();
+    e.preventDefault();
+    onSelect(null);
+    const rect = ref.current!.getBoundingClientRect();
+    const sx = e.clientX;
+    const sy = e.clientY;
+    let first = true;
+    const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+    const onMove = (ev: PointerEvent) => {
+      const dx = ((ev.clientX - sx) / rect.width) * 100;
+      const dy = ((ev.clientY - sy) / rect.height) * 100;
+      const next =
+        mode === "move"
+          ? { ...r, x: round(clamp(r.x + dx, 0, 100 - r.w)), y: round(clamp(r.y + dy, 0, 100 - r.h)) }
+          : { ...r, w: round(clamp(r.w + dx, 8, 100 - r.x)), h: round(clamp(r.h + dy, 8, 100 - r.y)) };
+      onRegionChange?.(next, !first);
+      first = false;
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
   return (
     <div ref={ref} className="relative aspect-video w-full max-w-[900px] overflow-hidden rounded-lg shadow-2xl shadow-black/50" onPointerDown={() => onSelect(null)}>
       <SlideView slide={slide} mode="preview" className="absolute inset-0" showOverflow />
       {/* Safe-area guide */}
       <div className="pointer-events-none absolute inset-[5%] rounded border border-dashed border-white/15" />
+      {region && onRegionChange && (
+        <div
+          onPointerDown={(e) => startRegion(e, region, "move")}
+          className="absolute cursor-move rounded border-2 border-dashed border-[#e9c46a]/80 bg-[#e9c46a]/5 hover:bg-[#e9c46a]/10"
+          style={{ left: `${region.x}%`, top: `${region.y}%`, width: `${region.w}%`, height: `${region.h}%` }}
+          title="Text area — drag to move, corner to resize"
+        >
+          <span className="pointer-events-none absolute top-1 left-1 rounded bg-[#e9c46a] px-1 text-[9.5px] font-bold text-black uppercase">Text area</span>
+          <div onPointerDown={(e) => startRegion(e, region, "resize")} className="absolute -right-1.5 -bottom-1.5 size-3 cursor-se-resize rounded-sm border border-white bg-[#e9c46a]" />
+        </div>
+      )}
       {objects.map((o) => (
         <div
           key={o.id}

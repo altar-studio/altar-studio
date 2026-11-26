@@ -5,6 +5,7 @@ import type { FeedData, LowerThirdData, OverlayCue, RenderSlide, RenderText, Res
 import { assetUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { acquireCamera, releaseCamera } from "./camera";
+import { KeyedVideo } from "./keyer";
 
 export type RenderMode = "thumb" | "preview" | "live" | "audience";
 
@@ -496,7 +497,8 @@ export function LowerThirdLayer({
     <div className="pointer-events-none absolute inset-0" style={style}>
       <div className="absolute top-0 left-0 origin-top-left" style={{ width: 1920, height: 1080, transform: `scale(${sx}, ${canvas.h / 1080})` }}>
         {d.source === "imported" && d.imported && (
-          <ImportedOverlay imp={d.imported} mode={mode} />
+          // Remounting on a new cue nonce restarts the animation on Show/Retrigger.
+          <ImportedOverlay key={cue.nonce ?? 0} imp={d.imported} mode={mode} />
         )}
         {d.elements.map((el) => {
           if (el.type === "text" && clearText) return null;
@@ -546,13 +548,34 @@ export function LowerThirdLayer({
 
 function ImportedOverlay({ imp, mode }: { imp: NonNullable<LowerThirdData["imported"]>; mode: RenderMode }) {
   const [asset, setAsset] = React.useState<{ src?: string; kind?: string }>({});
+  const [ended, setEnded] = React.useState(false);
   React.useEffect(() => {
     import("@/lib/api").then(({ api }) => api.assetGet(imp.assetHash).then((a) => setAsset({ src: assetUrl(a?.path), kind: a?.kind })));
   }, [imp.assetHash]);
+  React.useEffect(() => setEnded(false), [imp.assetHash, imp.loop, imp.end]);
   if (!asset.src) return null;
-  const st: React.CSSProperties = { position: "absolute", left: imp.x, top: imp.y, width: imp.w, height: imp.h, objectFit: "contain" };
-  if (asset.kind === "video")
-    return <video src={asset.src} autoPlay={mode !== "thumb"} muted loop={imp.loop} playsInline style={st} />;
+  const st: React.CSSProperties = { position: "absolute", left: imp.x, top: imp.y, width: imp.w, height: imp.h, objectFit: "contain", opacity: ended ? 0 : 1 };
+  if (asset.kind === "video") {
+    const live = mode !== "thumb";
+    // "Hide" removes a one-shot animation once it finishes; "Hold" keeps its last frame.
+    const onEnded = !imp.loop && imp.end === "hide" ? () => setEnded(true) : undefined;
+    if (imp.key && imp.key.mode !== "none")
+      return <KeyedVideo src={asset.src} keying={imp.key} live={live} loop={imp.loop} onEnded={onEnded} style={st} />;
+    return (
+      <video
+        src={asset.src}
+        autoPlay={live}
+        muted
+        loop={imp.loop}
+        playsInline
+        preload="auto"
+        onEnded={onEnded}
+        // Thumbnails show a representative frame; most overlays are empty at 0 s.
+        onLoadedMetadata={live ? undefined : (e) => (e.currentTarget.currentTime = Math.min(e.currentTarget.duration * 0.4 || 0, 3))}
+        style={st}
+      />
+    );
+  }
   return <img src={asset.src} style={st} draggable={false} />;
 }
 

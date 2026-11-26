@@ -8,9 +8,9 @@ import { Input } from "@/components/ui/input";
 import { Field, Label, ScrollArea, Slider, Switch } from "@/components/ui/misc";
 import { SimpleSelect } from "@/components/ui/menu";
 import { api, errorMessage } from "@/lib/api";
-import type { LowerThirdData, LowerThirdElement, LowerThirdField, Resource, TextStyle } from "@/lib/types";
+import type { LowerThirdData, LowerThirdElement, LowerThirdField, OverlayKey, OverlayKeyMode, Resource, TextStyle } from "@/lib/types";
 import { cn, uid } from "@/lib/utils";
-import { defaultLowerThird, textStyle } from "@/render/defaults";
+import { defaultLowerThird, defaultOverlayKey, textStyle } from "@/render/defaults";
 import { LowerThirdLayer, ScaledCanvas } from "@/render/SlideRenderer";
 import { useWorkspace } from "@/state/workspace";
 import { AssetPicker, ColorInput, EditorShell, Section, TextStyleControls, useDraft } from "./shared";
@@ -35,6 +35,7 @@ export function LowerThirdEditor({ id, subtype, onClose }: { id?: string; subtyp
   const setData = (patch: Partial<LowerThirdData>, merge = false) => set((x) => ({ ...x, data: { ...x.data, ...patch } }), { merge });
   const setEl = (eid: string, patch: Partial<LowerThirdElement>, merge = true) => setData({ elements: d.elements.map((e) => (e.id === eid ? { ...e, ...patch } : e)) }, merge);
   const el = d.elements.find((e) => e.id === sel);
+  const importedKind = useWorkspace((s) => (d.imported ? s.assets[d.imported.assetHash]?.kind : undefined));
 
   const addEl = (type: LowerThirdElement["type"]) => {
     const e: LowerThirdElement =
@@ -126,7 +127,8 @@ export function LowerThirdEditor({ id, subtype, onClose }: { id?: string; subtyp
           <div className="flex min-h-0 flex-1 items-center justify-center p-5">
             <div ref={canvasRef} className="checkerboard relative aspect-video w-full max-w-[920px] overflow-hidden rounded-lg" onPointerDown={() => setSel(null)}>
               <ScaledCanvas canvas={{ w: 1920, h: 1080 }} className="absolute inset-0" background={bgLight ? "linear-gradient(135deg,#f1ede4,#c9d6ef)" : "linear-gradient(135deg,#2b3050,#0f111a)"}>
-                <LowerThirdLayer cue={{ id: "edit", data: d }} mode="thumb" canvas={{ w: 1920, h: 1080 }} />
+                {/* Imported video plays in the editor so keying and timing can be judged. */}
+                <LowerThirdLayer cue={{ id: "edit", data: d }} mode={importedKind === "video" ? "preview" : "thumb"} canvas={{ w: 1920, h: 1080 }} />
               </ScaledCanvas>
               {d.elements.map((e) => (
                 <div
@@ -178,6 +180,12 @@ export function LowerThirdEditor({ id, subtype, onClose }: { id?: string; subtyp
               </Field>
               <p className="text-[11px] text-muted-foreground">Text baked into imported artwork is not editable; add Altar Studio text fields on top instead.</p>
             </Section>
+          )}
+          {d.source === "imported" && d.imported && importedKind === "video" && (
+            <KeyingSection
+              value={d.imported.key ?? defaultOverlayKey("none")}
+              onChange={(key, merge) => setData({ imported: { ...d.imported!, key } }, merge)}
+            />
           )}
           <Section
             title="Fields"
@@ -257,6 +265,64 @@ export function LowerThirdEditor({ id, subtype, onClose }: { id?: string; subtyp
       </div>
       <AssetPicker open={pick} onOpenChange={setPick} kinds={["image"]} onPick={(a) => sel && setEl(sel, { assetHash: a.hash }, false)} />
     </EditorShell>
+  );
+}
+
+const KEY_MODES: { value: OverlayKeyMode; label: string }[] = [
+  { value: "none", label: "None (video has its own alpha)" },
+  { value: "black", label: "Black background (luma / screen)" },
+  { value: "chroma", label: "Green / blue screen (chroma)" },
+  { value: "matte-right", label: "Alpha matte on the right half" },
+  { value: "matte-bottom", label: "Alpha matte on the bottom half" },
+];
+
+/** Keying for imported video without alpha (MP4/H.264). */
+function KeyingSection({ value, onChange }: { value: OverlayKey; onChange: (k: OverlayKey, merge?: boolean) => void }) {
+  const pct = (v: number) => Math.round(v * 100);
+  const slider = (label: string, k: "tolerance" | "softness" | "spill", max = 100) => (
+    <Field label={`${label} ${pct(value[k])}%`}>
+      <Slider min={0} max={max} value={[pct(value[k])]} onValueChange={([v]) => onChange({ ...value, [k]: v / 100 }, true)} />
+    </Field>
+  );
+  return (
+    <Section title="Keying">
+      <Field label="Make transparent" hint="MP4 files have no alpha channel. Choose how the background is removed.">
+        <SimpleSelect
+          size="sm"
+          value={value.mode}
+          onChange={(m) => onChange(m === "chroma" ? defaultOverlayKey(m, value.mode === "chroma" ? value.color : undefined) : defaultOverlayKey(m))}
+          options={KEY_MODES}
+        />
+      </Field>
+      {value.mode === "chroma" && (
+        <>
+          <Field label="Key colour">
+            <div className="flex gap-1.5">
+              <ColorInput value={value.color} onChange={(c) => onChange({ ...value, color: c }, true)} className="flex-1" />
+              <Button size="xs" variant="secondary" onClick={() => onChange({ ...value, color: "#00b140" })}>
+                Green
+              </Button>
+              <Button size="xs" variant="secondary" onClick={() => onChange({ ...value, color: "#0047bb" })}>
+                Blue
+              </Button>
+            </div>
+          </Field>
+          {slider("Tolerance", "tolerance", 60)}
+          {slider("Edge softness", "softness", 40)}
+          {slider("Spill suppression", "spill")}
+        </>
+      )}
+      {value.mode === "black" && (
+        <>
+          {slider("Black level", "tolerance", 40)}
+          {slider("Fade range", "softness")}
+          <p className="text-[11px] text-muted-foreground">Artwork made on black keeps glows and soft edges; dark colours in the artwork become partly transparent.</p>
+        </>
+      )}
+      {(value.mode === "matte-right" || value.mode === "matte-bottom") && (
+        <p className="text-[11px] text-muted-foreground">The frame is split in two: colour in one half, a white-on-black matte in the other. Output is half the source width or height.</p>
+      )}
+    </Section>
   );
 }
 

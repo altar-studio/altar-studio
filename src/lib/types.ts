@@ -163,12 +163,50 @@ export interface EditableSlide {
   background?: BackgroundRef;
   style?: Partial<TextStyle>;
   objects?: SlideObject[];
+  /** Per-slide text area override (full-screen layout only). */
+  region?: SlideRegion;
+}
+
+/** A rectangle in percent of the content area (the whole canvas, or the content pane of a split). */
+export interface SlideRegion {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Text band used when a presentation is shown as a lower third. */
+export interface LowerThirdBand {
+  position: "bottom" | "top";
+  height: number; // percent of canvas height
+  inset: number; // left/right margin, percent of canvas width
+  offset: number; // distance from the top/bottom edge, percent of canvas height
+  fill: string;
+  opacity: number; // 0..1
+  radius: number; // px
+  accent?: string; // accent bar colour; empty/undefined = none
+  fontSize: number; // body text, px on the 1080-high canvas
+  headingSize: number;
+  showHeading: boolean;
+  align: HAlign;
+}
+
+/** Positioning of presentation text (The Word, prayers, slides). */
+export interface PresentationLayout {
+  mode: "full" | "lowerthird";
+  /** Custom text area for full-screen slides; undefined = theme margins. */
+  region?: SlideRegion;
+  align?: HAlign;
+  valign?: VAlign;
+  headingAlign?: HAlign;
+  lowerThird?: LowerThirdBand;
 }
 
 export interface PresentationData {
   subtype: PresentationSubtype;
   themeId?: string;
   background?: BackgroundRef;
+  layout?: PresentationLayout;
   slides: EditableSlide[];
   leader?: string;
   references?: string[];
@@ -214,13 +252,28 @@ export interface LowerThirdField {
   binding?: "none" | "scripture.reference" | "scripture.text" | "item.title";
 }
 
+/**
+ * How an imported video without an alpha channel (e.g. MP4/H.264) is made transparent:
+ * black = additive/luma key for artwork on black, chroma = green/blue screen,
+ * matte-right / matte-bottom = packed fill + alpha matte in one frame.
+ */
+export type OverlayKeyMode = "none" | "black" | "chroma" | "matte-right" | "matte-bottom";
+
+export interface OverlayKey {
+  mode: OverlayKeyMode;
+  color: string; // chroma key colour
+  tolerance: number; // 0..1
+  softness: number; // 0..1
+  spill: number; // 0..1 spill suppression (chroma)
+}
+
 export interface LowerThirdData {
   source: "native" | "imported";
   elements: LowerThirdElement[];
   fields: LowerThirdField[];
   anchor: "canvas" | "camera";
   animation: { in: "cut" | "fade" | "slide"; out: "cut" | "fade" | "slide"; durationMs: number };
-  imported?: { assetHash: string; x: number; y: number; w: number; h: number; loop: boolean; end: "hide" | "hold" };
+  imported?: { assetHash: string; x: number; y: number; w: number; h: number; loop: boolean; end: "hide" | "hold"; key?: OverlayKey };
   autoHideMs?: number;
   keepVisible?: boolean;
 }
@@ -300,6 +353,15 @@ export interface TransitionAssignment {
   durationMs?: number;
 }
 
+/** Visual effect used when Live switches to a different item (and optionally between slides). */
+export type FxType = "cut" | "fade" | "dip" | "push-left" | "push-up" | "wipe" | "zoom";
+
+export interface FxSettings {
+  type: FxType;
+  durationMs: number;
+  betweenSlides?: boolean;
+}
+
 export interface ScriptureSnapshot {
   translation: string;
   translationName: string;
@@ -342,6 +404,8 @@ export interface ScheduleItem {
   layout?: SplitLayout;
   durationSec?: number;
   transition?: TransitionAssignment;
+  /** Visual transition into this item; undefined = group or app default. */
+  fx?: FxSettings;
   notes?: string;
 }
 
@@ -352,6 +416,8 @@ export interface ScheduleGroup {
   collapsed?: boolean;
   children: ScheduleItem[];
   transition?: TransitionAssignment;
+  /** Visual transition into items of this group; undefined = app default. */
+  fx?: FxSettings;
 }
 
 export type ScheduleNode = ScheduleItem | ScheduleGroup;
@@ -420,6 +486,8 @@ export interface RenderSlide {
   media?: { src: string; kind: "video" | "audio" | "image"; loop: boolean; fit: "fill" | "fit"; key: string; volume?: number };
   breaker?: { logoSrc?: string; logoScale: number; title?: string; subtitle?: string; titleColor?: string };
   deck?: { slideNumber: number; total: number };
+  /** Visual transition into this slide's item; attached when the slide goes live. */
+  fx?: FxSettings;
   /** Plain text for confidence output and accessibility. */
   plain: string;
   warnings: string[];
@@ -555,6 +623,8 @@ export interface AppSettings {
   safeMargins: Margins;
   minFontSize: number;
   sectionBoundaryTransitions: boolean;
+  /** Default visual transition when Live changes item. */
+  itemTransition: FxSettings;
   shortcuts: Record<string, string>;
   hiddenSections: string[];
 }

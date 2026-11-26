@@ -1,5 +1,7 @@
 /* Scripture: smart reference entry (REF01–REF06), chapter browser and keyword search (FR06–FR08). */
 import * as React from "react";
+import { create } from "zustand";
+import { toast } from "sonner";
 import { AlertCircle, BookOpen, CheckCircle2, ListPlus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge, EmptyState, ScrollArea } from "@/components/ui/misc";
@@ -9,34 +11,69 @@ import { BOOK_BY_ID, formatReference, matchBooks, parseReference, resolveBook, v
 import { scriptureItem } from "@/lib/items";
 import type { BiblePack, ScheduleItem, ScriptureSnapshot, VerseRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { installBundledKjv } from "@/lib/bundledBible";
 import { usePresent } from "@/state/present";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
 import { addToSchedule, SearchBox, useDebounced } from "./common";
 
+/** The last reference, translation, tab and keyword query outlive the panel, so switching
+ * sections or pages never clears what the operator typed. */
+interface ScriptureMemory {
+  text: string;
+  translation?: string;
+  mode: "browse" | "search";
+  passage: ScriptureSnapshot | null;
+  query: string;
+  /** Reference (translation + parsed state) most recently auto-staged. */
+  handled?: string;
+}
+const useScriptureMemory = create<ScriptureMemory>(() => ({ text: "", mode: "browse", passage: null, query: "" }));
+const remember = (patch: Partial<ScriptureMemory>) => useScriptureMemory.setState(patch);
+
 export function ScripturePanel() {
   const bibles = useWorkspace((s) => s.bibles);
   const settings = useWorkspace((s) => s.settings);
-  const [translation, setTranslation] = React.useState<string | undefined>(settings.defaultTranslation ?? bibles[0]?.id);
+  const { text, mode, passage } = useScriptureMemory();
+  const translation = useScriptureMemory((s) => s.translation) ?? settings.defaultTranslation ?? bibles[0]?.id;
   const pack = bibles.find((b) => b.id === translation) ?? bibles[0] ?? null;
-  const [mode, setMode] = React.useState<"browse" | "search">("browse");
-  const [passage, setPassage] = React.useState<ScriptureSnapshot | null>(null);
-  const [text, setText] = React.useState("");
-
-  React.useEffect(() => {
-    if (!translation && bibles[0]) setTranslation(bibles[0].id);
-  }, [bibles, translation]);
+  const setText = React.useCallback((t: string) => remember({ text: t }), []);
+  const setPassage = React.useCallback((p: ScriptureSnapshot | null) => remember({ passage: p }), []);
+  const setMode = (m: ScriptureMemory["mode"]) => remember({ mode: m });
+  const setTranslation = (t: string) => remember({ translation: t });
+  const [installing, setInstalling] = React.useState(false);
 
   if (!bibles.length) {
     return (
       <EmptyState
         icon={<BookOpen />}
         title="No Bible pack installed"
-        description="Install an approved altar-bible/1 pack in Settings → Bibles. Packs stay on this computer."
+        description="Install the bundled King James Version, or another approved altar-bible/1 pack in Settings → Bibles. Packs stay on this computer."
         action={
-          <Button size="sm" onClick={() => useUI.getState().setPage("settings")}>
-            Open Settings
-          </Button>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              disabled={installing}
+              onClick={async () => {
+                setInstalling(true);
+                try {
+                  const p = await installBundledKjv();
+                  await useWorkspace.getState().reloadBibles();
+                  await useWorkspace.getState().updateSettings({ defaultTranslation: p.id });
+                  toast.success(`Installed ${p.name}`);
+                } catch (e) {
+                  toast.error("Could not install", { description: errorMessage(e) });
+                } finally {
+                  setInstalling(false);
+                }
+              }}
+            >
+              {installing ? "Installing…" : "Install King James Version"}
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => useUI.getState().setPage("settings")}>
+              Open Settings
+            </Button>
+          </div>
         }
       />
     );
@@ -167,6 +204,11 @@ function ReferenceField({
   // Short debounce reduces churn while typing; Enter flushes immediately.
   const debounced = useDebounced(status, 100);
   React.useEffect(() => {
+    // Each reference stages once. A remembered reference shown again after a page change (or
+    // refocused) never re-stages over what the operator staged since; editing it or Enter does.
+    const key = `${pack?.id}|${debounced.state}|${debounced.state === "complete" ? debounced.canonical : text}`;
+    if (key === useScriptureMemory.getState().handled) return;
+    remember({ handled: key });
     if (!focused && debounced.state === "empty") return;
     pending.current = stage(debounced);
   }, [debounced, stage, focused]);
@@ -480,7 +522,8 @@ function ChapterBrowser({ pack, text, onPick }: { pack: BiblePack | null; text: 
 /* ---------------- Keyword search (FR08) ---------------- */
 
 function KeywordSearch({ pack, onPick }: { pack: BiblePack | null; onPick: (ref: string) => void }) {
-  const [q, setQ] = React.useState("");
+  const q = useScriptureMemory((s) => s.query);
+  const setQ = (v: string) => remember({ query: v });
   const dq = useDebounced(q, 200);
   const [results, setResults] = React.useState<VerseRow[]>([]);
   React.useEffect(() => {

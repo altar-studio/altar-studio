@@ -1,8 +1,20 @@
 /* Composited live scene: background (with playback continuity), panes, text, lower thirds,
- * then Black/Logo overrides on top (LTH06 layer rules). */
+ * then Black/Logo overrides on top (LTH06 layer rules). When Live changes item, the outgoing
+ * scene is kept on top and animated away with the incoming slide's transition effect. */
 import * as React from "react";
-import type { Frame, RenderSlide } from "@/lib/types";
+import type { FxSettings, Frame, RenderSlide } from "@/lib/types";
+import { FX, FX_EASING } from "./fx";
 import { BackgroundLayer, ForegroundVideo, OverlayStack, ScaledCanvas, SlideContent, type RenderMode } from "./SlideRenderer";
+
+interface Outgoing {
+  n: number;
+  slide: RenderSlide;
+  fx: FxSettings & { type: Exclude<FxSettings["type"], "cut"> };
+  /** Same background as the incoming scene: only the text needs to change. */
+  sameBg: boolean;
+}
+
+let fxSeq = 0;
 
 export function SceneView({
   frame,
@@ -27,10 +39,67 @@ export function SceneView({
   const audible = mode === "audience" && !media.muted;
   const overridden = frame.mode !== "content";
 
+  /* ---- transition effects ---- */
+  const visible = transitionSlide ?? content;
+  const prevVisible = React.useRef<RenderSlide | null>(null);
+  const [out, setOut] = React.useState<Outgoing | null>(null);
+  const contentRef = React.useRef<HTMLDivElement>(null);
+  const textRef = React.useRef<HTMLDivElement>(null);
+  const transRef = React.useRef<HTMLDivElement>(null);
+  const outRef = React.useRef<HTMLDivElement>(null);
+  const outInnerRef = React.useRef<HTMLDivElement>(null);
+
+  React.useLayoutEffect(() => {
+    const prev = prevVisible.current;
+    // Black and Logo are hard cuts; returning from them never animates stale content.
+    prevVisible.current = overridden ? null : visible;
+    if (overridden || !prev || !visible || prev.id === visible.id) return;
+    const fx = visible.fx;
+    if (!fx || fx.type === "cut" || fx.durationMs < 50) {
+      setOut(null);
+      return;
+    }
+    if (prev.itemId === visible.itemId && !fx.betweenSlides) return;
+    const sameBg = prev.background.key === visible.background.key && prev.layout === "full" && visible.layout === "full" && !prev.media && !visible.media;
+    setOut({ n: ++fxSeq, slide: prev, fx: fx as Outgoing["fx"], sameBg });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible?.id, overridden]);
+
+  React.useLayoutEffect(() => {
+    if (!out) return;
+    const k = FX[out.fx.type];
+    const opts: KeyframeAnimationOptions = { duration: out.fx.durationMs, easing: FX_EASING, fill: "both" };
+    const anims: Animation[] = [];
+    if (outRef.current) anims.push(outRef.current.animate(k.out, opts));
+    if (k.outInner && outInnerRef.current) anims.push(outInnerRef.current.animate(k.outInner, opts));
+    const incoming = transitionSlide ? transRef.current : out.sameBg && !k.needsBackground ? textRef.current : contentRef.current;
+    if (k.in && incoming) anims.push(incoming.animate(k.in, opts));
+    const n = out.n;
+    const done = () => setOut((o) => (o?.n === n ? null : o));
+    const timer = setTimeout(done, out.fx.durationMs + 50);
+    return () => {
+      clearTimeout(timer);
+      anims.forEach((a) => a.cancel());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [out?.n]);
+
+  const outFx = out ? FX[out.fx.type] : null;
+  const outWithBg = !!out && (!out.sameBg || !!outFx?.needsBackground);
+  // Above the incoming scene: below lower thirds for a normal switch, above a breaker insert.
+  const outLayer = out && !overridden && (
+    <div ref={outRef} key={out.n} className="pointer-events-none absolute inset-0" style={{ background: outFx?.black ? "#000" : undefined }}>
+      <div ref={outInnerRef} className="absolute inset-0">
+        {outWithBg && <OutgoingBackground slide={out.slide} mode={mode} />}
+        <SlideContent slide={out.slide} mode={mode} clearText={frame.clearText} />
+      </div>
+    </div>
+  );
+
   return (
     <ScaledCanvas canvas={canvas} className={className}>
       {content && (
-        <>
+        <div ref={contentRef} className="absolute inset-0">
           <BackgroundLayer
             key={content.background.key}
             bg={content.background}
@@ -51,18 +120,20 @@ export function SceneView({
               volume={media.volume}
             />
           )}
-          <div key={content.id} className="absolute inset-0 animate-in fade-in-0 duration-150">
+          <div ref={textRef} key={content.id} className={out ? "absolute inset-0" : "absolute inset-0 animate-in fade-in-0 duration-150"}>
             <SlideContent slide={content} mode={mode} clearText={frame.clearText} />
           </div>
-        </>
+        </div>
       )}
+      {!transitionSlide && outLayer}
       {!frame.hideOverlays && !stopped && <OverlayStack cues={frame.overlays} mode={mode} canvas={canvas} clearText={frame.clearText} />}
       {transitionSlide && (
-        <div className="absolute inset-0">
+        <div ref={transRef} className="absolute inset-0">
           <BackgroundLayer bg={transitionSlide.background} mode={mode} muted />
           <SlideContent slide={transitionSlide} mode={mode} />
         </div>
       )}
+      {transitionSlide && outLayer}
       {overridden && frame.mode === "logo" && frame.logo && (
         <div className="absolute inset-0">
           <BackgroundLayer bg={frame.logo.background} mode={mode} muted />
@@ -72,4 +143,27 @@ export function SceneView({
       {overridden && (frame.mode === "black" || !frame.logo) && <div className="absolute inset-0 bg-black" />}
     </ScaledCanvas>
   );
+}
+
+/** Background of the scene being transitioned away from. Videos show their poster frame rather
+ * than restarting from the beginning for the length of the effect. */
+function OutgoingBackground({ slide, mode }: { slide: RenderSlide; mode: RenderMode }) {
+  const bg = slide.background;
+  const poster = bg.poster;
+  if (slide.media) {
+    return (
+      <div className="absolute inset-0 bg-black">
+        {poster && <img src={poster} className="absolute inset-0 h-full w-full" style={{ objectFit: slide.media.fit === "fit" ? "contain" : "cover" }} />}
+      </div>
+    );
+  }
+  if (bg.type === "video" && poster) {
+    return (
+      <div className="absolute inset-0" style={{ background: bg.color }}>
+        <img src={poster} className="absolute inset-0 h-full w-full" style={{ objectFit: bg.fit === "fit" ? "contain" : "cover" }} />
+        {bg.dim > 0 && <div className="absolute inset-0" style={{ background: `rgba(0,0,0,${bg.dim})` }} />}
+      </div>
+    );
+  }
+  return <BackgroundLayer bg={bg} mode={mode} muted />;
 }

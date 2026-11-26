@@ -127,7 +127,8 @@ export const api = {
     invoke<{ size: number; entries: number }>("package_export", { path, manifest, service, resources, assetHashes }),
   packageInspect: (path: string) => invoke<PackageInspect>("package_inspect", { path }),
   packageImport: (path: string) => invoke<PackageInspect>("package_import", { path }),
-  docxExtract: (path: string) => invoke<DocBlock[]>("docx_extract", { path }),
+  /** keepEmpty adds "empty" blocks for blank paragraphs (stanza breaks in lyrics). */
+  docxExtract: (path: string, keepEmpty = false) => invoke<DocBlock[]>("docx_extract", { path, keepEmpty }),
   pptxImport: (path: string) => invoke<PptxImport>("pptx_import", { path }),
 
   /* Live coordinator */
@@ -161,7 +162,7 @@ export const api = {
 };
 
 export interface DocBlock {
-  kind: "heading" | "paragraph" | "list" | "table";
+  kind: "heading" | "paragraph" | "list" | "table" | "empty";
   level: number;
   text: string;
   locator: string;
