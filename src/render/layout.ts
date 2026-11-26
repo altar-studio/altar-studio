@@ -134,6 +134,7 @@ export function resolveBackground(bg: BackgroundRef | undefined, lc: LayoutConte
 function backgroundReady(bg: ResolvedBackground): string | null {
   if ((bg.type === "image" || bg.type === "video") && !bg.src) return "Background media file is missing";
   if (bg.type === "camera" && !bg.feed) return "Camera feed is not mapped on this computer";
+  if (bg.type === "camera" && bg.feed && bg.feed.type !== "local") return "This network/phone camera needs the native decoder, which is not installed";
   return null;
 }
 
