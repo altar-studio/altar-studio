@@ -1,0 +1,502 @@
+/* In-memory backend used only when the UI runs in a plain browser (no Tauri). It mirrors the Rust
+ * command surface closely enough to develop and review the interface; it is not used in the app. */
+import type { Asset, BiblePack, LiveState, LiveTarget, Resource, Service } from "./types";
+
+type Listener = (p: unknown) => void;
+const listeners = new Map<string, Set<Listener>>();
+const bc = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("altar-mock") : null;
+bc?.addEventListener("message", (e) => {
+  const { event, payload } = e.data as { event: string; payload: unknown };
+  listeners.get(event)?.forEach((l) => l(payload));
+});
+
+function emit(event: string, payload: unknown) {
+  listeners.get(event)?.forEach((l) => l(payload));
+  bc?.postMessage({ event, payload });
+}
+
+export async function mockListen<T>(event: string, cb: (p: T) => void) {
+  if (!listeners.has(event)) listeners.set(event, new Set());
+  const l = cb as Listener;
+  listeners.get(event)!.add(l);
+  return () => listeners.get(event)?.delete(l);
+}
+
+interface DB {
+  resources: Record<string, Resource>;
+  services: Record<string, Service>;
+  settings: Record<string, unknown>;
+  assets: Record<string, Asset>;
+  bibles: Record<string, { pack: BiblePack; books: Record<string, string[][]> }>;
+}
+
+const KEY = "altar-mock-db";
+const db: DB = (() => {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) return JSON.parse(raw) as DB;
+  } catch {
+    /* ignore */
+  }
+  return { resources: {}, services: {}, settings: {}, assets: {}, bibles: {} };
+})();
+let persistTimer: ReturnType<typeof setTimeout> | undefined;
+function persist() {
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(db));
+    } catch {
+      /* quota */
+    }
+  }, 200);
+}
+
+const live: LiveState & { recent: string[] } = {
+  revision: 0,
+  preview: null,
+  previewRevision: 0,
+  live: null,
+  mode: "content",
+  clearText: false,
+  hideOverlays: false,
+  overlays: [],
+  logo: null,
+  transition: null,
+  media: { state: "playing", nonce: 0, restartNonce: 0, volume: 1, muted: false },
+  audience: null,
+  confidence: null,
+  countdownEnd: null,
+  message: null,
+  recent: [],
+};
+
+function frame() {
+  const t = live.transition;
+  const l = live.live;
+  return {
+    revision: live.revision,
+    mode: live.mode,
+    clearText: live.clearText,
+    hideOverlays: live.hideOverlays,
+    slide: t ? t.slide : l ? l.slides[l.index] : null,
+    nextSlide: l ? (l.slides[l.index + 1] ?? null) : null,
+    itemId: l?.itemId ?? null,
+    itemTitle: l?.title ?? null,
+    index: l?.index ?? 0,
+    count: l?.slides.length ?? 0,
+    overlays: live.overlays,
+    logo: live.logo,
+    transition: t,
+    media: live.media,
+    countdownEnd: live.countdownEnd,
+    message: live.message,
+  };
+}
+let queued: LiveTarget | null = null;
+function broadcast() {
+  const { recent: _r, ...state } = live;
+  void _r;
+  emit("live:state", structuredClone(state));
+  emit("live:frame", structuredClone(frame()));
+}
+
+function fts(text: string, q: string) {
+  const t = text.toLowerCase();
+  return q
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}']+/u)
+    .filter(Boolean)
+    .every((w) => t.includes(w));
+}
+
+async function sha(bytes: Uint8Array) {
+  const h = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
+  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function extKind(name: string): { kind: Asset["kind"]; mime: string } {
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  if (["png", "jpg", "jpeg", "gif", "webp"].includes(ext)) return { kind: "image", mime: `image/${ext === "jpg" ? "jpeg" : ext}` };
+  if (["mp4", "mov", "webm", "m4v"].includes(ext)) return { kind: "video", mime: "video/mp4" };
+  if (["mp3", "wav", "m4a", "ogg"].includes(ext)) return { kind: "audio", mime: "audio/mpeg" };
+  if (ext === "pptx") return { kind: "presentation", mime: "application/pptx" };
+  return { kind: "document", mime: "application/octet-stream" };
+}
+
+export async function mockImportBytes(name: string, bytes: Uint8Array): Promise<Asset> {
+  const hash = await sha(bytes);
+  const { kind, mime } = extKind(name);
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
+  const a: Asset = {
+    hash,
+    name,
+    ext: name.split(".").pop() ?? "",
+    kind,
+    mime,
+    size: bytes.length,
+    path: kind === "image" && bytes.length < 400_000 ? await toDataUrl(bytes, mime) : url,
+    meta: {},
+    archived: false,
+    createdAt: Date.now(),
+  };
+  db.assets[hash] = a;
+  persist();
+  return a;
+}
+
+function toDataUrl(bytes: Uint8Array, mime: string): Promise<string> {
+  return new Promise((res) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result as string);
+    r.readAsDataURL(new Blob([bytes as BlobPart], { type: mime }));
+  });
+}
+
+let pendingFiles: File[] = [];
+export async function mockPickFiles(opts: { multiple?: boolean; filters?: { name: string; extensions: string[] }[] }): Promise<string[]> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.multiple = !!opts.multiple;
+    if (opts.filters?.length) input.accept = opts.filters.flatMap((f) => f.extensions.map((e) => `.${e}`)).join(",");
+    input.onchange = () => {
+      pendingFiles = [...(input.files ?? [])];
+      resolve(pendingFiles.map((f) => `mock://${f.name}`));
+    };
+    input.click();
+  });
+}
+function pendingFile(path: string) {
+  return pendingFiles.find((f) => `mock://${f.name}` === path);
+}
+
+const now = () => Date.now();
+
+export async function mockInvoke<T>(cmd: string, a: Record<string, any>): Promise<T> {
+  const r = await handle(cmd, a);
+  return structuredClone(r) as T;
+}
+
+async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
+  switch (cmd) {
+    case "workspace_info":
+      return { path: "Browser preview (in-memory)", defaultPath: "", firstRun: db.settings.firstRunComplete !== true, version: "0.1.0" };
+    case "workspace_open":
+    case "workspace_reveal":
+      return null;
+    case "library_list": {
+      let list = Object.values(db.resources).filter((r) => (!a.kind || r.kind === a.kind) && (a.includeArchived || !r.archived));
+      if (a.query) list = list.filter((r) => fts(`${r.title}\n${r.searchText}`, a.query));
+      list.sort((x, y) => x.title.localeCompare(y.title));
+      return list.map((r) => (a.withData ? r : { ...r, data: null, searchText: "" }));
+    }
+    case "library_get":
+      if (!db.resources[a.id]) throw `Not found: resource ${a.id}`;
+      return db.resources[a.id];
+    case "library_get_many":
+      return (a.ids as string[]).map((id) => db.resources[id]).filter(Boolean);
+    case "library_save": {
+      const ex = db.resources[a.resource.id];
+      if (ex && a.expectedRevision != null && ex.revision !== a.expectedRevision) throw `"${ex.title}" was changed elsewhere`;
+      const r = { ...{ subtitle: "", searchText: "", archived: false }, ...a.resource, revision: (ex?.revision ?? 0) + 1, createdAt: ex?.createdAt ?? now(), updatedAt: now() };
+      db.resources[r.id] = r;
+      persist();
+      return r;
+    }
+    case "library_save_batch":
+      return (a.resources as Resource[]).map((res) => {
+        const ex = db.resources[res.id];
+        const r = { ...{ subtitle: "", searchText: "", archived: false }, ...res, revision: (ex?.revision ?? 0) + 1, createdAt: ex?.createdAt ?? now(), updatedAt: now() };
+        db.resources[r.id] = r;
+        persist();
+        return r;
+      });
+    case "library_delete":
+      for (const id of a.ids as string[]) {
+        if (a.permanent) delete db.resources[id];
+        else if (db.resources[id]) db.resources[id].archived = true;
+      }
+      persist();
+      return null;
+    case "library_restore":
+      if (db.resources[a.id]) db.resources[a.id].archived = false;
+      persist();
+      return null;
+    case "library_counts": {
+      const c: Record<string, number> = {};
+      Object.values(db.resources).forEach((r) => !r.archived && (c[r.kind] = (c[r.kind] ?? 0) + 1));
+      return c;
+    }
+    case "service_list":
+      return Object.values(db.services)
+        .map((s) => ({ ...s, data: null }))
+        .sort((x, y) => (y.serviceDate ?? "").localeCompare(x.serviceDate ?? "") || y.updatedAt - x.updatedAt);
+    case "service_get":
+      if (!db.services[a.id]) throw `Not found: service ${a.id}`;
+      return db.services[a.id];
+    case "service_save": {
+      const ex = db.services[a.service.id];
+      const s = { notes: "", ...a.service, revision: (ex?.revision ?? 0) + 1, createdAt: ex?.createdAt ?? now(), updatedAt: now() };
+      db.services[s.id] = s;
+      persist();
+      return s;
+    }
+    case "service_delete":
+      delete db.services[a.id];
+      persist();
+      return null;
+    case "settings_get":
+      return db.settings[a.key] ?? null;
+    case "settings_set":
+      db.settings[a.key] = a.value;
+      persist();
+      return null;
+    case "history_list":
+      return [];
+    case "asset_import": {
+      const out = [];
+      for (const p of a.paths as string[]) {
+        const f = pendingFile(p);
+        if (!f) {
+          out.push({ ok: false, path: p, error: "File not available" });
+          continue;
+        }
+        const asset = await mockImportBytes(f.name, new Uint8Array(await f.arrayBuffer()));
+        out.push({ ok: true, path: p, asset });
+      }
+      return out;
+    }
+    case "asset_list":
+      return Object.values(db.assets).filter((x) => (!a.kind || x.kind === a.kind) && (a.includeArchived || !x.archived));
+    case "asset_get":
+      return db.assets[a.hash] ?? null;
+    case "asset_update": {
+      const x = db.assets[a.hash];
+      if (x) {
+        if (a.name) x.name = a.name;
+        if (a.meta) x.meta = { ...x.meta, ...a.meta };
+      }
+      persist();
+      return null;
+    }
+    case "asset_archive":
+      if (db.assets[a.hash]) db.assets[a.hash].archived = a.archived;
+      persist();
+      return null;
+    case "asset_check":
+      return (a.hashes as string[]).filter((h) => !db.assets[h]);
+    case "read_text_file": {
+      const f = pendingFile(a.path);
+      if (!f) throw "File not available in browser preview";
+      return f.text();
+    }
+    case "read_binary_file": {
+      const f = pendingFile(a.path);
+      if (!f) throw "File not available in browser preview";
+      return f.arrayBuffer();
+    }
+    case "bible_install_json":
+    case "bible_install": {
+      const json = cmd === "bible_install" ? await pendingFile(a.path)!.text() : a.json;
+      const p = JSON.parse(json);
+      const pack: BiblePack = {
+        id: p.id,
+        name: p.name,
+        abbreviation: p.abbreviation,
+        language: p.language,
+        version: p.version,
+        rights: p.rights ?? {},
+        structure: { books: p.books.map((b: any) => ({ id: b.id, name: b.name, verses: b.chapters.map((c: string[]) => c.length) })) },
+        installedAt: now(),
+      };
+      db.bibles[p.id] = { pack, books: Object.fromEntries(p.books.map((b: any) => [b.id, b.chapters])) };
+      persist();
+      return pack;
+    }
+    case "bible_list":
+      return Object.values(db.bibles).map((b) => b.pack);
+    case "bible_remove":
+      delete db.bibles[a.id];
+      persist();
+      return null;
+    case "bible_passage": {
+      const b = db.bibles[a.translation]?.books[a.book];
+      const ch = b?.[a.chapter - 1] ?? [];
+      const rows = [];
+      for (let v = a.start; v <= a.end; v++) if (ch[v - 1]) rows.push({ book: a.book, chapter: a.chapter, verse: v, text: ch[v - 1] });
+      if (rows.length !== a.end - a.start + 1) throw `${a.book} ${a.chapter}:${a.start}-${a.end} is not fully available`;
+      return rows;
+    }
+    case "bible_search": {
+      const out: { book: string; chapter: number; verse: number; text: string }[] = [];
+      const books = db.bibles[a.translation]?.books ?? {};
+      for (const [book, chs] of Object.entries(books))
+        chs.forEach((vs, ci) => vs.forEach((t, vi) => fts(t, a.query) && out.push({ book, chapter: ci + 1, verse: vi + 1, text: t })));
+      return out.slice(0, a.limit ?? 100);
+    }
+    case "backup_create":
+      return "browser-preview.db";
+    case "backup_list":
+      return [];
+    case "backup_restore":
+      throw "Not available in browser preview";
+    case "monitors_list":
+      return [
+        { key: "Built-in@0,0", index: 0, name: "Built-in Display", width: 2560, height: 1600, x: 0, y: 0, scaleFactor: 2, isPrimary: true, isControl: true },
+        { key: "Projector@2560,0", index: 1, name: "Projector (simulated)", width: 1920, height: 1080, x: 2560, y: 0, scaleFactor: 1, isPrimary: false, isControl: false },
+      ];
+    case "output_open":
+      live[a.role as "audience" | "confidence"] = { role: a.role, session: "mock", monitor: a.monitorKey, monitorName: "Simulated", ackRevision: live.revision, ackAt: now() };
+      window.open(`${location.pathname}?role=${a.role}&session=mock`, a.role, "width=960,height=540");
+      broadcast();
+      return null;
+    case "output_close":
+      live[a.role as "audience" | "confidence"] = null;
+      broadcast();
+      return null;
+    case "output_identify":
+    case "output_ack":
+      return null;
+    /* ---------------- live ---------------- */
+    case "live_state":
+      return (({ recent: _r, ...s }) => s)(live);
+    case "live_frame":
+      return frame();
+    case "live_preview":
+      live.preview = a.target;
+      live.previewRevision++;
+      broadcast();
+      return live.previewRevision;
+    case "live_go": {
+      if (live.recent.includes(a.commandId)) return live.revision;
+      live.recent.push(a.commandId);
+      live.transition = null;
+      live.mode = "content";
+      if (a.transition && a.transition.durationMs > 0) {
+        const id = crypto.randomUUID();
+        queued = a.target;
+        live.transition = { id, slide: a.transition.slide, durationMs: a.transition.durationMs, queuedTitle: a.target.title, revision: ++live.revision, held: false };
+        setTimeout(() => {
+          if (live.transition?.id === id && !live.transition.held) {
+            live.transition = null;
+            live.live = queued;
+            live.revision++;
+            broadcast();
+          }
+        }, a.transition.durationMs);
+      } else {
+        live.live = a.target;
+        live.revision++;
+      }
+      broadcast();
+      return live.revision;
+    }
+    case "live_step": {
+      const l = live.live;
+      if (!l || live.transition) return { moved: false, revision: live.revision };
+      const n = l.index + a.delta;
+      if (n < 0 || n >= l.slides.length) return { moved: false, revision: live.revision, boundary: n < 0 ? "start" : "end" };
+      l.index = n;
+      live.revision++;
+      broadcast();
+      return { moved: true, revision: live.revision };
+    }
+    case "live_goto":
+      if (!live.live || live.live.itemId !== a.itemId) throw "That slide belongs to a different item; use Go Live";
+      live.live.index = a.index;
+      live.revision++;
+      broadcast();
+      return live.revision;
+    case "live_mode":
+      if (a.mode !== "content") live.transition = null;
+      if (a.mode === "logo" && !live.logo) throw "No logo breaker is configured. Set one in Breakers.";
+      live.mode = a.mode;
+      live.revision++;
+      broadcast();
+      return live.revision;
+    case "live_clear_text":
+      live.clearText = a.on;
+      live.revision++;
+      broadcast();
+      return live.revision;
+    case "live_set_logo":
+      live.logo = a.slide;
+      broadcast();
+      return null;
+    case "live_transition":
+      if (live.transition) {
+        if (a.action === "skip") {
+          live.live = queued;
+          live.transition = null;
+        } else {
+          live.live = { itemId: `held-${now()}`, title: "Breaker", kind: "breaker", sourceRevision: 0, slides: [live.transition.slide], index: 0 };
+          live.transition = null;
+        }
+        live.revision++;
+        broadcast();
+      }
+      return live.revision;
+    case "live_overlay": {
+      const cue = a.cue;
+      if (a.action === "hideAll") live.overlays = [];
+      else if (a.action === "hide") live.overlays = live.overlays.filter((o) => o.id !== cue.id);
+      else if (a.action === "reorder") live.overlays.sort((x, y) => cue.order.indexOf(x.id) - cue.order.indexOf(y.id));
+      else {
+        const i = live.overlays.findIndex((o) => o.id === cue.id);
+        const c = { ...cue, nonce: a.action === "update" ? cue.nonce : (cue.nonce ?? 0) + 1 };
+        if (i >= 0) live.overlays[i] = c;
+        else {
+          if (live.overlays.length >= 3) throw "Overlay capacity reached (3 layers). Hide one first.";
+          live.overlays.push(c);
+        }
+        live.hideOverlays = false;
+      }
+      live.revision++;
+      broadcast();
+      return live.revision;
+    }
+    case "live_hide_overlays":
+      live.hideOverlays = a.on;
+      live.revision++;
+      broadcast();
+      return live.revision;
+    case "live_media": {
+      const m = live.media;
+      if (a.action === "play") m.state = "playing";
+      if (a.action === "pause") m.state = "paused";
+      if (a.action === "stop") m.state = "stopped";
+      if (a.action === "restart") {
+        m.state = "playing";
+        m.restartNonce++;
+      }
+      if (a.action === "volume") m.volume = a.value;
+      if (a.action === "mute") m.muted = a.value != null ? a.value > 0.5 : !m.muted;
+      m.nonce++;
+      broadcast();
+      return null;
+    }
+    case "live_countdown":
+      live.countdownEnd = a.seconds != null ? now() + a.seconds * 1000 : null;
+      broadcast();
+      return null;
+    case "live_stage_message":
+      live.message = a.message || null;
+      broadcast();
+      return null;
+    case "live_clear":
+      live.live = null;
+      live.transition = null;
+      live.overlays = [];
+      live.revision++;
+      broadcast();
+      return live.revision;
+    case "package_export":
+    case "package_inspect":
+    case "package_import":
+    case "docx_extract":
+    case "pptx_import":
+      throw "This action needs the desktop app";
+  }
+  throw `Unknown command ${cmd}`;
+}

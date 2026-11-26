@@ -1,16 +1,18 @@
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/misc";
+import * as React from "react";
 
+const role = new URLSearchParams(location.search).get("role") ?? "control";
+
+const ControlApp = React.lazy(() => import("@/control/ControlApp").then((m) => ({ default: m.ControlApp })));
+const AudienceApp = React.lazy(() => import("@/output/AudienceApp").then((m) => ({ default: m.AudienceApp })));
+const ConfidenceApp = React.lazy(() => import("@/output/ConfidenceApp").then((m) => ({ default: m.ConfidenceApp })));
+const IdentifyApp = React.lazy(() => import("@/output/IdentifyApp").then((m) => ({ default: m.IdentifyApp })));
+
+/** Each window loads a role-specific route; the audience route renders the presentation canvas only. */
 export default function App() {
+  const fallback = role === "control" ? <div className="h-full bg-workspace" /> : <div className="fixed inset-0 bg-black" />;
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-4">
-      <div className="font-display text-3xl font-semibold tracking-tight">Altar Studio</div>
-      <div className="flex gap-2">
-        <Badge variant="live">Live</Badge>
-        <Badge variant="preview">Preview</Badge>
-        <Badge>Staged</Badge>
-      </div>
-      <Button>Get started</Button>
-    </div>
+    <React.Suspense fallback={fallback}>
+      {role === "audience" ? <AudienceApp /> : role === "confidence" ? <ConfidenceApp /> : role === "identify" ? <IdentifyApp /> : <ControlApp />}
+    </React.Suspense>
   );
 }

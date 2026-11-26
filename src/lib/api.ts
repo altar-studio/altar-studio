@@ -1,0 +1,211 @@
+/* Typed bindings to the Rust core. When running in a plain browser (UI development without
+ * Tauri), calls are routed to an in-memory mock backend so the interface can still be explored. */
+import { invoke as tauriInvoke, convertFileSrc, isTauri } from "@tauri-apps/api/core";
+import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
+import type {
+  Asset,
+  BiblePack,
+  Frame,
+  LiveState,
+  LiveTarget,
+  MonitorInfo,
+  OutputMode,
+  OverlayCue,
+  RenderSlide,
+  Resource,
+  ResourceKind,
+  Service,
+  VerseRow,
+} from "./types";
+
+export const inTauri = isTauri();
+
+let mock: typeof import("./mock-backend") | null = null;
+async function getMock() {
+  if (!mock) mock = await import("./mock-backend");
+  return mock;
+}
+
+export async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (inTauri) return tauriInvoke<T>(cmd, args);
+  const m = await getMock();
+  return m.mockInvoke<T>(cmd, args ?? {});
+}
+
+export async function listen<T>(event: string, cb: (payload: T) => void): Promise<UnlistenFn> {
+  if (inTauri) return tauriListen<T>(event, (e) => cb(e.payload));
+  const m = await getMock();
+  return m.mockListen<T>(event, cb);
+}
+
+export function assetUrl(path: string | undefined): string | undefined {
+  if (!path) return undefined;
+  if (!inTauri) return path.startsWith("data:") || path.startsWith("blob:") || path.startsWith("/") ? path : undefined;
+  return convertFileSrc(path);
+}
+
+export function errorMessage(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  return String(e);
+}
+
+/* ---------------- Workspace ---------------- */
+export interface WorkspaceInfo {
+  path: string;
+  defaultPath: string;
+  firstRun: boolean;
+  version: string;
+}
+export const api = {
+  workspaceInfo: () => invoke<WorkspaceInfo>("workspace_info"),
+  workspaceOpen: (path: string) => invoke<void>("workspace_open", { path }),
+  workspaceReveal: () => invoke<void>("workspace_reveal"),
+
+  /* Library */
+  libraryList: <T = unknown>(opts: { kind?: ResourceKind; query?: string; includeArchived?: boolean; withData?: boolean; limit?: number }) =>
+    invoke<Resource<T>[]>("library_list", opts),
+  libraryGet: <T = unknown>(id: string) => invoke<Resource<T>>("library_get", { id }),
+  libraryGetMany: <T = unknown>(ids: string[]) => invoke<Resource<T>[]>("library_get_many", { ids }),
+  librarySave: <T = unknown>(resource: Partial<Resource<T>> & { id: string; kind: ResourceKind; title: string }, expectedRevision?: number) =>
+    invoke<Resource<T>>("library_save", { resource, expectedRevision }),
+  librarySaveBatch: (resources: Partial<Resource>[]) => invoke<Resource[]>("library_save_batch", { resources }),
+  libraryDelete: (ids: string[], permanent = false) => invoke<void>("library_delete", { ids, permanent }),
+  libraryRestore: (id: string) => invoke<void>("library_restore", { id }),
+  libraryCounts: () => invoke<Record<string, number>>("library_counts"),
+
+  /* Services */
+  serviceList: () => invoke<Service[]>("service_list"),
+  serviceGet: (id: string) => invoke<Service>("service_get", { id }),
+  serviceSave: (service: Partial<Service> & { id: string; name: string }) => invoke<Service>("service_save", { service }),
+  serviceDelete: (id: string) => invoke<void>("service_delete", { id }),
+
+  /* Settings */
+  settingsGet: <T>(key: string) => invoke<T | null>("settings_get", { key }),
+  settingsSet: (key: string, value: unknown) => invoke<void>("settings_set", { key, value }),
+  historyList: (limit?: number) =>
+    invoke<{ id: number; at: number; serviceId?: string; command: string; sceneRevision: number; result: string }[]>("history_list", { limit }),
+
+  /* Assets */
+  assetImport: (paths: string[]) =>
+    invoke<{ ok: boolean; path: string; asset?: Asset; error?: string }[]>("asset_import", { paths }),
+  assetImportBytes: async (name: string, bytes: Uint8Array) => {
+    if (!inTauri) {
+      const m = await getMock();
+      return m.mockImportBytes(name, bytes);
+    }
+    // Header values must be ASCII; the display name can be corrected afterwards with assetUpdate.
+    const safe = name.replace(/[^\x20-\x7E]/g, "_");
+    const asset = await tauriInvoke<Asset>("asset_import_bytes", bytes, { headers: { "x-name": safe } });
+    if (safe !== name) await tauriInvoke("asset_update", { hash: asset.hash, name });
+    return { ...asset, name };
+  },
+  assetList: (kind?: string, includeArchived = false) => invoke<Asset[]>("asset_list", { kind, includeArchived }),
+  assetGet: (hash: string) => invoke<Asset | null>("asset_get", { hash }),
+  assetUpdate: (hash: string, patch: { name?: string; meta?: Record<string, unknown> }) => invoke<void>("asset_update", { hash, ...patch }),
+  assetArchive: (hash: string, archived: boolean) => invoke<void>("asset_archive", { hash, archived }),
+  assetCheck: (hashes: string[]) => invoke<string[]>("asset_check", { hashes }),
+  readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
+  readBinaryFile: async (path: string) => new Uint8Array(await invoke<ArrayBuffer>("read_binary_file", { path })),
+
+  /* Bible */
+  bibleInstall: (path: string) => invoke<BiblePack>("bible_install", { path }),
+  bibleInstallJson: (json: string) => invoke<BiblePack>("bible_install_json", { json }),
+  bibleList: () => invoke<BiblePack[]>("bible_list"),
+  bibleRemove: (id: string) => invoke<void>("bible_remove", { id }),
+  biblePassage: (translation: string, book: string, chapter: number, start: number, end: number) =>
+    invoke<VerseRow[]>("bible_passage", { translation, book, chapter, start, end }),
+  bibleSearch: (translation: string, query: string, limit = 100) => invoke<VerseRow[]>("bible_search", { translation, query, limit }),
+
+  /* Backups */
+  backupCreate: () => invoke<string>("backup_create"),
+  backupList: () => invoke<{ name: string; size: number; modified: number; kind: string }[]>("backup_list"),
+  backupRestore: (name: string) => invoke<void>("backup_restore", { name }),
+
+  /* Packages and documents */
+  packageExport: (path: string, manifest: unknown, service: unknown, resources: unknown[], assetHashes: string[]) =>
+    invoke<{ size: number; entries: number }>("package_export", { path, manifest, service, resources, assetHashes }),
+  packageInspect: (path: string) => invoke<PackageInspect>("package_inspect", { path }),
+  packageImport: (path: string) => invoke<PackageInspect>("package_import", { path }),
+  docxExtract: (path: string) => invoke<DocBlock[]>("docx_extract", { path }),
+  pptxImport: (path: string) => invoke<PptxImport>("pptx_import", { path }),
+
+  /* Live coordinator */
+  liveState: () => invoke<LiveState>("live_state"),
+  liveFrame: () => invoke<Frame>("live_frame"),
+  livePreview: (target: LiveTarget | null) => invoke<number>("live_preview", { target }),
+  liveGo: (commandId: string, target: LiveTarget, transition?: { slide: RenderSlide; durationMs: number } | null) =>
+    invoke<number>("live_go", { commandId, target, transition: transition ?? null }),
+  liveStep: (commandId: string, delta: number) =>
+    invoke<{ moved: boolean; revision: number; boundary?: "start" | "end"; reason?: string }>("live_step", { commandId, delta }),
+  liveGoto: (commandId: string, itemId: string, index: number) => invoke<number>("live_goto", { commandId, itemId, index }),
+  liveMode: (mode: OutputMode) => invoke<number>("live_mode", { mode }),
+  liveClearText: (on: boolean) => invoke<number>("live_clear_text", { on }),
+  liveSetLogo: (slide: RenderSlide | null) => invoke<void>("live_set_logo", { slide }),
+  liveTransition: (action: "skip" | "stop") => invoke<number>("live_transition", { action }),
+  liveOverlay: (action: "show" | "hide" | "update" | "retrigger" | "hideAll" | "reorder", cue?: Partial<OverlayCue> | { order: string[] }) =>
+    invoke<number>("live_overlay", { action, cue: cue ?? null }),
+  liveHideOverlays: (on: boolean) => invoke<number>("live_hide_overlays", { on }),
+  liveMedia: (action: "play" | "pause" | "stop" | "restart" | "volume" | "mute", value?: number) =>
+    invoke<void>("live_media", { action, value }),
+  liveCountdown: (seconds: number | null) => invoke<void>("live_countdown", { seconds }),
+  liveStageMessage: (message: string | null) => invoke<void>("live_stage_message", { message }),
+  liveClear: () => invoke<number>("live_clear"),
+  outputAck: (role: string, session: string, revision: number) => invoke<void>("output_ack", { role, session, revision }),
+
+  /* Displays */
+  monitorsList: () => invoke<MonitorInfo[]>("monitors_list"),
+  outputOpen: (role: "audience" | "confidence", monitorKey: string) => invoke<void>("output_open", { role, monitorKey }),
+  outputClose: (role: "audience" | "confidence") => invoke<void>("output_close", { role }),
+  outputIdentify: (seconds?: number) => invoke<void>("output_identify", { seconds }),
+};
+
+export interface DocBlock {
+  kind: "heading" | "paragraph" | "list" | "table";
+  level: number;
+  text: string;
+  locator: string;
+  style?: string;
+}
+
+export interface PackageInspect {
+  manifest: Record<string, unknown>;
+  service: Service;
+  resources: Resource[];
+  assets: { hash: string; name: string; present: boolean }[];
+  warnings: string[];
+}
+
+export interface PptxImport {
+  sourceHash: string;
+  filename: string;
+  width: number;
+  height: number;
+  slides: import("./types").DeckSlide[];
+  fonts: string[];
+  warnings: string[];
+}
+
+/* ---------------- Native dialogs ---------------- */
+export async function pickFiles(opts: { title?: string; multiple?: boolean; filters?: { name: string; extensions: string[] }[]; directory?: boolean }) {
+  if (!inTauri) {
+    const m = await getMock();
+    return m.mockPickFiles(opts);
+  }
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const res = await open({ title: opts.title, multiple: opts.multiple ?? false, filters: opts.filters, directory: opts.directory });
+  if (!res) return [];
+  return Array.isArray(res) ? res : [res];
+}
+
+export async function pickSavePath(opts: { title?: string; defaultPath?: string; filters?: { name: string; extensions: string[] }[] }) {
+  if (!inTauri) return null;
+  const { save } = await import("@tauri-apps/plugin-dialog");
+  return save({ title: opts.title, defaultPath: opts.defaultPath, filters: opts.filters });
+}
+
+export async function confirmDialog(message: string, title = "Altar Studio"): Promise<boolean> {
+  if (!inTauri) return window.confirm(message);
+  const { confirm } = await import("@tauri-apps/plugin-dialog");
+  return confirm(message, { title, kind: "warning" });
+}

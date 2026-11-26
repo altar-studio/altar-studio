@@ -1,0 +1,92 @@
+/* Shared camera capture sessions (FEED03: share capture sessions across views; updating text must
+ * never reconnect the live camera). Local cameras use the media-device capture adapter. */
+import type { FeedData } from "@/lib/types";
+
+interface Session {
+  stream: Promise<MediaStream>;
+  refs: number;
+  status: "connecting" | "live" | "offline" | "denied";
+  listeners: Set<(s: Session["status"]) => void>;
+}
+
+const sessions = new Map<string, Session>();
+
+function keyFor(feed: FeedData) {
+  return `${feed.type}:${feed.deviceId ?? feed.url ?? ""}:${feed.width ?? ""}x${feed.height ?? ""}@${feed.frameRate ?? ""}`;
+}
+
+function setStatus(s: Session, st: Session["status"]) {
+  s.status = st;
+  s.listeners.forEach((l) => l(st));
+}
+
+export function acquireCamera(feed: FeedData): { key: string; session: Session } | null {
+  if (feed.type !== "local") return null; // RTSP / phone sources need the native decoder adapter
+  if (!navigator.mediaDevices?.getUserMedia) return null;
+  const key = keyFor(feed);
+  let s = sessions.get(key);
+  if (!s) {
+    const session: Session = { refs: 0, status: "connecting", listeners: new Set(), stream: null as unknown as Promise<MediaStream> };
+    session.stream = navigator.mediaDevices
+      .getUserMedia({
+        audio: false, // camera inputs are video-only in the MVP to avoid room-audio feedback
+        video: {
+          deviceId: feed.deviceId ? { exact: feed.deviceId } : undefined,
+          width: feed.width ? { ideal: feed.width } : { ideal: 1920 },
+          height: feed.height ? { ideal: feed.height } : { ideal: 1080 },
+          frameRate: feed.frameRate ? { ideal: feed.frameRate } : undefined,
+        },
+      })
+      .then((stream) => {
+        setStatus(session, "live");
+        stream.getVideoTracks().forEach((t) =>
+          t.addEventListener("ended", () => {
+            setStatus(session, "offline");
+            sessions.delete(key);
+          }),
+        );
+        return stream;
+      })
+      .catch((e) => {
+        setStatus(session, e?.name === "NotAllowedError" ? "denied" : "offline");
+        sessions.delete(key);
+        throw e;
+      });
+    sessions.set(key, session);
+    s = session;
+  }
+  s.refs++;
+  return { key, session: s };
+}
+
+export function releaseCamera(key: string) {
+  const s = sessions.get(key);
+  if (!s) return;
+  s.refs--;
+  if (s.refs <= 0) {
+    // Keep the session briefly so switching views does not reconnect the camera.
+    setTimeout(() => {
+      const cur = sessions.get(key);
+      if (cur && cur.refs <= 0) {
+        cur.stream.then((st) => st.getTracks().forEach((t) => t.stop())).catch(() => {});
+        sessions.delete(key);
+      }
+    }, 4000);
+  }
+}
+
+export async function listCameras(): Promise<MediaDeviceInfo[]> {
+  if (!navigator.mediaDevices?.enumerateDevices) return [];
+  let devices = await navigator.mediaDevices.enumerateDevices();
+  if (devices.some((d) => d.kind === "videoinput" && !d.label)) {
+    // Labels are only exposed after permission is granted once.
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      s.getTracks().forEach((t) => t.stop());
+      devices = await navigator.mediaDevices.enumerateDevices();
+    } catch {
+      /* permission denied — show unlabeled devices */
+    }
+  }
+  return devices.filter((d) => d.kind === "videoinput");
+}

@@ -1,0 +1,386 @@
+/* Main View staging, Preview/Live commands and the single/double Enter gesture
+ * (FR17–FR19, SCH02–SCH06, KEY01–KEY06, BRK03–BRK05). */
+import { create } from "zustand";
+import { toast } from "sonner";
+import { api, errorMessage, listen } from "@/lib/api";
+import { contentHash, findNode, flattenItems } from "@/lib/items";
+import type { LiveState, LiveTarget, RenderSlide, ScheduleGroup, ScheduleItem, ScheduleNode } from "@/lib/types";
+import { uid } from "@/lib/utils";
+import { breakerSlide, buildItemSlides, isRenderable } from "@/render/layout";
+import { useService } from "./service";
+import { useWorkspace } from "./workspace";
+
+export interface StagedEntry {
+  item: ScheduleItem;
+  groupId: string | null;
+  slides: RenderSlide[];
+  renderable: boolean;
+  revision: number;
+}
+
+export interface Staged {
+  source: "item" | "group" | "scripture" | "library";
+  nodeId: string | null;
+  title: string;
+  entries: StagedEntry[];
+}
+
+export interface Selection {
+  itemId: string;
+  index: number;
+}
+
+interface Armed {
+  key: string; // pinned identity: item + slide + revision + context
+  at: number;
+  target: LiveTarget;
+}
+
+interface PresentStore {
+  staged: Staged | null;
+  previousStaged: Staged | null;
+  selection: Selection | null;
+  live: LiveState | null;
+  armed: Armed | null;
+  ack: { message: string; kind: "preview" | "live" | "error"; at: number } | null;
+  lastPreviewTarget: LiveTarget | null;
+
+  init: () => Promise<() => void>;
+  stageNode: (nodeId: string) => void;
+  stageItem: (item: ScheduleItem, source: Staged["source"], title?: string) => void;
+  restageCurrent: () => void;
+  goBack: () => void;
+  select: (sel: Selection | null) => void;
+  moveSelection: (delta: number) => void;
+
+  currentTarget: () => LiveTarget | null;
+  sendPreview: (target?: LiveTarget | null) => Promise<boolean>;
+  goLive: (target?: LiveTarget | null, opts?: { skipTransition?: boolean }) => Promise<boolean>;
+  enterGesture: (e: KeyboardEvent, context: string) => Promise<void>;
+  cancelGesture: (reason?: string) => void;
+  liveStep: (delta: number) => Promise<void>;
+  setMode: (mode: "content" | "black" | "logo") => Promise<void>;
+  toggleClearText: () => Promise<void>;
+  stopMedia: () => Promise<void>;
+  flash: (message: string, kind: "preview" | "live" | "error") => void;
+}
+
+function stagedEntry(item: ScheduleItem, groupId: string | null): StagedEntry {
+  const lc = useWorkspace.getState().layout();
+  return {
+    item,
+    groupId,
+    slides: isRenderable(item.kind) ? buildItemSlides(item, lc) : [],
+    renderable: isRenderable(item.kind),
+    revision: contentHash([item.snapshot, item.layout, item.themeId, item.background]),
+  };
+}
+
+let enterDownAt = 0;
+let enterHeld = false;
+let suppressUntil = 0;
+
+export const usePresent = create<PresentStore>((set, get) => ({
+  staged: null,
+  previousStaged: null,
+  selection: null,
+  live: null,
+  armed: null,
+  ack: null,
+  lastPreviewTarget: null,
+
+  init: async () => {
+    set({ live: await api.liveState() });
+    const un1 = await listen<LiveState>("live:state", (live) => set({ live }));
+    const un2 = await listen<{ role: string; monitor: string }>("output:lost", (p) => {
+      get().cancelGesture("output");
+      toast.error(`${p.role === "audience" ? "Audience" : "Confidence"} display disconnected`, {
+        description: "Output was closed and set to black. Reassign a display and resume explicitly.",
+        duration: 15000,
+      });
+    });
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === "Enter") enterHeld = false;
+    };
+    const onBlur = () => get().cancelGesture("focus");
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      un1();
+      un2();
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  },
+
+  /* ---------------- Staging (never touches Live) ---------------- */
+
+  stageNode: (nodeId) => {
+    const svc = useService.getState().current;
+    if (!svc) return;
+    const f = findNode(svc.data.items, nodeId);
+    if (!f) return;
+    let staged: Staged;
+    if (f.node.type === "group") {
+      const g = f.node as ScheduleGroup;
+      staged = { source: "group", nodeId, title: g.name, entries: g.children.map((c) => stagedEntry(c, g.id)) };
+    } else {
+      staged = { source: "item", nodeId, title: f.node.title, entries: [stagedEntry(f.node, f.parent?.id ?? null)] };
+    }
+    const prev = get().staged;
+    // Highlight the first available slide as the initial target (SCH02).
+    const first = staged.entries.find((e) => e.slides.length);
+    get().cancelGesture("selection");
+    set({
+      staged,
+      previousStaged: prev?.source === "group" && staged.source !== "group" ? prev : get().previousStaged,
+      selection: first ? { itemId: first.item.id, index: 0 } : null,
+    });
+  },
+
+  stageItem: (item, source, title) => {
+    const prev = get().staged;
+    const staged: Staged = { source, nodeId: null, title: title ?? item.title, entries: [stagedEntry(item, null)] };
+    const first = staged.entries[0].slides.length ? { itemId: item.id, index: 0 } : null;
+    get().cancelGesture("selection");
+    set({ staged, previousStaged: prev && prev.source !== source ? prev : get().previousStaged, selection: first });
+  },
+
+  /** Rebuild staged slides after an edit; keeps the selection by ID (SCH05). */
+  restageCurrent: () => {
+    const st = get().staged;
+    if (!st) return;
+    const svc = useService.getState().current;
+    let entries = st.entries;
+    if (svc && st.nodeId) {
+      const f = findNode(svc.data.items, st.nodeId);
+      if (!f) {
+        set({ staged: null, selection: null });
+        return;
+      }
+      entries =
+        f.node.type === "group"
+          ? f.node.children.map((c) => stagedEntry(c, f.node.id))
+          : [stagedEntry(f.node, f.parent?.id ?? null)];
+    } else {
+      entries = st.entries.map((e) => stagedEntry(e.item, e.groupId));
+    }
+    const sel = get().selection;
+    const entry = sel && entries.find((e) => e.item.id === sel.itemId);
+    const changed = !entry || entry.revision !== st.entries.find((e) => e.item.id === sel?.itemId)?.revision;
+    if (changed) get().cancelGesture("edit");
+    set({
+      staged: { ...st, entries },
+      selection: entry ? { itemId: entry.item.id, index: Math.min(sel!.index, Math.max(0, entry.slides.length - 1)) } : null,
+    });
+  },
+
+  goBack: () => {
+    const prev = get().previousStaged;
+    if (!prev) return;
+    get().cancelGesture("selection");
+    const first = prev.entries.find((e) => e.slides.length);
+    set({ staged: prev, previousStaged: null, selection: first ? { itemId: first.item.id, index: 0 } : null });
+  },
+
+  select: (selection) => {
+    const cur = get().selection;
+    if (cur?.itemId !== selection?.itemId || cur?.index !== selection?.index) get().cancelGesture("selection");
+    set({ selection });
+  },
+
+  // Arrow keys move staged selection only (FR18).
+  moveSelection: (delta) => {
+    const { staged, selection } = get();
+    if (!staged) return;
+    const flat: Selection[] = [];
+    staged.entries.forEach((e) => e.slides.forEach((_, i) => flat.push({ itemId: e.item.id, index: i })));
+    if (!flat.length) return;
+    const cur = selection ? flat.findIndex((s) => s.itemId === selection.itemId && s.index === selection.index) : -1;
+    const next = Math.max(0, Math.min(flat.length - 1, cur + delta));
+    get().select(flat[next]);
+  },
+
+  currentTarget: () => {
+    const { staged, selection } = get();
+    if (!staged || !selection) return null;
+    const entry = staged.entries.find((e) => e.item.id === selection.itemId);
+    if (!entry || !entry.slides.length) return null;
+    return {
+      itemId: entry.item.id,
+      serviceId: useService.getState().current?.id,
+      sectionId: entry.groupId ?? entry.item.id,
+      title: entry.item.title,
+      kind: entry.item.kind,
+      sourceRevision: entry.revision,
+      slides: entry.slides,
+      index: Math.min(selection.index, entry.slides.length - 1),
+    };
+  },
+
+  /* ---------------- Preview / Live ---------------- */
+
+  sendPreview: async (target) => {
+    const t = target === undefined ? get().currentTarget() : target;
+    if (!t) return false;
+    const slide = t.slides[t.index];
+    if (!slide.ready) {
+      get().flash(`Not ready: ${slide.notReadyReason ?? "content is not ready"}`, "error");
+      return false;
+    }
+    try {
+      await api.livePreview(t);
+      set({ lastPreviewTarget: t });
+      get().flash("Preview", "preview");
+      return true;
+    } catch (e) {
+      get().flash(errorMessage(e), "error");
+      return false;
+    }
+  },
+
+  goLive: async (target, opts) => {
+    const t = target === undefined ? get().currentTarget() : target;
+    if (!t) return false;
+    get().cancelGesture("live");
+    const slide = t.slides[t.index];
+    if (!slide.ready) {
+      get().flash(`Not ready: ${slide.notReadyReason ?? "content is not ready"}`, "error");
+      return false;
+    }
+    const transition = opts?.skipTransition ? null : resolveTransition(t, get().live);
+    try {
+      await api.liveGo(uid(), t, transition);
+      // Keep Preview in step with what was committed.
+      void api.livePreview(t).catch(() => {});
+      get().flash(transition ? `Live after ${transition.durationMs} ms transition` : "Live", "live");
+      return true;
+    } catch (e) {
+      get().flash(errorMessage(e), "error");
+      return false;
+    }
+  },
+
+  /**
+   * Enter once → Preview immediately; a second distinct Enter on the same pinned target within the
+   * interval → Live exactly once. Held keys, auto-repeat, IME composition and triple taps never
+   * produce an extra live command.
+   */
+  enterGesture: async (e, context) => {
+    if (e.repeat || e.isComposing || enterHeld) return;
+    enterHeld = true;
+    // Use the event time, not processing time, so main-thread work cannot stretch the interval.
+    const now = e.timeStamp || performance.now();
+    enterDownAt = now;
+    if (now < suppressUntil) return; // swallow the third tap of a triple
+    const interval = useWorkspace.getState().settings.enterIntervalMs;
+    const target = get().currentTarget();
+    if (!target) return;
+    const slide = target.slides[target.index];
+    const key = `${context}|${target.itemId}|${slide.id}|${target.sourceRevision}`;
+    const armed = get().armed;
+    if (armed && armed.key === key && now - armed.at <= interval) {
+      set({ armed: null });
+      suppressUntil = now + interval;
+      await get().goLive(armed.target);
+      return;
+    }
+    // First tap (or a late second tap): new Preview action, arm only if ready.
+    if (!slide.ready) {
+      set({ armed: null });
+      get().flash(`Not ready: ${slide.notReadyReason ?? "content is not ready"}`, "error");
+      return;
+    }
+    set({ armed: { key, at: now, target } });
+    const ok = await get().sendPreview(target);
+    if (!ok) set({ armed: null });
+  },
+
+  cancelGesture: () => {
+    if (get().armed) set({ armed: null });
+  },
+
+  liveStep: async (delta) => {
+    try {
+      const r = await api.liveStep(uid(), delta);
+      if (!r.moved && r.boundary) get().flash(r.boundary === "end" ? "End of item — holding" : "Start of item", "live");
+    } catch (e) {
+      get().flash(errorMessage(e), "error");
+    }
+  },
+
+  setMode: async (mode) => {
+    get().cancelGesture("mode");
+    try {
+      await api.liveMode(mode);
+    } catch (e) {
+      get().flash(errorMessage(e), "error");
+    }
+  },
+
+  toggleClearText: async () => {
+    const on = !get().live?.clearText;
+    await api.liveClearText(on);
+  },
+
+  stopMedia: async () => {
+    await api.liveMedia("stop");
+  },
+
+  flash: (message, kind) => set({ ack: { message, kind, at: Date.now() } }),
+}));
+
+/** Resolve whether a timed transition breaker applies to this Go Live (BRK02, BRK04). */
+function resolveTransition(target: LiveTarget, live: LiveState | null): { slide: RenderSlide; durationMs: number } | null {
+  const ws = useWorkspace.getState();
+  const lc = ws.layout();
+  const svc = useService.getState().current;
+  const liveItemId = live?.live?.itemId;
+  if (liveItemId === target.itemId) return null; // stepping within an item never retriggers
+  let assignment: { breakerId?: string; durationMs?: number } | null = null;
+  if (svc) {
+    const flat = flattenItems(svc.data.items);
+    const entry = flat.find((f) => f.item.id === target.itemId);
+    const liveEntry = flat.find((f) => f.item.id === liveItemId);
+    if (entry?.item.transition?.enabled) assignment = entry.item.transition;
+    else if (entry?.group?.transition?.enabled && liveEntry?.group?.id !== entry.group.id) assignment = entry.group.transition;
+    else if (ws.settings.sectionBoundaryTransitions && live?.live && (live.live.sectionId ?? live.live.itemId) !== target.sectionId)
+      assignment = { breakerId: ws.settings.church.transitionBreakerId };
+  }
+  if (!assignment) return null;
+  const breakerId = assignment.breakerId ?? ws.settings.church.transitionBreakerId;
+  const b = lc.breaker(breakerId);
+  if (!b) return null;
+  const slide = breakerSlide(`transition-${breakerId}`, b.title, b.data, lc);
+  if (!slide.ready) return null; // never show a broken breaker; commit directly instead
+  const durationMs = assignment.durationMs ?? (b.data.mode === "timed" ? b.data.durationMs : ws.settings.church.transitionMs);
+  return { slide, durationMs };
+}
+
+/** Configure the held logo used by Ctrl+L from the church profile. */
+export async function syncLogo() {
+  const ws = useWorkspace.getState();
+  const lc = ws.layout();
+  const id = ws.settings.church.logoBreakerId;
+  const b = lc.breaker(id);
+  if (b) await api.liveSetLogo(breakerSlide(`logo-${id}`, b.title, b.data, lc));
+  else if (ws.settings.church.logoHash) {
+    await api.liveSetLogo(
+      breakerSlide(
+        "logo-church",
+        ws.settings.church.name,
+        { mode: "held", durationMs: 0, logoHash: ws.settings.church.logoHash, logoScale: 45, background: { type: "color", color: "#000", fit: "fill", dim: 0, loop: false, muted: true } },
+        lc,
+      ),
+    );
+  } else await api.liveSetLogo(null);
+}
+
+export function allSlides(staged: Staged | null) {
+  return staged?.entries.flatMap((e) => e.slides) ?? [];
+}
+
+export type { ScheduleNode };
+export { enterDownAt };
+
+if (import.meta.env.DEV) (window as unknown as { __present: typeof usePresent }).__present = usePresent;

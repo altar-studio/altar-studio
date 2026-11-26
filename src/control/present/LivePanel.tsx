@@ -1,0 +1,355 @@
+/* Preview and Live monitors with explicit labels (never color alone), live stepping, transition
+ * status, media transport and the active overlay stack (FR17–FR22, LTH04). */
+import * as React from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  Layers,
+  MessageSquareText,
+  Pause,
+  Play,
+  RotateCcw,
+  Send,
+  SkipForward,
+  Square,
+  Timer,
+  Volume2,
+  VolumeX,
+  X,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge, ScrollArea, Slider } from "@/components/ui/misc";
+import { Popover, PopoverContent, PopoverTrigger, Tip } from "@/components/ui/overlay";
+import { api } from "@/lib/api";
+import { frameFromState } from "@/lib/frame";
+import { uid, cn } from "@/lib/utils";
+import { SceneView } from "@/render/SceneView";
+import { SlideView } from "@/render/SlideRenderer";
+import { canvasFor } from "@/render/layout";
+import { usePresent } from "@/state/present";
+import { useWorkspace } from "@/state/workspace";
+
+export function LivePanel() {
+  const live = usePresent((s) => s.live);
+  const ack = usePresent((s) => s.ack);
+  const aspect = useWorkspace((s) => s.settings.aspect);
+  const canvas = canvasFor(aspect);
+  const frame = React.useMemo(() => (live ? frameFromState(live) : null), [live]);
+  const preview = live?.preview;
+  const previewSlide = preview?.slides[preview.index];
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-1.5">
+      {/* Preview */}
+      <section className="flex flex-col overflow-hidden rounded-xl border border-hairline bg-panel" aria-label="Preview">
+        <MonitorHeader kind="preview" title={preview?.title} detail={previewSlide ? `${previewSlide.label} · ${preview!.index + 1}/${preview!.slides.length}` : undefined} />
+        <div className="relative bg-black">
+          {previewSlide ? (
+            <SlideView slide={previewSlide} mode="preview" className="aspect-video w-full" showOverflow />
+          ) : (
+            <div className="flex aspect-video w-full items-center justify-center text-xs text-white/40">Press Enter to preview the staged slide</div>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5 p-1.5">
+          <Button
+            variant="live"
+            className="h-9 flex-1 text-[13px]"
+            disabled={!previewSlide?.ready}
+            data-enter-gesture="true"
+            onClick={() => preview && void usePresent.getState().goLive(preview)}
+          >
+            <Send /> GO LIVE
+          </Button>
+          <Tip label="Preview staged slide" shortcut="Enter">
+            <Button variant="secondary" size="icon" onClick={() => void usePresent.getState().sendPreview()} aria-label="Preview staged slide">
+              <Eye />
+            </Button>
+          </Tip>
+        </div>
+      </section>
+
+      {/* Live */}
+      <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-live/40 bg-panel" aria-label="Live output">
+        <MonitorHeader
+          kind="live"
+          title={frame?.transition ? `Transition → ${frame.transition.queuedTitle}` : (live?.live?.title ?? undefined)}
+          detail={live?.live ? `${live.live.slides[live.live.index]?.label ?? ""} · ${live.live.index + 1}/${live.live.slides.length}` : undefined}
+          mode={live?.mode}
+          clearText={live?.clearText}
+        />
+        <div className="relative bg-black">
+          {frame && <SceneView frame={frame} mode="live" canvas={canvas} className="aspect-video w-full" />}
+          {ack && Date.now() - ack.at < 1800 && <AckToast key={ack.at} ack={ack} />}
+        </div>
+        <TransitionBar />
+        <div className="flex items-center gap-1 border-b border-hairline p-1.5">
+          <Tip label="Previous live slide" shortcut="PageUp">
+            <Button variant="secondary" size="sm" className="flex-1" onClick={() => void usePresent.getState().liveStep(-1)} disabled={!live?.live}>
+              <ChevronLeft /> Prev
+            </Button>
+          </Tip>
+          <Tip label="Next live slide" shortcut="PageDown">
+            <Button variant="secondary" size="sm" className="flex-1" onClick={() => void usePresent.getState().liveStep(1)} disabled={!live?.live}>
+              Next <ChevronRight />
+            </Button>
+          </Tip>
+        </div>
+        <ScrollArea className="min-h-0 flex-1">
+          <LiveStrip />
+          <MediaTransport />
+          <OverlayStackPanel />
+          <StagePanel />
+        </ScrollArea>
+      </section>
+    </div>
+  );
+}
+
+function MonitorHeader({
+  kind,
+  title,
+  detail,
+  mode,
+  clearText,
+}: {
+  kind: "preview" | "live";
+  title?: string;
+  detail?: string;
+  mode?: string;
+  clearText?: boolean;
+}) {
+  const live = usePresent((s) => s.live);
+  const audience = live?.audience;
+  return (
+    <header className="flex h-8 items-center gap-2 border-b border-hairline px-2">
+      {kind === "live" ? (
+        <Badge variant="live" className="gap-1">
+          <span className="size-1.5 animate-live-pulse rounded-full bg-white" /> Live
+        </Badge>
+      ) : (
+        <Badge variant="preview">Preview</Badge>
+      )}
+      <span className="min-w-0 flex-1 truncate text-[12px] font-medium">{title ?? <span className="text-muted-foreground">—</span>}</span>
+      {detail && <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">{detail}</span>}
+      {kind === "live" && mode === "black" && <Badge variant="outline" className="border-white/40 text-white">Black</Badge>}
+      {kind === "live" && mode === "logo" && <Badge>Logo</Badge>}
+      {kind === "live" && clearText && <Badge variant="warning">Text cleared</Badge>}
+      {kind === "live" && (
+        <span className="font-mono text-[10px] text-muted-foreground" title="Scene revision / audience acknowledged revision">
+          r{live?.revision ?? 0}
+          {audience ? (audience.ackRevision >= (live?.revision ?? 0) ? " ✓" : ` · ack ${audience.ackRevision}`) : ""}
+        </span>
+      )}
+    </header>
+  );
+}
+
+function AckToast({ ack }: { ack: { message: string; kind: string } }) {
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center animate-in fade-in-0 slide-in-from-bottom-1">
+      <span
+        className={cn(
+          "rounded-md px-2.5 py-1 text-[11px] font-semibold shadow-lg",
+          ack.kind === "live" ? "bg-live text-white" : ack.kind === "preview" ? "bg-preview text-black" : "bg-destructive text-white",
+        )}
+        role="status"
+      >
+        {ack.message}
+      </span>
+    </div>
+  );
+}
+
+function TransitionBar() {
+  const t = usePresent((s) => s.live?.transition);
+  const [, force] = React.useReducer((x: number) => x + 1, 0);
+  const startRef = React.useRef<{ id: string; at: number } | null>(null);
+  if (t && startRef.current?.id !== t.id) startRef.current = { id: t.id, at: performance.now() };
+  React.useEffect(() => {
+    if (!t) return;
+    let raf = 0;
+    const loop = () => {
+      force();
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [t?.id]);
+  if (!t) return null;
+  const pct = Math.min(100, ((performance.now() - (startRef.current?.at ?? 0)) / t.durationMs) * 100);
+  return (
+    <div className="flex items-center gap-2 border-b border-hairline bg-primary/10 px-2 py-1.5">
+      <Timer className="size-3.5 text-[#8fadff]" />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[11px] font-medium">Transition · then “{t.queuedTitle}”</div>
+        <div className="mt-1 h-1 overflow-hidden rounded bg-white/10">
+          <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
+        </div>
+      </div>
+      <Tip label="Commit the queued item now">
+        <Button size="xs" variant="secondary" onClick={() => void api.liveTransition("skip")}>
+          <SkipForward /> Skip
+        </Button>
+      </Tip>
+      <Tip label="Hold the breaker on screen">
+        <Button size="xs" variant="secondary" onClick={() => void api.liveTransition("stop")}>
+          <Square /> Stop
+        </Button>
+      </Tip>
+    </div>
+  );
+}
+
+function LiveStrip() {
+  const live = usePresent((s) => s.live?.live);
+  if (!live || live.slides.length < 2) return null;
+  return (
+    <div className="border-b border-hairline p-2">
+      <div className="mb-1.5 text-[10.5px] font-semibold tracking-wider text-muted-foreground uppercase">Live item slides</div>
+      <div className="grid grid-cols-3 gap-1.5">
+        {live.slides.map((s, i) => (
+          <button
+            key={s.id}
+            onClick={() => void api.liveGoto(uid(), live.itemId, i)}
+            className={cn("overflow-hidden rounded border-2 text-left", i === live.index ? "border-live" : "border-transparent hover:border-hairline-strong")}
+            aria-label={`Go to live slide ${i + 1}`}
+          >
+            <SlideView slide={s} className="aspect-video w-full" />
+            <div className="truncate px-1 py-0.5 text-[9.5px] text-muted-foreground">
+              {i + 1}. {s.label}
+            </div>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function MediaTransport() {
+  const live = usePresent((s) => s.live);
+  const slide = live?.live?.slides[live.live.index];
+  const hasMedia = slide && (slide.media || slide.background.type === "video");
+  if (!live || !hasMedia) return null;
+  const m = live.media;
+  return (
+    <div className="border-b border-hairline p-2">
+      <div className="mb-1.5 flex items-center gap-2 text-[10.5px] font-semibold tracking-wider text-muted-foreground uppercase">
+        Media
+        <Badge variant={m.state === "playing" ? "success" : "secondary"}>{m.state}</Badge>
+        {m.muted && <Badge variant="warning">Muted</Badge>}
+      </div>
+      <div className="flex items-center gap-1">
+        <Button size="icon-sm" variant="secondary" onClick={() => void api.liveMedia(m.state === "playing" ? "pause" : "play")} aria-label={m.state === "playing" ? "Pause" : "Play"}>
+          {m.state === "playing" ? <Pause /> : <Play />}
+        </Button>
+        <Button size="icon-sm" variant="secondary" onClick={() => void api.liveMedia("stop")} aria-label="Stop media">
+          <Square />
+        </Button>
+        <Button size="icon-sm" variant="secondary" onClick={() => void api.liveMedia("restart")} aria-label="Restart media">
+          <RotateCcw />
+        </Button>
+        <Button size="icon-sm" variant="ghost" onClick={() => void api.liveMedia("mute")} aria-label={m.muted ? "Unmute" : "Mute"}>
+          {m.muted ? <VolumeX /> : <Volume2 />}
+        </Button>
+        <Slider className="mx-1 flex-1" min={0} max={100} value={[Math.round(m.volume * 100)]} onValueChange={([v]) => void api.liveMedia("volume", v / 100)} aria-label="Master volume" />
+      </div>
+    </div>
+  );
+}
+
+function OverlayStackPanel() {
+  const overlays = usePresent((s) => s.live?.overlays) ?? NO_OVERLAYS;
+  const hidden = usePresent((s) => s.live?.hideOverlays);
+  if (!overlays.length) return null;
+  return (
+    <div className="border-b border-hairline p-2">
+      <div className="mb-1.5 flex items-center gap-2 text-[10.5px] font-semibold tracking-wider text-muted-foreground uppercase">
+        <Layers className="size-3" /> Lower thirds
+        {hidden && <Badge variant="warning">Hidden</Badge>}
+        <Button size="xs" variant="ghost" className="ml-auto h-5" onClick={() => void api.liveOverlay("hideAll")}>
+          Hide all
+        </Button>
+      </div>
+      <div className="flex flex-col gap-1">
+        {overlays.map((o, i) => (
+          <div key={o.id} className="flex items-center gap-1.5 rounded-md bg-panel-sunken px-2 py-1 text-[11.5px]">
+            <span className="font-mono text-[10px] text-muted-foreground">{i + 1}</span>
+            <span className="min-w-0 flex-1 truncate">{o.title}</span>
+            <Button size="icon-xs" variant="ghost" onClick={() => void api.liveOverlay("retrigger", o)} aria-label="Retrigger">
+              <RotateCcw />
+            </Button>
+            <Button size="icon-xs" variant="ghost" onClick={() => void api.liveOverlay("hide", { id: o.id })} aria-label="Hide">
+              <X />
+            </Button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function StagePanel() {
+  const live = usePresent((s) => s.live);
+  const conf = useWorkspace((s) => s.settings.confidence);
+  const [msg, setMsg] = React.useState("");
+  const [, tick] = React.useReducer((x: number) => x + 1, 0);
+  React.useEffect(() => {
+    if (!live?.countdownEnd) return;
+    const t = setInterval(tick, 1000);
+    return () => clearInterval(t);
+  }, [live?.countdownEnd]);
+  const remaining = live?.countdownEnd ? Math.max(0, Math.round((live.countdownEnd - Date.now()) / 1000)) : null;
+  return (
+    <div className="p-2">
+      <div className="mb-1.5 text-[10.5px] font-semibold tracking-wider text-muted-foreground uppercase">Stage display</div>
+      <div className="flex items-center gap-1">
+        <Timer className="size-3.5 text-muted-foreground" />
+        {remaining !== null ? (
+          <>
+            <span className="font-mono text-sm tabular-nums">
+              {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")}
+            </span>
+            <Button size="xs" variant="ghost" onClick={() => void api.liveCountdown(null)}>
+              Clear
+            </Button>
+          </>
+        ) : (
+          <Button size="xs" variant="secondary" onClick={() => void api.liveCountdown(conf.countdownMinutes * 60)}>
+            Start {conf.countdownMinutes} min countdown
+          </Button>
+        )}
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button size="xs" variant="secondary" className="ml-auto">
+              <MessageSquareText /> {live?.message ? "Message on" : "Message"}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="w-72">
+            <form
+              className="flex flex-col gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void api.liveStageMessage(msg);
+              }}
+            >
+              <div className="text-xs font-medium">Message to the stage display</div>
+              <Input value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="e.g. Wrap up in 2 minutes" />
+              <div className="flex justify-end gap-1.5">
+                <Button type="button" size="xs" variant="ghost" onClick={() => void api.liveStageMessage(null)}>
+                  Clear
+                </Button>
+                <Button type="submit" size="xs">
+                  Show
+                </Button>
+              </div>
+            </form>
+          </PopoverContent>
+        </Popover>
+      </div>
+    </div>
+  );
+}
+
+const NO_OVERLAYS: never[] = [];

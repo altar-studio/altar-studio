@@ -1,0 +1,383 @@
+/* Main View: staged slides of the selected group, item or typed scripture range, with item
+ * separators, readiness and clear Staged/Preview/Live markers (SCH02–SCH04, FR18). */
+import * as React from "react";
+import { AlertTriangle, ArrowLeft, Columns2, Eye, LayoutGrid, Pencil, Play, Send, StickyNote, Video, Volume2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Badge, EmptyState, ScrollArea, Slider } from "@/components/ui/misc";
+import { Tip } from "@/components/ui/overlay";
+import { SimpleSelect } from "@/components/ui/menu";
+import { api } from "@/lib/api";
+import { KIND_LABEL } from "@/lib/items";
+import type { RenderSlide, ScheduleItem, SplitLayout } from "@/lib/types";
+import { cn } from "@/lib/utils";
+import { SlideView } from "@/render/SlideRenderer";
+import { usePresent, type StagedEntry } from "@/state/present";
+import { useService } from "@/state/service";
+import { useUI } from "@/state/ui";
+import { useWorkspace } from "@/state/workspace";
+import { PanelShell } from "./PresentPage";
+import { KIND_ICON } from "./ScheduleTree";
+
+export function MainView() {
+  const staged = usePresent((s) => s.staged);
+  const selection = usePresent((s) => s.selection);
+  const previousStaged = usePresent((s) => s.previousStaged);
+  const live = usePresent((s) => s.live);
+  const armed = usePresent((s) => s.armed);
+  const [size, setSize] = React.useState(() => Number(localStorage.getItem("mainview.size") ?? 200));
+  const gridRef = React.useRef<HTMLDivElement>(null);
+  const [cols, setCols] = React.useState(4);
+
+  React.useEffect(() => {
+    const el = gridRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setCols(Math.max(1, Math.floor((el.clientWidth + 8) / (size + 8)))));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [size, staged]);
+
+  // Keep the selected thumbnail in view.
+  React.useEffect(() => {
+    if (!selection) return;
+    gridRef.current?.querySelector(`[data-slide="${selection.itemId}:${selection.index}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [selection]);
+
+  const target = usePresent.getState().currentTarget();
+  const targetSlide = target?.slides[target.index];
+  const singleItem = staged?.entries.length === 1 ? staged.entries[0] : null;
+
+  return (
+    <PanelShell
+      title={
+        <span className="flex items-center gap-2 normal-case">
+          <span className="tracking-wider uppercase">Main View</span>
+          {staged && (
+            <>
+              <span className="text-hairline-strong">/</span>
+              <span className="truncate font-display text-[12.5px] tracking-normal text-foreground normal-case">{staged.title}</span>
+            </>
+          )}
+        </span>
+      }
+      icon={<LayoutGrid />}
+      actions={
+        <>
+          {previousStaged && (
+            <Tip label={`Back to ${previousStaged.title}`}>
+              <Button variant="ghost" size="xs" onClick={() => usePresent.getState().goBack()}>
+                <ArrowLeft /> Back
+              </Button>
+            </Tip>
+          )}
+          {singleItem && <LayoutSelector entry={singleItem} source={staged!.source} />}
+          {singleItem && staged?.source === "item" && (
+            <Tip label="Edit item">
+              <Button variant="ghost" size="icon-xs" onClick={() => useUI.getState().openEditor({ kind: "scheduleItem", itemId: singleItem.item.id })}>
+                <Pencil />
+              </Button>
+            </Tip>
+          )}
+          <div className="ml-1 hidden w-24 items-center lg:flex" title="Thumbnail size">
+            <Slider
+              min={120}
+              max={360}
+              step={10}
+              value={[size]}
+              onValueChange={([v]) => {
+                setSize(v);
+                localStorage.setItem("mainview.size", String(v));
+              }}
+              aria-label="Thumbnail size"
+            />
+          </div>
+        </>
+      }
+    >
+      {!staged ? (
+        <EmptyState
+          icon={<LayoutGrid />}
+          title="Nothing staged"
+          description="Click a schedule item or group, or type a scripture reference. Staging never changes the audience output."
+        />
+      ) : (
+        <div className="flex h-full flex-col">
+          <ScrollArea className="min-h-0 flex-1">
+            <div
+              ref={gridRef}
+              data-mainview
+              data-cols={cols}
+              data-gesture-context="main"
+              tabIndex={0}
+              className="flex flex-col gap-4 p-3 outline-none"
+              aria-label="Staged slides. Arrow keys move selection, Enter previews, Enter twice goes live."
+            >
+              {staged.entries.map((entry) => (
+                <EntryBlock key={entry.item.id} entry={entry} size={size} showHeader={staged.entries.length > 1 || staged.source === "group"} liveItemId={live?.live?.itemId} liveIndex={live?.live?.index} previewItemId={live?.preview?.itemId} previewIndex={live?.preview?.index} />
+              ))}
+            </div>
+          </ScrollArea>
+          <footer className="flex h-10 shrink-0 items-center gap-2 border-t border-hairline px-3">
+            {targetSlide ? (
+              <>
+                <Badge>Staged</Badge>
+                <span className="min-w-0 truncate text-xs">
+                  <span className="font-medium">{target!.title}</span>
+                  <span className="text-muted-foreground"> · {targetSlide.label} ({target!.index + 1}/{target!.slides.length})</span>
+                </span>
+                {!targetSlide.ready && (
+                  <span className="flex items-center gap-1 text-xs text-destructive">
+                    <AlertTriangle className="size-3.5" /> {targetSlide.notReadyReason}
+                  </span>
+                )}
+                {armed && <span className="animate-pulse text-[11px] font-semibold text-preview">Enter again to go live</span>}
+                <div className="ml-auto flex items-center gap-1.5">
+                  <Button size="sm" variant="secondary" onClick={() => void usePresent.getState().sendPreview()} disabled={!targetSlide.ready}>
+                    <Eye /> Preview <kbd className="ml-1 font-mono text-[10px] opacity-60">Enter</kbd>
+                  </Button>
+                  <Button size="sm" variant="live" onClick={() => void usePresent.getState().goLive()} disabled={!targetSlide.ready}>
+                    <Send /> Go Live <kbd className="ml-1 font-mono text-[10px] opacity-70">Ctrl+Enter</kbd>
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <span className="text-xs text-muted-foreground">Select a slide to prepare it</span>
+            )}
+          </footer>
+        </div>
+      )}
+    </PanelShell>
+  );
+}
+
+function EntryBlock({
+  entry,
+  size,
+  showHeader,
+  liveItemId,
+  liveIndex,
+  previewItemId,
+  previewIndex,
+}: {
+  entry: StagedEntry;
+  size: number;
+  showHeader: boolean;
+  liveItemId?: string;
+  liveIndex?: number;
+  previewItemId?: string;
+  previewIndex?: number;
+}) {
+  const selection = usePresent((s) => s.selection);
+  const Icon = KIND_ICON[entry.item.kind];
+  return (
+    <div className="flex flex-col gap-2">
+      {showHeader && (
+        <div className="flex items-center gap-2 border-b border-hairline pb-1.5">
+          <Icon className="size-3.5 text-muted-foreground" />
+          <span className="truncate text-[12px] font-semibold">{entry.item.title}</span>
+          <span className="text-[10.5px] text-muted-foreground">{KIND_LABEL[entry.item.kind]}</span>
+          {entry.renderable && <span className="text-[10.5px] text-muted-foreground">· {entry.slides.length} slides</span>}
+          {liveItemId === entry.item.id && <Badge variant="live">Live</Badge>}
+        </div>
+      )}
+      {!entry.renderable ? (
+        <NonVisualCard item={entry.item} />
+      ) : entry.slides.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-hairline-strong p-4 text-xs text-muted-foreground">This item has no slides yet. Edit it to add content.</div>
+      ) : (
+        <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${size}px, 1fr))` }}>
+          {entry.slides.map((slide, i) => (
+            <Thumb
+              key={slide.id}
+              slide={slide}
+              index={i}
+              selected={selection?.itemId === entry.item.id && selection.index === i}
+              isLive={liveItemId === entry.item.id && liveIndex === i}
+              isPreview={previewItemId === entry.item.id && previewIndex === i}
+              onSelect={() => usePresent.getState().select({ itemId: entry.item.id, index: i })}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Thumb({
+  slide,
+  index,
+  selected,
+  isLive,
+  isPreview,
+  onSelect,
+}: {
+  slide: RenderSlide;
+  index: number;
+  selected: boolean;
+  isLive: boolean;
+  isPreview: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      data-slide={`${slide.itemId}:${index}`}
+      data-enter-gesture="true"
+      onClick={onSelect}
+      onDoubleClick={() => void usePresent.getState().sendPreview()}
+      className={cn(
+        "group relative flex flex-col overflow-hidden rounded-lg border-2 bg-panel-sunken text-left transition-[border-color,box-shadow] outline-none",
+        isLive ? "border-live" : isPreview ? "border-preview" : selected ? "border-primary" : "border-transparent hover:border-hairline-strong",
+        selected && "shadow-[0_0_0_3px_rgba(71,120,255,0.25)]",
+      )}
+      aria-pressed={selected}
+      aria-label={`Slide ${index + 1}${slide.label ? `, ${slide.label}` : ""}${isLive ? ", live" : ""}${isPreview ? ", in preview" : ""}`}
+    >
+      <SlideView slide={slide} className="aspect-video w-full" showOverflow />
+      <div className="flex h-6 items-center gap-1.5 px-1.5 text-[10.5px]">
+        <span className="font-mono text-muted-foreground">{index + 1}</span>
+        <span className="min-w-0 flex-1 truncate font-semibold">{slide.label}</span>
+        {slide.background.type === "video" && <Play className="size-3 text-muted-foreground" aria-label="Video background" />}
+        {slide.media && <Play className="size-3 text-[#8fadff]" aria-label="Video" />}
+        {(slide.layout === "split" || slide.layout === "camera") && <Video className="size-3 text-muted-foreground" aria-label="Camera" />}
+        {!slide.ready ? (
+          <AlertTriangle className="size-3 text-destructive" aria-label="Not ready" />
+        ) : slide.warnings.length ? (
+          <AlertTriangle className="size-3 text-warning" aria-label="Warning" />
+        ) : null}
+      </div>
+      {(isLive || isPreview || selected) && (
+        <span
+          className={cn(
+            "absolute top-1 left-1 rounded px-1 py-px text-[9px] font-bold tracking-wider uppercase",
+            isLive ? "bg-live text-white" : isPreview ? "bg-preview text-black" : "bg-primary text-white",
+          )}
+        >
+          {isLive ? "Live" : isPreview ? "Preview" : "Staged"}
+        </span>
+      )}
+      {slide.warnings.length > 0 && (
+        <span className="pointer-events-none absolute inset-x-1 top-6 hidden rounded bg-black/80 p-1 text-[10px] text-warning group-hover:block">
+          {slide.warnings.join(" · ")}
+        </span>
+      )}
+    </button>
+  );
+}
+
+/** Notes and audio-only cues are labeled controls, never blank audience slides (SCH03). */
+function NonVisualCard({ item }: { item: ScheduleItem }) {
+  if (item.kind === "note") {
+    return (
+      <div className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/5 p-3 text-xs">
+        <StickyNote className="mt-0.5 size-4 text-warning" />
+        <div>
+          <div className="font-semibold text-warning">Private note — never projected</div>
+          <div className="mt-1 whitespace-pre-wrap text-muted-foreground">{item.notes || (item.snapshot as { text?: string }).text || "(empty)"}</div>
+        </div>
+      </div>
+    );
+  }
+  return <AudioCue item={item} />;
+}
+
+function AudioCue({ item }: { item: ScheduleItem }) {
+  const snap = item.snapshot as { assetHash: string; name: string };
+  const asset = useWorkspace((s) => s.assets[snap.assetHash]);
+  const ref = React.useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = React.useState(false);
+  const src = asset ? (asset.path.startsWith("data:") || asset.path.startsWith("blob:") ? asset.path : undefined) : undefined;
+  const [url, setUrl] = React.useState<string | undefined>(src);
+  React.useEffect(() => {
+    import("@/lib/api").then(({ assetUrl }) => setUrl(assetUrl(asset?.path)));
+  }, [asset?.path]);
+  return (
+    <div className="flex items-center gap-3 rounded-lg border border-hairline bg-panel-sunken p-3 text-xs">
+      <Volume2 className="size-4 text-[#8fadff]" />
+      <div className="min-w-0 flex-1">
+        <div className="font-semibold">Audio cue — {snap.name}</div>
+        <div className="text-muted-foreground">Separate from visual items. Plays from this computer’s audio output.</div>
+      </div>
+      {url ? (
+        <>
+          <audio ref={ref} src={url} onEnded={() => setPlaying(false)} />
+          <Button
+            size="xs"
+            variant={playing ? "secondary" : "default"}
+            onClick={() => {
+              const a = ref.current!;
+              if (playing) {
+                a.pause();
+                a.currentTime = 0;
+                setPlaying(false);
+              } else {
+                void a.play();
+                setPlaying(true);
+              }
+            }}
+          >
+            {playing ? "Stop" : "Play"}
+          </Button>
+        </>
+      ) : (
+        <Badge variant="destructive">Missing file</Badge>
+      )}
+    </div>
+  );
+}
+
+/** Layout selector for full / camera / split, prepared in staging and committed explicitly (LAY04). */
+function LayoutSelector({ entry, source }: { entry: StagedEntry; source: string }) {
+  const feeds = useWorkspace((s) => s.feeds);
+  const item = entry.item;
+  if (!["scripture", "song", "hymn", "prayer", "sermon", "slides"].includes(item.kind)) return null;
+  const layout: SplitLayout = item.layout ?? { mode: "full", cameraSide: "left", ratio: 0.4 };
+  const feedList = Object.values(feeds);
+  const apply = (patch: Partial<SplitLayout>) => {
+    const next = { ...layout, ...patch };
+    if (next.mode !== "full" && !next.feedId) next.feedId = feedList[0]?.id;
+    if (source === "item") {
+      useService.getState().updateItem(item.id, { layout: next });
+      usePresent.getState().restageCurrent();
+    } else {
+      usePresent.getState().stageItem({ ...item, layout: next }, source as "scripture" | "library");
+    }
+  };
+  return (
+    <div className="flex items-center gap-1">
+      <Columns2 className="size-3.5 text-muted-foreground" />
+      <SimpleSelect
+        size="sm"
+        className="h-6 w-[118px] text-[11px]"
+        value={layout.mode === "split" ? `split-${layout.cameraSide}-${layout.ratio}` : layout.mode}
+        onChange={(v) => {
+          if (v === "full" || v === "camera") apply({ mode: v });
+          else {
+            const [, side, ratio] = v.split("-");
+            apply({ mode: "split", cameraSide: side as "left" | "right", ratio: Number(ratio) });
+          }
+        }}
+        options={[
+          { value: "full", label: "Full content" },
+          { value: "camera", label: "Full camera" },
+          { value: "split-left-0.5", label: "Camera left 50:50" },
+          { value: "split-left-0.4", label: "Camera left 40:60" },
+          { value: "split-right-0.5", label: "Camera right 50:50" },
+          { value: "split-right-0.4", label: "Camera right 40:60" },
+        ]}
+      />
+      {layout.mode !== "full" && feedList.length > 1 && (
+        <SimpleSelect
+          size="sm"
+          className="h-6 w-[110px] text-[11px]"
+          value={layout.feedId}
+          onChange={(v) => apply({ feedId: v })}
+          options={feedList.map((f) => ({ value: f.id, label: f.title }))}
+        />
+      )}
+      {layout.mode !== "full" && feedList.length === 0 && (
+        <span className="text-[10.5px] text-warning">Add a camera in Feeds</span>
+      )}
+    </div>
+  );
+}
+
+export { api };

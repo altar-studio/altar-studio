@@ -1,0 +1,118 @@
+/* Schedule item factories and helpers. Adding a library resource captures a versioned snapshot (FR11). */
+import type {
+  Asset,
+  BreakerData,
+  DeckData,
+  FeedData,
+  ItemKind,
+  PresentationData,
+  Resource,
+  ScheduleGroup,
+  ScheduleItem,
+  ScheduleNode,
+  ScriptureSnapshot,
+  SongData,
+} from "./types";
+import { uid } from "./utils";
+
+const clone = <T,>(v: T): T => structuredClone(v);
+
+export function itemFromResource(r: Resource): ScheduleItem | null {
+  const base = { type: "item" as const, id: uid(), title: r.title, sourceId: r.id, sourceRevision: r.revision };
+  switch (r.kind) {
+    case "song": {
+      const d = r.data as SongData;
+      return { ...base, kind: d.contentType === "hymn" ? "hymn" : "song", snapshot: clone(d) };
+    }
+    case "presentation": {
+      const d = r.data as PresentationData;
+      const kind: ItemKind = d.subtype === "prayer" ? "prayer" : d.subtype === "sermon" ? "sermon" : "slides";
+      return { ...base, kind, snapshot: clone(d) };
+    }
+    case "breaker":
+      return { ...base, kind: "breaker", snapshot: { title: r.title, data: clone(r.data as BreakerData) } };
+    case "feed":
+      return { ...base, kind: "feed", snapshot: { feedId: r.id, label: r.title, type: (r.data as FeedData).type } };
+    case "deck":
+      return { ...base, kind: "deck", snapshot: clone(r.data as DeckData) };
+    default:
+      return null;
+  }
+}
+
+export function scriptureItem(snap: ScriptureSnapshot): ScheduleItem {
+  const ref = `${snap.bookName} ${snap.chapter}:${snap.start}${snap.end !== snap.start ? `-${snap.end}` : ""}`;
+  return { type: "item", id: uid(), kind: "scripture", title: `${ref} (${snap.attribution ?? snap.translation.toUpperCase()})`, snapshot: snap };
+}
+
+export function mediaItem(a: Asset): ScheduleItem {
+  const kind = a.kind === "audio" ? "audio" : "media";
+  return {
+    type: "item",
+    id: uid(),
+    kind,
+    title: a.name.replace(/\.[^.]+$/, ""),
+    snapshot: { assetHash: a.hash, name: a.name, kind: a.kind, loop: a.kind === "video" ? false : false, fit: "fit", volume: 1 },
+  };
+}
+
+export function noteItem(text = ""): ScheduleItem {
+  return { type: "item", id: uid(), kind: "note", title: "Note", snapshot: { text }, notes: text };
+}
+
+export function newGroup(name: string, children: ScheduleItem[] = []): ScheduleGroup {
+  return { type: "group", id: uid(), name, children };
+}
+
+/** Deep copy a node with fresh IDs (duplicate). */
+export function duplicateNode(n: ScheduleNode): ScheduleNode {
+  if (n.type === "group") return { ...clone(n), id: uid(), children: n.children.map((c) => ({ ...clone(c), id: uid() })) };
+  return { ...clone(n), id: uid() };
+}
+
+export function findNode(items: ScheduleNode[], id: string): { node: ScheduleNode; parent: ScheduleGroup | null; index: number } | null {
+  for (let i = 0; i < items.length; i++) {
+    const n = items[i];
+    if (n.id === id) return { node: n, parent: null, index: i };
+    if (n.type === "group") {
+      const ci = n.children.findIndex((c) => c.id === id);
+      if (ci >= 0) return { node: n.children[ci], parent: n, index: ci };
+    }
+  }
+  return null;
+}
+
+export function flattenItems(items: ScheduleNode[]): { item: ScheduleItem; group: ScheduleGroup | null }[] {
+  const out: { item: ScheduleItem; group: ScheduleGroup | null }[] = [];
+  for (const n of items) {
+    if (n.type === "group") n.children.forEach((c) => out.push({ item: c, group: n }));
+    else out.push({ item: n, group: null });
+  }
+  return out;
+}
+
+/** Cheap stable hash used as a content revision for gesture/stale checks (KEY02). */
+export function contentHash(v: unknown): number {
+  const s = JSON.stringify(v);
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export const KIND_LABEL: Record<ItemKind, string> = {
+  song: "Song",
+  hymn: "Hymn",
+  scripture: "Scripture",
+  prayer: "Prayer",
+  sermon: "The Word",
+  slides: "Slides",
+  media: "Media",
+  feed: "Camera",
+  breaker: "Breaker",
+  note: "Note",
+  audio: "Audio cue",
+  deck: "PowerPoint",
+};

@@ -1,0 +1,560 @@
+/* ======================================================================
+ * Altar Studio domain model (shared by control, audience and confidence)
+ * ==================================================================== */
+
+export type ResourceKind = "song" | "presentation" | "theme" | "breaker" | "lowerthird" | "feed" | "deck";
+
+export interface Resource<T = unknown> {
+  id: string;
+  kind: ResourceKind;
+  title: string;
+  subtitle: string;
+  searchText: string;
+  data: T;
+  revision: number;
+  archived: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface Asset {
+  hash: string;
+  name: string;
+  ext: string;
+  kind: "image" | "video" | "audio" | "document" | "presentation" | "font";
+  mime: string;
+  size: number;
+  path: string;
+  meta: AssetMeta;
+  archived: boolean;
+  createdAt: number;
+}
+
+export interface AssetMeta {
+  width?: number;
+  height?: number;
+  duration?: number;
+  thumb?: string; // asset hash of generated thumbnail
+  hasAlpha?: boolean;
+  tags?: string[];
+  [k: string]: unknown;
+}
+
+/* ---------------- Styling ---------------- */
+
+export type HAlign = "left" | "center" | "right";
+export type VAlign = "top" | "middle" | "bottom";
+
+export interface TextStyle {
+  fontFamily: string;
+  fontSize: number; // logical px on a 1080-high canvas
+  fontWeight: number;
+  italic?: boolean;
+  color: string;
+  align: HAlign;
+  valign: VAlign;
+  lineHeight: number;
+  letterSpacing?: number;
+  uppercase?: boolean;
+  shadow: { enabled: boolean; color: string; blur: number; x: number; y: number };
+  outline: { enabled: boolean; color: string; width: number };
+}
+
+export interface Margins {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+} // percent of canvas
+
+export type BackgroundType = "none" | "color" | "gradient" | "image" | "video" | "camera";
+
+export interface BackgroundRef {
+  type: BackgroundType;
+  color?: string;
+  gradient?: string;
+  assetHash?: string;
+  feedId?: string;
+  fit: "fill" | "fit";
+  position?: { x: number; y: number }; // 0..100 object-position
+  dim: number; // 0..0.9 darkening overlay
+  blur?: number;
+  loop: boolean;
+  muted: boolean;
+  fallbackColor?: string;
+}
+
+export interface ThemeData {
+  appliesTo: ("song" | "scripture" | "presentation" | "announcement")[];
+  background: BackgroundRef;
+  text: TextStyle;
+  heading: TextStyle;
+  footer: { show: boolean; fontSize: number; color: string; align: HAlign };
+  margins: Margins;
+  minFontSize: number;
+  verseNumbers: boolean;
+}
+
+/* ---------------- Songs ---------------- */
+
+export type SectionType = "verse" | "chorus" | "prechorus" | "bridge" | "refrain" | "tag" | "intro" | "ending" | "custom";
+
+export interface SongSection {
+  id: string;
+  type: SectionType;
+  label: string; // "Verse 1", "Chorus"
+  short: string; // "V1", "C"
+  text: string; // lines; a line of "---" is an explicit manual slide break
+}
+
+export interface SongData {
+  contentType: "song" | "hymn";
+  authors: string[];
+  ccli?: string;
+  copyright?: string;
+  language?: string;
+  hymnal?: string;
+  hymnNumber?: string;
+  tags: string[];
+  sections: SongSection[];
+  arrangement: string[]; // section ids, repeats allowed
+  linesPerSlide: 0 | 1 | 2 | 4; // 0 = whole section / manual breaks only
+  themeId?: string;
+  background?: BackgroundRef;
+  notes?: string;
+  source?: Provenance;
+}
+
+export interface Provenance {
+  filename: string;
+  hash?: string;
+  locator?: string;
+  importedAt?: number;
+}
+
+/* ---------------- Presentations (prayers, sermons, slides) ---------------- */
+
+export type PresentationSubtype = "prayer" | "sermon" | "slides";
+
+export interface SlideObject {
+  id: string;
+  type: "text" | "image" | "rect";
+  x: number; // percent
+  y: number;
+  w: number;
+  h: number;
+  text?: string;
+  style?: Partial<TextStyle>;
+  assetHash?: string;
+  fit?: "fill" | "fit";
+  fill?: string;
+  opacity?: number;
+  radius?: number;
+}
+
+export interface EditableSlide {
+  id: string;
+  kind: "title" | "point" | "prayer" | "response" | "scripture" | "free";
+  heading?: string;
+  body?: string;
+  response?: string; // congregational response (prayers)
+  reference?: string;
+  notes?: string; // private, never projected
+  background?: BackgroundRef;
+  style?: Partial<TextStyle>;
+  objects?: SlideObject[];
+}
+
+export interface PresentationData {
+  subtype: PresentationSubtype;
+  themeId?: string;
+  background?: BackgroundRef;
+  slides: EditableSlide[];
+  leader?: string;
+  references?: string[];
+  notes?: string;
+  source?: Provenance;
+}
+
+/* ---------------- Breakers ---------------- */
+
+export interface BreakerData {
+  mode: "held" | "timed";
+  durationMs: number;
+  background: BackgroundRef;
+  logoHash?: string;
+  logoScale: number; // percent of canvas height
+  title?: string;
+  subtitle?: string;
+  titleColor?: string;
+  isLogo?: boolean;
+}
+
+/* ---------------- Lower thirds ---------------- */
+
+export interface LowerThirdElement {
+  id: string;
+  type: "rect" | "text" | "image";
+  x: number; // px on 1920x1080 canvas
+  y: number;
+  w: number;
+  h: number;
+  fill?: string;
+  opacity?: number;
+  radius?: number;
+  text?: string; // may contain {{field}} placeholders
+  style?: Partial<TextStyle>;
+  assetHash?: string;
+}
+
+export interface LowerThirdField {
+  key: string;
+  label: string;
+  value: string;
+  binding?: "none" | "scripture.reference" | "scripture.text" | "item.title";
+}
+
+export interface LowerThirdData {
+  source: "native" | "imported";
+  elements: LowerThirdElement[];
+  fields: LowerThirdField[];
+  anchor: "canvas" | "camera";
+  animation: { in: "cut" | "fade" | "slide"; out: "cut" | "fade" | "slide"; durationMs: number };
+  imported?: { assetHash: string; x: number; y: number; w: number; h: number; loop: boolean; end: "hide" | "hold" };
+  autoHideMs?: number;
+  keepVisible?: boolean;
+}
+
+/** A lower-third cue as sent live. */
+export interface OverlayCue {
+  id: string; // cue id (template id)
+  revision: number;
+  title: string;
+  data: LowerThirdData; // fields resolved
+  itemId?: string;
+  keepVisible?: boolean;
+  nonce?: number;
+  shownAt?: number;
+}
+
+/* ---------------- Feeds ---------------- */
+
+export interface FeedData {
+  type: "local" | "ip" | "phone";
+  deviceId?: string;
+  deviceLabel?: string;
+  url?: string; // rtsp:// — credentials kept out of exports
+  width?: number;
+  height?: number;
+  frameRate?: number;
+  mirror: boolean;
+  fit: "fill" | "fit";
+  fallback: { type: "black" | "image"; assetHash?: string };
+}
+
+/* ---------------- Decks (PowerPoint import) ---------------- */
+
+export interface DeckSlide {
+  index: number; // 1-based original slide number
+  hidden: boolean;
+  include: boolean;
+  imageHash?: string; // static preview if available
+  texts: { x: number; y: number; w: number; h: number; text: string; size?: number; bold?: boolean; color?: string; align?: HAlign }[];
+  pictures: { x: number; y: number; w: number; h: number; assetHash: string }[];
+  background?: string;
+  hasAnimation: boolean;
+  hasTransition: boolean;
+  media: { assetHash?: string; name: string; embedded: boolean }[];
+  notes?: string;
+}
+
+export interface DeckData {
+  sourceHash: string;
+  filename: string;
+  width: number;
+  height: number;
+  slides: DeckSlide[];
+  fonts: string[];
+  warnings: string[];
+}
+
+/* ---------------- Services ---------------- */
+
+export type ItemKind =
+  | "song"
+  | "hymn"
+  | "scripture"
+  | "prayer"
+  | "sermon"
+  | "slides"
+  | "media"
+  | "feed"
+  | "breaker"
+  | "note"
+  | "audio"
+  | "deck";
+
+export interface TransitionAssignment {
+  enabled: boolean;
+  breakerId?: string;
+  durationMs?: number;
+}
+
+export interface ScriptureSnapshot {
+  translation: string;
+  translationName: string;
+  book: string; // book id e.g. GEN
+  bookName: string;
+  chapter: number;
+  start: number;
+  end: number;
+  verses: { verse: number; text: string }[];
+  attribution?: string;
+}
+
+export interface SplitLayout {
+  mode: "full" | "split" | "camera";
+  feedId?: string;
+  cameraSide: "left" | "right";
+  ratio: number; // camera share 0.4 | 0.5 or custom
+}
+
+export interface MediaSnapshot {
+  assetHash: string;
+  name: string;
+  kind: "image" | "video" | "audio";
+  loop: boolean;
+  fit: "fill" | "fit";
+  volume?: number;
+}
+
+export interface ScheduleItem {
+  type: "item";
+  id: string;
+  kind: ItemKind;
+  title: string;
+  sourceId?: string;
+  sourceRevision?: number;
+  /** Versioned snapshot captured when added; library edits never silently change it (FR11). */
+  snapshot: unknown;
+  themeId?: string;
+  background?: BackgroundRef;
+  layout?: SplitLayout;
+  durationSec?: number;
+  transition?: TransitionAssignment;
+  notes?: string;
+}
+
+export interface ScheduleGroup {
+  type: "group";
+  id: string;
+  name: string;
+  collapsed?: boolean;
+  children: ScheduleItem[];
+  transition?: TransitionAssignment;
+}
+
+export type ScheduleNode = ScheduleItem | ScheduleGroup;
+
+export interface ServiceData {
+  items: ScheduleNode[];
+}
+
+export interface Service {
+  id: string;
+  name: string;
+  serviceDate?: string | null;
+  notes: string;
+  data: ServiceData;
+  revision: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/* ---------------- Render model ---------------- */
+
+export interface ResolvedBackground {
+  type: BackgroundType;
+  color: string;
+  gradient?: string;
+  src?: string; // asset url
+  assetHash?: string;
+  feedId?: string;
+  feed?: FeedData;
+  fit: "fill" | "fit";
+  position?: { x: number; y: number };
+  dim: number;
+  blur?: number;
+  loop: boolean;
+  muted: boolean;
+  /** Continuity key: identical keys keep one playback session across slides (BKG05). */
+  key: string;
+  poster?: string;
+}
+
+export interface RenderText {
+  lines: string[];
+  style: TextStyle;
+  fontSize: number; // fitted
+  box: { x: number; y: number; w: number; h: number }; // px on canvas
+  overflow?: boolean;
+  verseNumbers?: { line: number; n: number }[];
+}
+
+export interface RenderSlide {
+  id: string;
+  itemId: string;
+  itemKind: ItemKind;
+  label: string;
+  section?: string;
+  ready: boolean;
+  notReadyReason?: string;
+  canvas: { w: number; h: number };
+  background: ResolvedBackground;
+  layout: "full" | "split" | "camera";
+  split?: { cameraSide: "left" | "right"; ratio: number; camera: ResolvedBackground; pane: ResolvedBackground };
+  heading?: RenderText;
+  text?: RenderText;
+  footer?: { text: string; fontSize: number; color: string; align: HAlign; box: { x: number; y: number; w: number; h: number } };
+  objects?: (SlideObject & { src?: string })[];
+  media?: { src: string; kind: "video" | "audio" | "image"; loop: boolean; fit: "fill" | "fit"; key: string; volume?: number };
+  breaker?: { logoSrc?: string; logoScale: number; title?: string; subtitle?: string; titleColor?: string };
+  deck?: { slideNumber: number; total: number };
+  /** Plain text for confidence output and accessibility. */
+  plain: string;
+  warnings: string[];
+}
+
+/** Pinned target sent to Rust for Preview / Live. */
+export interface LiveTarget {
+  itemId: string;
+  serviceId?: string;
+  sectionId?: string;
+  title: string;
+  kind: ItemKind;
+  sourceRevision: number;
+  slides: RenderSlide[];
+  index: number;
+}
+
+export type OutputMode = "content" | "black" | "logo";
+
+export interface MediaState {
+  state: "playing" | "paused" | "stopped";
+  nonce: number;
+  restartNonce: number;
+  volume: number;
+  muted: boolean;
+}
+
+export interface TransitionState {
+  id: string;
+  slide: RenderSlide;
+  durationMs: number;
+  queuedTitle: string;
+  revision: number;
+  held: boolean;
+}
+
+export interface OutputInfo {
+  role: string;
+  session: string;
+  monitor: string;
+  monitorName: string;
+  ackRevision: number;
+  ackAt: number;
+}
+
+export interface Frame {
+  revision: number;
+  mode: OutputMode;
+  clearText: boolean;
+  hideOverlays: boolean;
+  slide: RenderSlide | null;
+  nextSlide: RenderSlide | null;
+  itemId: string | null;
+  itemTitle: string | null;
+  index: number;
+  count: number;
+  overlays: OverlayCue[];
+  logo: RenderSlide | null;
+  transition: TransitionState | null;
+  media: MediaState;
+  countdownEnd: number | null;
+  message: string | null;
+}
+
+export interface LiveState {
+  revision: number;
+  preview: LiveTarget | null;
+  previewRevision: number;
+  live: LiveTarget | null;
+  mode: OutputMode;
+  clearText: boolean;
+  hideOverlays: boolean;
+  overlays: OverlayCue[];
+  logo: RenderSlide | null;
+  transition: TransitionState | null;
+  media: MediaState;
+  audience: OutputInfo | null;
+  confidence: OutputInfo | null;
+  countdownEnd: number | null;
+  message: string | null;
+}
+
+export interface MonitorInfo {
+  key: string;
+  index: number;
+  name: string;
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+  scaleFactor: number;
+  isPrimary: boolean;
+  isControl: boolean;
+}
+
+export interface BiblePack {
+  id: string;
+  name: string;
+  abbreviation: string;
+  language: string;
+  version: string;
+  rights: { copyright?: string; license?: string; redistribution?: string; attribution?: string };
+  structure: { books: { id: string; name: string; verses: number[] }[] };
+  installedAt: number;
+}
+
+export interface VerseRow {
+  book: string;
+  chapter: number;
+  verse: number;
+  text: string;
+}
+
+/* ---------------- Settings ---------------- */
+
+export interface ChurchProfile {
+  name: string;
+  logoHash?: string;
+  logoBreakerId?: string; // held logo breaker used by Ctrl+L
+  transitionBreakerId?: string; // default timed transition template
+  transitionMs: number;
+}
+
+export interface AppSettings {
+  aspect: "16:9" | "4:3";
+  resolution: { w: number; h: number };
+  enterIntervalMs: number;
+  defaultThemes: { song?: string; scripture?: string; presentation?: string };
+  defaultTranslation?: string;
+  church: ChurchProfile;
+  displays: { audience?: string; confidence?: string };
+  confidence: { showNext: boolean; showClock: boolean; countdownMinutes: number; fontScale: number };
+  safeMargins: Margins;
+  minFontSize: number;
+  sectionBoundaryTransitions: boolean;
+  shortcuts: Record<string, string>;
+  hiddenSections: string[];
+}

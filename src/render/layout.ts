@@ -1,0 +1,558 @@
+/* Shared layout engine (spec: "Preview and audience share the TypeScript layout engine").
+ * Builds fully resolved RenderSlides on a logical canvas so thumbnails, Preview, Live, the
+ * audience window and confidence output all show the same line breaks and font sizes. */
+import { assetUrl } from "@/lib/api";
+import type {
+  Asset,
+  BackgroundRef,
+  BreakerData,
+  DeckData,
+  EditableSlide,
+  FeedData,
+  ItemKind,
+  Margins,
+  MediaSnapshot,
+  PresentationData,
+  RenderSlide,
+  RenderText,
+  ResolvedBackground,
+  ScheduleItem,
+  ScriptureSnapshot,
+  SongData,
+  SplitLayout,
+  TextStyle,
+  ThemeData,
+} from "@/lib/types";
+import { defaultTheme, textStyle } from "./defaults";
+
+export interface LayoutContext {
+  canvas: { w: number; h: number };
+  theme: (id?: string) => ThemeData | undefined;
+  defaults: { song?: string; scripture?: string; presentation?: string };
+  asset: (hash?: string) => Asset | undefined;
+  feed: (id?: string) => FeedData | undefined;
+  minFontSize: number;
+  breaker: (id?: string) => { title: string; data: BreakerData } | undefined;
+}
+
+/* ---------------- Text measurement ---------------- */
+
+let measureCtx: CanvasRenderingContext2D | null = null;
+function ctx2d() {
+  if (!measureCtx) measureCtx = document.createElement("canvas").getContext("2d")!;
+  return measureCtx;
+}
+
+export function fontString(style: Pick<TextStyle, "fontWeight" | "italic" | "fontFamily">, size: number) {
+  return `${style.italic ? "italic " : ""}${style.fontWeight} ${size}px "${style.fontFamily}", "Inter Variable", sans-serif`;
+}
+
+/** Greedy word wrap of a single paragraph at a font size. */
+function wrapLine(text: string, width: number, ctx: CanvasRenderingContext2D, letterSpacing: number): { lines: string[]; tooWide: boolean } {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (!words.length) return { lines: [""], tooWide: false };
+  const lines: string[] = [];
+  let cur = "";
+  let tooWide = false;
+  const w = (s: string) => ctx.measureText(s).width + letterSpacing * s.length;
+  for (const word of words) {
+    const test = cur ? `${cur} ${word}` : word;
+    if (w(test) <= width || !cur) {
+      if (!cur && w(word) > width) tooWide = true;
+      cur = test;
+    } else {
+      lines.push(cur);
+      cur = word;
+      if (w(word) > width) tooWide = true;
+    }
+  }
+  if (cur) lines.push(cur);
+  return { lines, tooWide };
+}
+
+export interface FitResult {
+  fontSize: number;
+  wrapped: string[];
+  overflow: boolean;
+}
+
+/** Fit paragraphs into a box: shrink down to a visible minimum, flag (never silently clip) overflow. */
+export function fitText(paragraphs: string[], style: TextStyle, box: { w: number; h: number }, minFont: number): FitResult {
+  const ctx = ctx2d();
+  const content = style.uppercase ? paragraphs.map((p) => p.toUpperCase()) : paragraphs;
+  let size = Math.max(style.fontSize, minFont);
+  const floor = Math.min(minFont, style.fontSize);
+  for (;;) {
+    ctx.font = fontString(style, size);
+    const ls = (style.letterSpacing ?? 0) * size;
+    let wrapped: string[] = [];
+    let tooWide = false;
+    for (const p of content) {
+      const r = wrapLine(p, box.w, ctx, ls);
+      wrapped = wrapped.concat(r.lines);
+      tooWide ||= r.tooWide;
+    }
+    const height = wrapped.length * size * style.lineHeight;
+    if ((height <= box.h && !tooWide) || size <= floor) {
+      return { fontSize: size, wrapped, overflow: height > box.h + 1 || tooWide };
+    }
+    size = Math.max(floor, size - Math.max(2, Math.round(size * 0.05)));
+  }
+}
+
+/* ---------------- Backgrounds ---------------- */
+
+export function resolveBackground(bg: BackgroundRef | undefined, lc: LayoutContext): ResolvedBackground {
+  const b: BackgroundRef = bg ?? { type: "color", color: "#000", fit: "fill", dim: 0, loop: true, muted: true };
+  const base: ResolvedBackground = {
+    type: b.type,
+    color: b.color ?? b.fallbackColor ?? "#000000",
+    gradient: b.gradient,
+    fit: b.fit ?? "fill",
+    position: b.position,
+    dim: b.dim ?? 0,
+    blur: b.blur,
+    loop: b.loop ?? true,
+    muted: b.muted ?? true,
+    key: "",
+  };
+  if (b.type === "image" || b.type === "video") {
+    const a = lc.asset(b.assetHash);
+    base.assetHash = b.assetHash;
+    base.src = assetUrl(a?.path);
+    base.poster = a?.meta?.thumb ? assetUrl(lc.asset(a.meta.thumb as string)?.path) : undefined;
+  }
+  if (b.type === "camera") {
+    base.feedId = b.feedId;
+    base.feed = lc.feed(b.feedId);
+  }
+  // The continuity key deliberately excludes dim/position so text changes never restart video.
+  base.key = `${b.type}|${b.assetHash ?? b.feedId ?? b.color ?? b.gradient ?? ""}|${base.fit}|${base.loop}`;
+  return base;
+}
+
+function backgroundReady(bg: ResolvedBackground): string | null {
+  if ((bg.type === "image" || bg.type === "video") && !bg.src) return "Background media file is missing";
+  if (bg.type === "camera" && !bg.feed) return "Camera feed is not mapped on this computer";
+  return null;
+}
+
+/* ---------------- Theme resolution ---------------- */
+
+function themeFor(kind: "song" | "scripture" | "presentation", themeId: string | undefined, lc: LayoutContext): ThemeData {
+  return lc.theme(themeId) ?? lc.theme(lc.defaults[kind]) ?? defaultTheme(kind);
+}
+
+function marginsBox(m: Margins, canvas: { w: number; h: number }, area?: { x: number; y: number; w: number; h: number }) {
+  const a = area ?? { x: 0, y: 0, w: canvas.w, h: canvas.h };
+  const x = a.x + (a.w * m.left) / 100;
+  const y = a.y + (a.h * m.top) / 100;
+  return { x, y, w: a.w - (a.w * (m.left + m.right)) / 100, h: a.h - (a.h * (m.top + m.bottom)) / 100 };
+}
+
+function makeText(paragraphs: string[], style: TextStyle, box: { x: number; y: number; w: number; h: number }, minFont: number): RenderText {
+  const fit = fitText(paragraphs, style, box, minFont);
+  return { lines: fit.wrapped, style, fontSize: fit.fontSize, box, overflow: fit.overflow };
+}
+
+function baseSlide(item: ScheduleItem, lc: LayoutContext, id: string, label: string, bg: ResolvedBackground): RenderSlide {
+  const reason = backgroundReady(bg);
+  return {
+    id,
+    itemId: item.id,
+    itemKind: item.kind,
+    label,
+    ready: !reason,
+    notReadyReason: reason ?? undefined,
+    canvas: lc.canvas,
+    background: bg,
+    layout: "full",
+    plain: "",
+    warnings: reason ? [reason] : [],
+  };
+}
+
+/** Apply a camera/scripture split (LAY01): returns the text area inside the scripture pane. */
+function applySplit(slide: RenderSlide, layout: SplitLayout | undefined, paneBg: ResolvedBackground, lc: LayoutContext) {
+  if (!layout || layout.mode === "full") return undefined;
+  const feed = lc.feed(layout.feedId);
+  const camera = resolveBackground({ type: "camera", feedId: layout.feedId, fit: feed?.fit ?? "fill", dim: 0, loop: false, muted: true }, lc);
+  if (layout.mode === "camera") {
+    slide.layout = "camera";
+    slide.background = camera;
+    if (!feed) {
+      slide.ready = false;
+      slide.notReadyReason = "Camera feed is not mapped";
+    }
+    return undefined;
+  }
+  const ratio = Math.min(0.7, Math.max(0.3, layout.ratio || 0.5));
+  slide.layout = "split";
+  slide.split = { cameraSide: layout.cameraSide, ratio, camera, pane: paneBg };
+  if (!feed) {
+    slide.warnings.push("Camera feed is not mapped; its pane will show the fallback");
+  }
+  const camW = lc.canvas.w * ratio;
+  const paneX = layout.cameraSide === "left" ? camW : 0;
+  return { x: paneX, y: 0, w: lc.canvas.w - camW, h: lc.canvas.h };
+}
+
+/* ---------------- Songs (FR02, FR04) ---------------- */
+
+export function songSlideChunks(song: SongData): { sectionId: string; short: string; label: string; lines: string[]; key: string }[] {
+  const out: { sectionId: string; short: string; label: string; lines: string[]; key: string }[] = [];
+  const byId = new Map(song.sections.map((s) => [s.id, s]));
+  const order = song.arrangement.length ? song.arrangement : song.sections.map((s) => s.id);
+  order.forEach((sid, ai) => {
+    const sec = byId.get(sid);
+    if (!sec) return;
+    const chunks: string[][] = [[]];
+    for (const raw of sec.text.split(/\r?\n/)) {
+      const line = raw.trimEnd();
+      if (line.trim() === "---") {
+        chunks.push([]);
+        continue;
+      }
+      if (line.trim() === "" && chunks[chunks.length - 1].length === 0) continue;
+      chunks[chunks.length - 1].push(line);
+    }
+    const groups: string[][] = [];
+    for (const c of chunks) {
+      const lines = c.filter((l, i) => l.trim() !== "" || (i > 0 && i < c.length - 1));
+      if (!lines.length) continue;
+      const n = song.linesPerSlide;
+      if (!n) groups.push(lines);
+      else for (let i = 0; i < lines.length; i += n) groups.push(lines.slice(i, i + n));
+    }
+    groups.forEach((lines, gi) =>
+      out.push({
+        sectionId: sid,
+        short: sec.short + (groups.length > 1 ? ` ${gi + 1}/${groups.length}` : ""),
+        label: sec.label,
+        lines,
+        key: `${ai}.${gi}`,
+      }),
+    );
+  });
+  return out;
+}
+
+function songSlides(item: ScheduleItem, song: SongData, lc: LayoutContext): RenderSlide[] {
+  const theme = themeFor("song", item.themeId ?? song.themeId, lc);
+  const bg = resolveBackground(item.background ?? song.background ?? theme.background, lc);
+  const chunks = songSlideChunks(song);
+  const attribution = [item.title, song.authors.join(", "), song.copyright ? `© ${song.copyright}` : "", song.ccli ? `CCLI ${song.ccli}` : ""]
+    .filter(Boolean)
+    .join("  ·  ");
+  return chunks.map((c, i) => {
+    const s = baseSlide(item, lc, `${item.id}:${c.key}`, c.short, bg);
+    s.section = c.label;
+    const area = applySplit(s, item.layout, bg, lc);
+    const box = marginsBox(theme.margins, lc.canvas, area);
+    const footerH = i === 0 && theme.footer.show ? theme.footer.fontSize * 1.6 : 0;
+    s.text = makeText(c.lines, theme.text, { ...box, h: box.h - footerH }, Math.max(theme.minFontSize, lc.minFontSize));
+    if (footerH) {
+      s.footer = {
+        text: attribution,
+        fontSize: theme.footer.fontSize,
+        color: theme.footer.color,
+        align: theme.footer.align,
+        box: { x: box.x, y: box.y + box.h - footerH, w: box.w, h: footerH },
+      };
+    }
+    if (s.text.overflow) s.warnings.push("Text exceeds the safe area at the minimum font size");
+    s.plain = c.lines.join("\n");
+    return s;
+  });
+}
+
+/* ---------------- Scripture (FR07, REF04, LAY02) ---------------- */
+
+function scriptureSlides(item: ScheduleItem, snap: ScriptureSnapshot, lc: LayoutContext): RenderSlide[] {
+  const theme = themeFor("scripture", item.themeId, lc);
+  const bg = resolveBackground(item.background ?? theme.background, lc);
+  const slides: RenderSlide[] = [];
+  const minFont = Math.max(theme.minFontSize, lc.minFontSize);
+  for (const v of snap.verses) {
+    const probe = baseSlide(item, lc, "", "", bg);
+    const area = applySplit(probe, item.layout, bg, lc);
+    const box = marginsBox(theme.margins, lc.canvas, area);
+    const footerH = theme.footer.show ? theme.footer.fontSize * 1.7 : 0;
+    const textBox = { ...box, h: box.h - footerH };
+    // Paginate a long verse by words without dropping or repeating any (FR07).
+    const words = v.text.split(/\s+/).filter(Boolean);
+    const pages: string[][] = [];
+    const fits = (ws: string[]) => !fitText([ws.join(" ")], theme.text, textBox, minFont).overflow;
+    let rest = words;
+    while (rest.length) {
+      if (fits(rest)) {
+        pages.push(rest);
+        break;
+      }
+      let lo = 1;
+      let hi = rest.length;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (fits(rest.slice(0, mid))) lo = mid;
+        else hi = mid - 1;
+      }
+      pages.push(rest.slice(0, lo));
+      rest = rest.slice(lo);
+    }
+    pages.forEach((pw, pi) => {
+      const suffix = pages.length > 1 ? String.fromCharCode(97 + pi) : "";
+      const s = baseSlide(item, lc, `${item.id}:${snap.chapter}:${v.verse}${suffix}`, `${snap.chapter}:${v.verse}${suffix}`, bg);
+      applySplit(s, item.layout, bg, lc);
+      const text = pw.join(" ");
+      s.text = makeText([text], theme.text, textBox, minFont);
+      if (theme.verseNumbers && pi === 0) s.text.verseNumbers = [{ line: 0, n: v.verse }];
+      if (s.text.overflow) s.warnings.push("Verse text exceeds the safe area");
+      const ref = `${snap.bookName} ${snap.chapter}:${v.verse}`;
+      if (theme.footer.show) {
+        s.footer = {
+          text: `${ref}  ·  ${snap.attribution ?? snap.translation.toUpperCase()}`,
+          fontSize: theme.footer.fontSize,
+          color: theme.footer.color,
+          align: theme.footer.align,
+          box: { x: box.x, y: box.y + box.h - footerH, w: box.w, h: footerH },
+        };
+      }
+      s.section = `${snap.bookName} ${snap.chapter}`;
+      s.plain = `${ref} — ${text}`;
+      slides.push(s);
+    });
+  }
+  return slides;
+}
+
+/* ---------------- Presentations: prayers, sermons, slides (FR12) ---------------- */
+
+function presentationSlides(item: ScheduleItem, pres: PresentationData, lc: LayoutContext): RenderSlide[] {
+  const theme = themeFor("presentation", item.themeId ?? pres.themeId, lc);
+  return pres.slides.map((es: EditableSlide, i) => {
+    const bg = resolveBackground(es.background ?? item.background ?? pres.background ?? theme.background, lc);
+    const s = baseSlide(item, lc, `${item.id}:${es.id}`, (es.heading?.trim() || es.body?.trim().split(/s+/).slice(0, 4).join(" ") || `Slide ${i + 1}`).slice(0, 28), bg);
+    const area = applySplit(s, item.layout, bg, lc);
+    const box = marginsBox(theme.margins, lc.canvas, area);
+    const minFont = Math.max(30, Math.min(theme.minFontSize, lc.minFontSize));
+    const bodyStyle = { ...theme.text, ...(es.style ?? {}) } as TextStyle;
+    let y = box.y;
+    if (es.heading?.trim()) {
+      const centered = es.kind === "title";
+      const hs = { ...theme.heading, align: centered ? "center" : theme.heading.align, valign: centered ? "middle" : "top" } as TextStyle;
+      const hBox = centered ? { ...box } : { x: box.x, y, w: box.w, h: box.h * 0.3 };
+      s.heading = makeText([es.heading], hs, hBox, minFont);
+      if (!centered) y += s.heading.lines.length * s.heading.fontSize * hs.lineHeight + 24;
+    }
+    const paragraphs: string[] = [];
+    if (es.body?.trim()) paragraphs.push(...es.body.split(/\r?\n/));
+    if (es.response?.trim()) paragraphs.push("", ...es.response.split(/\r?\n/).map((l) => `» ${l}`));
+    const footerH = es.reference ? theme.footer.fontSize * 1.7 : 0;
+    if (paragraphs.length) {
+      const tb = { x: box.x, y, w: box.w, h: box.y + box.h - y - footerH };
+      s.text = makeText(paragraphs, bodyStyle, tb, minFont);
+      if (s.text.overflow) s.warnings.push("Text exceeds the safe area");
+    }
+    if (es.reference) {
+      s.footer = {
+        text: es.reference,
+        fontSize: theme.footer.fontSize,
+        color: theme.footer.color,
+        align: theme.footer.align,
+        box: { x: box.x, y: box.y + box.h - footerH, w: box.w, h: footerH },
+      };
+    }
+    if (es.objects?.length) {
+      s.objects = es.objects.map((o) => ({ ...o, src: o.assetHash ? assetUrl(lc.asset(o.assetHash)?.path) : undefined }));
+      if (s.objects.some((o) => o.type === "image" && !o.src)) {
+        s.ready = false;
+        s.notReadyReason = "An image on this slide is missing";
+      }
+    }
+    s.section = es.kind === "title" ? es.heading : undefined;
+    s.plain = [es.heading, es.body, es.response].filter(Boolean).join("\n");
+    return s;
+  });
+}
+
+/* ---------------- Breakers (BRK01) ---------------- */
+
+export function breakerSlide(itemId: string, title: string, data: BreakerData, lc: LayoutContext, kind: ItemKind = "breaker"): RenderSlide {
+  const bg = resolveBackground(data.background, lc);
+  const logo = data.logoHash ? lc.asset(data.logoHash) : undefined;
+  const reason = backgroundReady(bg) ?? (data.logoHash && !logo ? "Logo file is missing" : null);
+  return {
+    id: `${itemId}:breaker`,
+    itemId,
+    itemKind: kind,
+    label: title,
+    ready: !reason,
+    notReadyReason: reason ?? undefined,
+    canvas: lc.canvas,
+    background: bg,
+    layout: "full",
+    breaker: {
+      logoSrc: assetUrl(logo?.path),
+      logoScale: data.logoScale,
+      title: data.title,
+      subtitle: data.subtitle,
+      titleColor: data.titleColor,
+    },
+    plain: [title, data.title, data.subtitle].filter(Boolean).join(" — "),
+    warnings: reason ? [reason] : [],
+  };
+}
+
+/* ---------------- Media and feeds ---------------- */
+
+function mediaSlides(item: ScheduleItem, m: MediaSnapshot, lc: LayoutContext): RenderSlide[] {
+  if (m.kind === "audio") return []; // audio cues are separate, non-visual controls
+  const a = lc.asset(m.assetHash);
+  const src = assetUrl(a?.path);
+  const bg = resolveBackground({ type: "color", color: "#000", fit: "fill", dim: 0, loop: true, muted: true }, lc);
+  const s = baseSlide(item, lc, `${item.id}:media`, m.kind === "video" ? "Video" : "Image", bg);
+  if (!src) {
+    s.ready = false;
+    s.notReadyReason = `Media file “${m.name}” is missing`;
+    s.warnings.push(s.notReadyReason);
+  }
+  if (m.kind === "image") {
+    s.background = resolveBackground({ type: "image", assetHash: m.assetHash, fit: m.fit, dim: 0, loop: false, muted: true }, lc);
+  } else if (src) {
+    s.media = { src, kind: "video", loop: m.loop, fit: m.fit, key: `${item.id}:${m.assetHash}`, volume: m.volume };
+    const thumb = a?.meta?.thumb ? lc.asset(a.meta.thumb as string) : undefined;
+    s.background = { ...s.background, poster: assetUrl(thumb?.path) };
+  }
+  s.plain = m.name;
+  return [s];
+}
+
+function feedSlides(item: ScheduleItem, feedId: string, lc: LayoutContext): RenderSlide[] {
+  const feed = lc.feed(feedId);
+  const bg = resolveBackground({ type: "camera", feedId, fit: feed?.fit ?? "fill", dim: 0, loop: false, muted: true }, lc);
+  const s = baseSlide(item, lc, `${item.id}:feed`, "Camera", bg);
+  s.layout = "camera";
+  s.plain = item.title;
+  return [s];
+}
+
+/* ---------------- Decks (PPT01 — static rendering path) ---------------- */
+
+function deckSlides(item: ScheduleItem, deck: DeckData, lc: LayoutContext): RenderSlide[] {
+  const scale = Math.min(lc.canvas.w / deck.width, lc.canvas.h / deck.height);
+  const offX = (lc.canvas.w - deck.width * scale) / 2;
+  const offY = (lc.canvas.h - deck.height * scale) / 2;
+  const included = deck.slides.filter((d) => d.include);
+  return included.map((d, i) => {
+    const bg = resolveBackground({ type: "color", color: "#000", fit: "fill", dim: 0, loop: false, muted: true }, lc);
+    const s = baseSlide(item, lc, `${item.id}:deck:${d.index}`, String(d.index), bg);
+    s.deck = { slideNumber: d.index, total: deck.slides.length };
+    const pct = (v: number, total: number) => (v / total) * 100;
+    s.objects = [
+      {
+        id: "deck-bg",
+        type: "rect",
+        x: pct(offX, lc.canvas.w),
+        y: pct(offY, lc.canvas.h),
+        w: pct(deck.width * scale, lc.canvas.w),
+        h: pct(deck.height * scale, lc.canvas.h),
+        fill: d.background ?? "#ffffff",
+      },
+      ...d.pictures.map((p, pi) => {
+        const a = lc.asset(p.assetHash);
+        return {
+          id: `pic${pi}`,
+          type: "image" as const,
+          x: pct(offX + p.x * scale, lc.canvas.w),
+          y: pct(offY + p.y * scale, lc.canvas.h),
+          w: pct(p.w * scale, lc.canvas.w),
+          h: pct(p.h * scale, lc.canvas.h),
+          assetHash: p.assetHash,
+          src: assetUrl(a?.path),
+          fit: "fill" as const,
+        };
+      }),
+      ...d.texts.map((t, ti) => ({
+        id: `txt${ti}`,
+        type: "text" as const,
+        x: pct(offX + t.x * scale, lc.canvas.w),
+        y: pct(offY + t.y * scale, lc.canvas.h),
+        w: pct(t.w * scale, lc.canvas.w),
+        h: pct(t.h * scale, lc.canvas.h),
+        text: t.text,
+        style: {
+          fontSize: Math.max(12, (t.size ?? 24) * scale * (96 / 72)),
+          fontWeight: t.bold ? 700 : 400,
+          color: t.color ?? "#000000",
+          align: t.align ?? "left",
+          valign: "top" as const,
+          fontFamily: "Arial",
+          lineHeight: 1.15,
+          shadow: { enabled: false, color: "#000", blur: 0, x: 0, y: 0 },
+          outline: { enabled: false, color: "#000", width: 0 },
+        },
+      })),
+    ];
+    if (d.imageHash) {
+      const a = lc.asset(d.imageHash);
+      s.background = resolveBackground({ type: "image", assetHash: d.imageHash, fit: "fit", dim: 0, loop: false, muted: true }, lc);
+      if (a) s.objects = [];
+    }
+    if (d.media.some((m) => !m.embedded)) {
+      s.warnings.push("Linked (external) media is not embedded in this deck");
+    }
+    s.plain = d.texts.map((t) => t.text).join("\n");
+    s.label = `${i + 1}`;
+    return s;
+  });
+}
+
+/* ---------------- Entry point ---------------- */
+
+export function buildItemSlides(item: ScheduleItem, lc: LayoutContext): RenderSlide[] {
+  try {
+    switch (item.kind) {
+      case "song":
+      case "hymn":
+        return songSlides(item, item.snapshot as SongData, lc);
+      case "scripture":
+        return scriptureSlides(item, item.snapshot as ScriptureSnapshot, lc);
+      case "prayer":
+      case "sermon":
+      case "slides":
+        return presentationSlides(item, item.snapshot as PresentationData, lc);
+      case "breaker": {
+        const snap = item.snapshot as { data: BreakerData; title: string };
+        return [breakerSlide(item.id, snap.title ?? item.title, snap.data, lc)];
+      }
+      case "media":
+        return mediaSlides(item, item.snapshot as MediaSnapshot, lc);
+      case "feed":
+        return feedSlides(item, (item.snapshot as { feedId: string }).feedId, lc);
+      case "deck":
+        return deckSlides(item, item.snapshot as DeckData, lc);
+      case "note":
+      case "audio":
+        return [];
+    }
+  } catch (e) {
+    const bg = resolveBackground(undefined, lc);
+    const s = baseSlide(item, lc, `${item.id}:error`, "Error", bg);
+    s.ready = false;
+    s.notReadyReason = `Could not prepare this item: ${String(e)}`;
+    s.warnings.push(s.notReadyReason);
+    return [s];
+  }
+  return [];
+}
+
+export function isRenderable(kind: ItemKind) {
+  return kind !== "note" && kind !== "audio";
+}
+
+/** Canvas for an aspect setting. */
+export function canvasFor(aspect: "16:9" | "4:3") {
+  return aspect === "4:3" ? { w: 1440, h: 1080 } : { w: 1920, h: 1080 };
+}
+
+export { textStyle };
