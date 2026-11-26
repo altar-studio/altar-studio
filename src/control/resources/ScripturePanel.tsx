@@ -15,7 +15,9 @@ import { installBundledKjv } from "@/lib/bundledBible";
 import { usePresent } from "@/state/present";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
+import { startScriptureDrag } from "@/lib/scriptureRefs";
 import { addToSchedule, SearchBox, useDebounced } from "./common";
+import { DocumentScriptures, useOpenDocuments } from "./DocumentScriptures";
 
 /** The last reference, translation, tab and keyword query outlive the panel, so switching
  * sections or pages never clears what the operator typed. */
@@ -42,6 +44,7 @@ export function ScripturePanel() {
   const setMode = (m: ScriptureMemory["mode"]) => remember({ mode: m });
   const setTranslation = (t: string) => remember({ translation: t });
   const [installing, setInstalling] = React.useState(false);
+  const openDocs = useOpenDocuments();
 
   if (!bibles.length) {
     return (
@@ -80,12 +83,13 @@ export function ScripturePanel() {
   }
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-start gap-2 border-b border-hairline p-2">
+    <div className="flex h-full min-h-0">
+    <div className="flex h-full min-w-0 flex-1 flex-col">
+      <div className="flex flex-wrap items-start gap-2 border-b border-hairline p-2">
         <ReferenceField pack={pack} text={text} setText={setText} onPassage={setPassage} />
         <SimpleSelect
           size="default"
-          className="w-[132px]"
+          className="w-[132px] min-w-0 shrink"
           value={pack?.id}
           onChange={(v) => setTranslation(v)}
           options={bibles.map((b) => ({ value: b.id, label: `${b.abbreviation} · ${b.name}` }))}
@@ -121,6 +125,12 @@ export function ScripturePanel() {
           }} />
         )}
       </div>
+    </div>
+    {openDocs.length > 0 && (
+      <div className="h-full min-w-0 flex-1 border-l border-hairline">
+        <DocumentScriptures entries={openDocs} pack={pack} />
+      </div>
+    )}
     </div>
   );
 }
@@ -331,7 +341,7 @@ function ReferenceField({
   ];
 
   return (
-    <div className="relative min-w-0 flex-1">
+    <div className="relative min-w-[230px] flex-1">
       <div
         className={cn(
           "flex h-10 items-center gap-2 rounded-lg border bg-panel-sunken px-3 transition-colors",
@@ -490,13 +500,19 @@ function ChapterBrowser({ pack, text, onPick }: { pack: BiblePack | null; text: 
           <span className="font-semibold">
             {structBook.name} {chapter}
           </span>
-          <span className="text-muted-foreground">Click a verse · Shift+click to select a range</span>
+          <span className="text-muted-foreground">Click a verse · Shift+click to select a range · drag to the schedule</span>
         </div>
         {verses.map((v) => {
           const active = sel && v.verse >= sel.s && v.verse <= sel.e;
           return (
             <button
               key={v.verse}
+              draggable
+              onDragStart={(e) => {
+                // Dragging inside the highlight carries the whole range; elsewhere just that verse.
+                const [a, b] = active && sel ? [sel.s, sel.e] : [v.verse, v.verse];
+                startScriptureDrag(e, { translation: pack.id, book: structBook.id, chapter, start: a, end: b }, formatReference(structBook.name, chapter, a, b));
+              }}
               onClick={(e) => {
                 if (e.shiftKey && anchor.current) {
                   const a = Math.min(anchor.current, v.verse);

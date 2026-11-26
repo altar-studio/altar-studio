@@ -66,6 +66,8 @@ import { useWorkspace } from "@/state/workspace";
 import { usePresent } from "@/state/present";
 import { useService } from "@/state/service";
 import { useUI } from "@/state/ui";
+import { isRangeDrag, isScriptureDrag, loadPassage, passageNode, readScriptureDrag } from "@/lib/scriptureRefs";
+import { pinThemes } from "../resources/common";
 import { PanelShell } from "./PresentPage";
 import { PreflightButton } from "./Preflight";
 
@@ -83,6 +85,18 @@ export const KIND_ICON: Record<ItemKind, React.ComponentType<{ className?: strin
   audio: Volume2,
   deck: Presentation,
 };
+
+/** Where a dropped node goes: a top-level index, or an index inside a group. */
+interface Insertion {
+  groupId: string | null;
+  index: number;
+}
+
+interface DropLine {
+  id: string;
+  edge: "top" | "bottom";
+  indent: 0 | 1;
+}
 
 interface FlatRow {
   id: string;
@@ -185,6 +199,87 @@ export function ScheduleTree() {
     usePresent.getState().restageCurrent();
   };
 
+  /* ---- Dropping scripture from the Scripture panel: one verse → item, a range → group ---- */
+  const [drop, setDrop] = React.useState<Insertion | null>(null);
+
+  const insertionFor = (e: React.DragEvent): Insertion => {
+    const items = current?.data.items ?? [];
+    const range = isRangeDrag(e.dataTransfer);
+    const el = (e.target as HTMLElement).closest<HTMLElement>("[data-row]");
+    const row = el ? rows.find((r) => r.id === el.dataset.row) : undefined;
+    if (!el || !row) return { groupId: null, index: items.length };
+    const rect = el.getBoundingClientRect();
+    const upper = e.clientY < rect.top + rect.height / 2;
+    if (row.depth === 1) {
+      const gi = items.findIndex((n) => n.id === row.parentId);
+      // Groups never nest: a range dropped among a group's items lands after that group.
+      if (range) return { groupId: null, index: gi + 1 };
+      const g = items[gi] as ScheduleGroup;
+      const ci = g.children.findIndex((c) => c.id === row.id);
+      return { groupId: g.id, index: upper ? ci : ci + 1 };
+    }
+    const i = items.findIndex((n) => n.id === row.id);
+    if (upper) return { groupId: null, index: i };
+    if (!range && row.node.type === "group" && !row.node.collapsed) return { groupId: row.id, index: 0 };
+    return { groupId: null, index: i + 1 };
+  };
+
+  const dropLine = React.useMemo((): DropLine | null => {
+    if (!drop) return null;
+    const items = current?.data.items ?? [];
+    if (drop.groupId) {
+      const g = items.find((n) => n.id === drop.groupId) as ScheduleGroup | undefined;
+      if (!g) return null;
+      if (!g.collapsed && drop.index < g.children.length) return { id: g.children[drop.index].id, edge: "top", indent: 1 };
+      const last = g.children[g.children.length - 1];
+      return { id: last && !g.collapsed ? last.id : g.id, edge: "bottom", indent: 1 };
+    }
+    if (drop.index < items.length) return { id: items[drop.index].id, edge: "top", indent: 0 };
+    const lastRow = rows[rows.length - 1];
+    return lastRow ? { id: lastRow.id, edge: "bottom", indent: 0 } : null;
+  }, [drop, current?.data.items, rows]);
+
+  const onDragOver = (e: React.DragEvent) => {
+    if (!isScriptureDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    const at = insertionFor(e);
+    setDrop((d) => (d && d.groupId === at.groupId && d.index === at.index ? d : at));
+  };
+
+  const onDragLeave = (e: React.DragEvent) => {
+    if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) setDrop(null);
+  };
+
+  const onDrop = async (e: React.DragEvent) => {
+    if (!isScriptureDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    // Read everything from the event before awaiting: the DataTransfer is emptied afterwards.
+    const at = insertionFor(e);
+    const ref = readScriptureDrag(e.dataTransfer);
+    setDrop(null);
+    if (!ref) return;
+    if (!current) {
+      toast.error("Open a service first", { description: "Create or open a service in Services." });
+      return;
+    }
+    const pack = useWorkspace.getState().bibles.find((b) => b.id === ref.translation);
+    if (!pack) {
+      toast.error("That Bible is no longer installed");
+      return;
+    }
+    try {
+      const node = passageNode(await loadPassage(pack, ref));
+      const pinned: ScheduleNode = node.type === "group" ? { ...node, children: pinThemes(node.children) } : pinThemes([node])[0];
+      useService.getState().addNodes([pinned], at.groupId ? { groupId: at.groupId, index: at.index } : { index: at.index });
+      useService.getState().select(pinned.id);
+      usePresent.getState().restageCurrent();
+      toast.success(pinned.type === "group" ? `Added “${pinned.name}” as a group of ${pinned.children.length} verses` : `Added “${pinned.title}”`, { duration: 1800 });
+    } catch (err) {
+      toast.error("Could not add scripture", { description: errorMessage(err) });
+    }
+  };
+
   // Keyboard traversal of the tree; arrows never issue live commands (SCH06).
   const onKeyDown = (e: React.KeyboardEvent, row: FlatRow) => {
     const i = rows.findIndex((r) => r.id === row.id);
@@ -277,6 +372,12 @@ export function ScheduleTree() {
         </>
       }
     >
+      <div
+        className={cn("h-full", drop && rows.length === 0 && "rounded-lg ring-2 ring-primary/50 ring-inset")}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={(e) => void onDrop(e)}
+      >
       {!current ? (
         <EmptyState
           icon={<ListTree />}
@@ -292,7 +393,7 @@ export function ScheduleTree() {
         <EmptyState
           icon={<ListTree />}
           title="Empty schedule"
-          description="Add songs, scripture, prayers, media and breakers from the resources below — double-click or use Add to schedule."
+          description="Add songs, scripture, prayers, media and breakers from the resources below — double-click, use Add to schedule, or drag highlighted verses here."
         />
       ) : (
         <ScrollArea className="h-full">
@@ -309,6 +410,7 @@ export function ScheduleTree() {
                     liveItemId={liveItemId}
                     previewItemId={previewItemId}
                     renaming={renaming === row.id}
+                    dropLine={dropLine?.id === row.id ? dropLine : undefined}
                     onRenameDone={() => setRenaming(null)}
                     onSelect={select}
                     onKeyDown={onKeyDown}
@@ -317,9 +419,12 @@ export function ScheduleTree() {
                 ))}
               </SortableContext>
             </DndContext>
+            {/* Room below the last row to drop at the end of the schedule. */}
+            <div className="h-10 shrink-0" aria-hidden />
           </div>
         </ScrollArea>
       )}
+      </div>
     </PanelShell>
   );
 }
@@ -332,12 +437,14 @@ function Row({
   liveItemId,
   previewItemId,
   renaming,
+  dropLine,
   onRenameDone,
   onSelect,
   onKeyDown,
   onRename,
 }: {
   row: FlatRow;
+  dropLine?: DropLine;
   selected: boolean;
   staged: boolean;
   multi: boolean;
@@ -387,6 +494,17 @@ function Row({
           )}
         >
           {row.depth === 1 && <span className="absolute top-0 bottom-0 -left-2 w-px bg-hairline-strong" aria-hidden />}
+          {dropLine && (
+            <span
+              data-drop-line={dropLine.edge}
+              className={cn(
+                "pointer-events-none absolute right-1 z-20 h-0.5 rounded-full bg-primary shadow-[0_0_0_2px_rgba(71,120,255,0.25)]",
+                dropLine.edge === "top" ? "-top-px" : "-bottom-px",
+                dropLine.indent === 0 && row.depth === 1 ? "-left-4" : dropLine.indent === 1 && row.depth === 0 ? "left-5" : "left-0",
+              )}
+              aria-hidden
+            />
+          )}
           <span {...attributes} {...listeners} className="flex h-full w-4 cursor-grab items-center justify-center text-muted-foreground/40 opacity-0 group-hover:opacity-100" aria-label="Drag to reorder" tabIndex={-1}>
             <GripVertical className="size-3.5" />
           </span>

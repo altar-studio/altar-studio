@@ -59,7 +59,8 @@ interface PresentStore {
   currentTarget: () => LiveTarget | null;
   sendPreview: (target?: LiveTarget | null) => Promise<boolean>;
   goLive: (target?: LiveTarget | null, opts?: { skipTransition?: boolean }) => Promise<boolean>;
-  enterGesture: (e: KeyboardEvent, context: string) => Promise<void>;
+  /** Enter gesture on the staged selection, or on `target` when given (e.g. a sermon's scripture list). */
+  enterGesture: (e: KeyboardEvent, context: string, target?: LiveTarget | null) => Promise<void>;
   cancelGesture: (reason?: string) => void;
   liveStep: (delta: number) => Promise<void>;
   setMode: (mode: "content" | "black" | "logo") => Promise<void>;
@@ -279,7 +280,7 @@ export const usePresent = create<PresentStore>((set, get) => ({
    * interval → Live exactly once. Held keys, auto-repeat, IME composition and triple taps never
    * produce an extra live command.
    */
-  enterGesture: async (e, context) => {
+  enterGesture: async (e, context, explicit) => {
     if (e.repeat || e.isComposing || enterHeld) return;
     enterHeld = true;
     // Use the event time, not processing time, so main-thread work cannot stretch the interval.
@@ -287,7 +288,7 @@ export const usePresent = create<PresentStore>((set, get) => ({
     enterDownAt = now;
     if (now < suppressUntil) return; // swallow the third tap of a triple
     const interval = useWorkspace.getState().settings.enterIntervalMs;
-    const target = get().currentTarget();
+    const target = explicit ?? get().currentTarget();
     if (!target) return;
     const slide = target.slides[target.index];
     const key = `${context}|${target.itemId}|${slide.id}|${target.sourceRevision}`;
@@ -395,6 +396,23 @@ export async function syncLogo() {
       ),
     );
   } else await api.liveSetLogo(null);
+}
+
+/** A Preview/Live target for an item that is not staged in Main View (first slide). `sectionId`
+ *  ties it to the section it belongs to, so no section-boundary breaker plays on the way in. */
+export function targetForItem(item: ScheduleItem, sectionId?: string): LiveTarget | null {
+  const entry = stagedEntry(item, null);
+  if (!entry.slides.length) return null;
+  return {
+    itemId: item.id,
+    serviceId: useService.getState().current?.id,
+    sectionId: sectionId ?? item.id,
+    title: item.title,
+    kind: item.kind,
+    sourceRevision: entry.revision,
+    slides: entry.slides,
+    index: 0,
+  };
 }
 
 export function allSlides(staged: Staged | null) {

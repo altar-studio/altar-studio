@@ -20,6 +20,16 @@ const THEME_KIND: Partial<Record<ItemKind, "song" | "scripture" | "presentation"
   slides: "presentation",
 };
 
+/** Pin the current default theme so later default changes never alter this service (FR13). */
+export function pinThemes(items: ScheduleItem[]): ScheduleItem[] {
+  const defaults = useWorkspace.getState().settings.defaultThemes;
+  return items.map((it) => {
+    const k = THEME_KIND[it.kind];
+    const snapTheme = (it.snapshot as { themeId?: string } | null)?.themeId;
+    return k && !it.themeId && !snapTheme && defaults[k] ? { ...it, themeId: defaults[k] } : it;
+  });
+}
+
 /** Add items next to the current schedule selection (into its group when a group or child is selected). */
 export function addToSchedule(items: ScheduleItem[]) {
   const svc = useService.getState();
@@ -27,13 +37,7 @@ export function addToSchedule(items: ScheduleItem[]) {
     toast.error("Open a service first", { description: "Create or open a service in Services." });
     return;
   }
-  const defaults = useWorkspace.getState().settings.defaultThemes;
-  // Pin the current default theme so later default changes never alter this service (FR13).
-  const pinned = items.map((it) => {
-    const k = THEME_KIND[it.kind];
-    const snapTheme = (it.snapshot as { themeId?: string } | null)?.themeId;
-    return k && !it.themeId && !snapTheme && defaults[k] ? { ...it, themeId: defaults[k] } : it;
-  });
+  const pinned = pinThemes(items);
   const sel = svc.selectedNodeId ? findNode(svc.current.data.items, svc.selectedNodeId) : null;
   if (sel?.node.type === "group") svc.addNodes(pinned, { groupId: sel.node.id });
   else if (sel?.parent) svc.addNodes(pinned, { groupId: sel.parent.id, index: sel.index + 1 });
