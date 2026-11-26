@@ -1,3 +1,411 @@
+/* Settings: church profile, displays, presentation behaviour, confidence, Bibles, workspace storage
+ * and backups, shortcuts and about (spec "Navigation and first run"). */
+import * as React from "react";
+import { Archive, BookOpen, Building2, Download, FolderOpen, Info, Keyboard, Monitor, Presentation, RotateCcw, ScreenShare, Trash2, Upload } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge, Field, Kbd, Label, ScrollArea, Slider, Switch } from "@/components/ui/misc";
+import { SimpleSelect } from "@/components/ui/menu";
+import { api, confirmDialog, errorMessage, inTauri, pickFiles, pickSavePath } from "@/lib/api";
+import { formatBytes, cn } from "@/lib/utils";
+import { useWorkspace } from "@/state/workspace";
+import { SECTIONS } from "@/state/ui";
+import { OutputsPanel } from "../OutputsDialog";
+import { SHORTCUTS } from "../keyboard";
+import { AssetPicker, AssetThumb } from "../editors/shared";
+import { Logo } from "../ControlApp";
+
+const TABS = [
+  { id: "church", label: "Church profile", icon: Building2 },
+  { id: "displays", label: "Displays", icon: Monitor },
+  { id: "presentation", label: "Presentation", icon: Presentation },
+  { id: "confidence", label: "Stage display", icon: ScreenShare },
+  { id: "bibles", label: "Bibles", icon: BookOpen },
+  { id: "workspace", label: "Workspace & backups", icon: Archive },
+  { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
+  { id: "about", label: "About", icon: Info },
+] as const;
+
 export function SettingsPage() {
-  return <div className="p-6">Settings</div>;
+  const [tab, setTab] = React.useState<(typeof TABS)[number]["id"]>("church");
+  return (
+    <div className="flex h-full">
+      <nav className="flex w-60 shrink-0 flex-col gap-0.5 border-r border-hairline bg-panel-sunken/50 p-3">
+        <h1 className="mb-3 px-2 font-display text-lg font-semibold">Settings</h1>
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setTab(t.id)}
+            className={cn("flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px]", tab === t.id ? "bg-panel-raised font-medium text-foreground" : "text-muted-foreground hover:text-foreground")}
+          >
+            <t.icon className="size-4" /> {t.label}
+          </button>
+        ))}
+      </nav>
+      <ScrollArea className="min-w-0 flex-1">
+        <div className="mx-auto max-w-3xl p-8">
+          {tab === "church" && <ChurchSettings />}
+          {tab === "displays" && (
+            <Page title="Displays" description="Assign the audience projector and an optional stage display. Identify shows a numbered test pattern on every screen.">
+              <OutputsPanel />
+            </Page>
+          )}
+          {tab === "presentation" && <PresentationSettings />}
+          {tab === "confidence" && <ConfidenceSettings />}
+          {tab === "bibles" && <BibleSettings />}
+          {tab === "workspace" && <WorkspaceSettings />}
+          {tab === "shortcuts" && <ShortcutSettings />}
+          {tab === "about" && <About />}
+        </div>
+      </ScrollArea>
+    </div>
+  );
+}
+
+function Page({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-6">
+      <div>
+        <h2 className="font-display text-xl font-semibold">{title}</h2>
+        {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Card({ children, className }: { children: React.ReactNode; className?: string }) {
+  return <div className={cn("flex flex-col gap-4 rounded-xl border border-hairline bg-panel p-5", className)}>{children}</div>;
+}
+
+function ChurchSettings() {
+  const settings = useWorkspace((s) => s.settings);
+  const breakers = useWorkspace((s) => s.breakers);
+  const logo = useWorkspace((s) => (settings.church.logoHash ? s.assets[settings.church.logoHash] : undefined));
+  const [pick, setPick] = React.useState(false);
+  const set = (patch: Partial<typeof settings.church>) => void useWorkspace.getState().updateSettings({ church: { ...settings.church, ...patch } });
+  const breakerOptions = [{ value: "__none", label: "None" }, ...Object.values(breakers).map((b) => ({ value: b.id, label: `${b.title} (${b.data.mode})` }))];
+  return (
+    <Page title="Church profile" description="Logos and breakers come from this profile — no church identity is built into the app.">
+      <Card>
+        <Field label="Church name">
+          <Input value={settings.church.name} onChange={(e) => set({ name: e.target.value })} />
+        </Field>
+        <Field label="Logo">
+          <div className="flex items-center gap-3">
+            <AssetThumb asset={logo} className="aspect-video w-40 rounded-md" />
+            <Button variant="secondary" size="sm" onClick={() => setPick(true)}>
+              Choose logo…
+            </Button>
+          </div>
+        </Field>
+      </Card>
+      <Card>
+        <Field label="Logo breaker (Ctrl+L)" hint="Ctrl+L holds this screen until you return or go live with something else.">
+          <SimpleSelect size="default" value={settings.church.logoBreakerId ?? "__none"} onChange={(v) => set({ logoBreakerId: v === "__none" ? undefined : v })} options={breakerOptions} />
+        </Field>
+        <Field label="Default transition breaker" hint="Used where a timed transition is enabled without its own template (e.g. a 1.5 second logo).">
+          <SimpleSelect size="default" value={settings.church.transitionBreakerId ?? "__none"} onChange={(v) => set({ transitionBreakerId: v === "__none" ? undefined : v })} options={breakerOptions} />
+        </Field>
+        <Field label={`Default transition duration ${settings.church.transitionMs} ms`}>
+          <Slider min={300} max={5000} step={100} value={[settings.church.transitionMs]} onValueChange={([v]) => set({ transitionMs: v })} />
+        </Field>
+      </Card>
+      <AssetPicker open={pick} onOpenChange={setPick} kinds={["image"]} onPick={(a) => set({ logoHash: a.hash })} />
+    </Page>
+  );
+}
+
+function PresentationSettings() {
+  const s = useWorkspace((x) => x.settings);
+  const update = useWorkspace((x) => x.updateSettings);
+  return (
+    <Page title="Presentation" description="How Preview and Live respond to the keyboard, and default layout safety.">
+      <Card>
+        <Field label={`Double-Enter interval ${s.enterIntervalMs} ms`} hint="Enter once sends to Preview immediately; a second distinct Enter within this time goes Live.">
+          <Slider min={200} max={1000} step={25} value={[s.enterIntervalMs]} onValueChange={([v]) => void update({ enterIntervalMs: v })} />
+        </Field>
+        <Label className="gap-2">
+          <Switch checked={s.sectionBoundaryTransitions} onCheckedChange={(v) => void update({ sectionBoundaryTransitions: v })} />
+          Apply the default transition whenever Live moves to a different schedule group
+        </Label>
+      </Card>
+      <Card>
+        <Field label={`Minimum font size ${s.minFontSize}px`} hint="Text shrinks to fit down to this size; beyond it the slide is flagged instead of clipped.">
+          <Slider min={20} max={100} value={[s.minFontSize]} onValueChange={([v]) => void update({ minFontSize: v })} />
+        </Field>
+        <Field label="Output aspect ratio">
+          <SimpleSelect size="default" value={s.aspect} onChange={(v) => void update({ aspect: v, resolution: v === "4:3" ? { w: 1440, h: 1080 } : { w: 1920, h: 1080 } })} options={[{ value: "16:9", label: "16:9" }, { value: "4:3", label: "4:3" }]} />
+        </Field>
+      </Card>
+      <Card>
+        <div className="text-sm font-medium">Workspace sections</div>
+        <p className="-mt-2 text-xs text-muted-foreground">Hidden sections are skipped when cycling with Tab.</p>
+        <div className="grid grid-cols-2 gap-2">
+          {SECTIONS.filter((x) => x.id !== "schedule").map((sec) => (
+            <Label key={sec.id} className="gap-2">
+              <Switch
+                checked={!s.hiddenSections.includes(sec.id)}
+                onCheckedChange={(v) => void update({ hiddenSections: v ? s.hiddenSections.filter((h) => h !== sec.id) : [...s.hiddenSections, sec.id] })}
+              />
+              {sec.label}
+            </Label>
+          ))}
+        </div>
+      </Card>
+    </Page>
+  );
+}
+
+function ConfidenceSettings() {
+  const c = useWorkspace((x) => x.settings.confidence);
+  const update = useWorkspace((x) => x.updateSettings);
+  const set = (p: Partial<typeof c>) => void update({ confidence: { ...c, ...p } });
+  return (
+    <Page title="Stage display" description="The confidence output shows current and next text, the item title, a clock and a countdown. It never plays video or audio.">
+      <Card>
+        <Label className="gap-2">
+          <Switch checked={c.showNext} onCheckedChange={(v) => set({ showNext: v })} /> Show next slide
+        </Label>
+        <Label className="gap-2">
+          <Switch checked={c.showClock} onCheckedChange={(v) => set({ showClock: v })} /> Show clock
+        </Label>
+        <Field label={`Default countdown ${c.countdownMinutes} min`}>
+          <Slider min={1} max={60} value={[c.countdownMinutes]} onValueChange={([v]) => set({ countdownMinutes: v })} />
+        </Field>
+        <Field label={`Text size ${Math.round(c.fontScale * 100)}%`}>
+          <Slider min={60} max={160} step={5} value={[Math.round(c.fontScale * 100)]} onValueChange={([v]) => set({ fontScale: v / 100 })} />
+        </Field>
+      </Card>
+    </Page>
+  );
+}
+
+function BibleSettings() {
+  const bibles = useWorkspace((s) => s.bibles);
+  const def = useWorkspace((s) => s.settings.defaultTranslation);
+  const install = async () => {
+    const [path] = await pickFiles({ title: "Install a Bible pack", filters: [{ name: "Altar Bible pack", extensions: ["json"] }] });
+    if (!path) return;
+    const t = toast.loading("Installing Bible pack…");
+    try {
+      const p = await api.bibleInstall(path);
+      await useWorkspace.getState().reloadBibles();
+      toast.success(`Installed ${p.name}`, { id: t });
+    } catch (e) {
+      toast.error("Could not install", { id: t, description: errorMessage(e) });
+    }
+  };
+  return (
+    <Page title="Bibles" description="Install only translations you have permission to use. Packs are stored locally; the app works with any approved altar-bible/1 pack.">
+      <div className="flex gap-2">
+        <Button onClick={() => void install()}>
+          <Upload /> Install pack…
+        </Button>
+      </div>
+      {bibles.map((b) => {
+        const chapters = b.structure.books.reduce((n, bk) => n + bk.verses.filter((v) => v > 0).length, 0);
+        return (
+          <Card key={b.id}>
+            <div className="flex items-start gap-3">
+              <BookOpen className="mt-0.5 size-5 text-[#e9c46a]" />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold">{b.name}</span>
+                  <Badge variant="secondary">{b.abbreviation}</Badge>
+                  {def === b.id && <Badge>Default</Badge>}
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  {b.language} · version {b.version} · {b.structure.books.length} books · {chapters} chapters
+                </div>
+                <div className="mt-2 text-xs">{b.rights?.copyright}</div>
+                {b.rights?.redistribution && <div className="text-xs text-muted-foreground">{b.rights.redistribution}</div>}
+                {(b.rights as { note?: string })?.note && <div className="mt-1 text-xs text-warning">{(b.rights as { note?: string }).note}</div>}
+              </div>
+              <div className="flex flex-col gap-1">
+                {def !== b.id && (
+                  <Button size="xs" variant="secondary" onClick={() => void useWorkspace.getState().updateSettings({ defaultTranslation: b.id })}>
+                    Make default
+                  </Button>
+                )}
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={async () => {
+                    if (!(await confirmDialog(`Remove ${b.name}? Services keep their prepared verses, but new lookups will need another pack.`))) return;
+                    await api.bibleRemove(b.id);
+                    await useWorkspace.getState().reloadBibles();
+                  }}
+                >
+                  <Trash2 /> Remove
+                </Button>
+              </div>
+            </div>
+          </Card>
+        );
+      })}
+      <Card className="text-xs text-muted-foreground">
+        <div className="font-medium text-foreground">Pack format</div>
+        <code className="block rounded bg-panel-sunken p-2 font-mono text-[11px] whitespace-pre-wrap">
+          {`{ "format": "altar-bible/1", "id": "web", "name": "World English Bible", "abbreviation": "WEB",
+  "language": "en", "version": "1.0",
+  "rights": { "copyright": "…", "license": "…", "redistribution": "…", "attribution": "WEB" },
+  "books": [ { "id": "GEN", "name": "Genesis", "chapters": [ ["verse 1", "verse 2", …], … ] }, … ] }`}
+        </code>
+      </Card>
+    </Page>
+  );
+}
+
+function WorkspaceSettings() {
+  const info = useWorkspace((s) => s.info);
+  const [backups, setBackups] = React.useState<{ name: string; size: number; modified: number; kind: string }[]>([]);
+  const refresh = React.useCallback(() => void api.backupList().then(setBackups).catch(() => {}), []);
+  React.useEffect(refresh, [refresh]);
+  const exportDiagnostics = async () => {
+    const history = await api.historyList(500);
+    const live = await api.liveState();
+    // User-reviewable diagnostics: command history and output status only — no lyrics, scripture or media.
+    const report = {
+      app: "Altar Studio",
+      version: info?.version,
+      createdAt: new Date().toISOString(),
+      platform: navigator.userAgent,
+      outputs: { audience: !!live.audience, confidence: !!live.confidence, revision: live.revision, mode: live.mode },
+      history: history.map((h) => ({ at: new Date(h.at).toISOString(), command: h.command, revision: h.sceneRevision, result: h.result })),
+    };
+    const json = JSON.stringify(report, null, 2);
+    if (!inTauri) {
+      console.info(json);
+      return toast.success("Diagnostics written to the console");
+    }
+    const path = await pickSavePath({ title: "Save diagnostics", defaultPath: "altar-diagnostics.json", filters: [{ name: "JSON", extensions: ["json"] }] });
+    if (!path) return;
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("write_text_file", { path, contents: json }).catch(async () => {
+      await navigator.clipboard.writeText(json);
+      toast.info("Copied diagnostics to the clipboard instead");
+    });
+  };
+  return (
+    <Page title="Workspace & backups" description="Everything is stored on this computer. Daily backups are kept for 7 days and weekly backups for 4 weeks.">
+      <Card>
+        <div className="flex items-center gap-3">
+          <FolderOpen className="size-5 text-muted-foreground" />
+          <div className="min-w-0 flex-1">
+            <div className="text-xs text-muted-foreground">Workspace folder</div>
+            <div className="truncate font-mono text-[12px]">{info?.path}</div>
+          </div>
+          {inTauri && (
+            <Button size="sm" variant="secondary" onClick={() => void api.workspaceReveal()}>
+              Open folder
+            </Button>
+          )}
+        </div>
+      </Card>
+      <Card>
+        <div className="flex items-center gap-2">
+          <div className="flex-1 text-sm font-medium">Backups</div>
+          <Button
+            size="sm"
+            onClick={async () => {
+              try {
+                const n = await api.backupCreate();
+                toast.success("Backup created", { description: n });
+                refresh();
+              } catch (e) {
+                toast.error(errorMessage(e));
+              }
+            }}
+          >
+            <Archive /> Back up now
+          </Button>
+        </div>
+        <div className="flex flex-col divide-y divide-hairline">
+          {backups.length === 0 && <span className="py-2 text-xs text-muted-foreground">No backups yet.</span>}
+          {backups.map((b) => (
+            <div key={b.name} className="flex items-center gap-3 py-2 text-[12.5px]">
+              <Badge variant="secondary">{b.kind}</Badge>
+              <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">{b.name}</span>
+              <span className="text-xs text-muted-foreground">{formatBytes(b.size)}</span>
+              <span className="text-xs text-muted-foreground">{new Date(b.modified).toLocaleString()}</span>
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={async () => {
+                  if (!(await confirmDialog(`Restore ${b.name}? The current data is backed up first, then replaced. The app will reload.`))) return;
+                  try {
+                    await api.backupRestore(b.name);
+                    toast.success("Restored — reloading");
+                    setTimeout(() => location.reload(), 600);
+                  } catch (e) {
+                    toast.error("Restore failed — nothing was changed", { description: errorMessage(e) });
+                  }
+                }}
+              >
+                <RotateCcw /> Restore
+              </Button>
+            </div>
+          ))}
+        </div>
+      </Card>
+      <Card>
+        <div className="flex items-center gap-3">
+          <div className="flex-1">
+            <div className="text-sm font-medium">Diagnostics</div>
+            <div className="text-xs text-muted-foreground">Command history and output status for troubleshooting. Contains no lyrics, scripture text or media. Review before sharing.</div>
+          </div>
+          <Button size="sm" variant="secondary" onClick={() => void exportDiagnostics()}>
+            <Download /> Export…
+          </Button>
+        </div>
+      </Card>
+    </Page>
+  );
+}
+
+function ShortcutSettings() {
+  const [q, setQ] = React.useState("");
+  const list = SHORTCUTS.filter((s) => !q || `${s.keys} ${s.action} ${s.scope}`.toLowerCase().includes(q.toLowerCase()));
+  return (
+    <Page title="Keyboard shortcuts" description="Shortcuts only work in the Altar Studio control window and never while typing in a field.">
+      <Input placeholder="Search shortcuts" value={q} onChange={(e) => setQ(e.target.value)} />
+      <Card className="gap-0 p-0">
+        {list.map((s) => (
+          <div key={s.keys + s.action} className="flex items-center gap-3 border-b border-hairline px-4 py-2.5 text-[13px] last:border-b-0">
+            <span className="flex w-56 flex-wrap gap-1">
+              {s.keys.split(" / ").map((k) => (
+                <Kbd key={k}>{k}</Kbd>
+              ))}
+            </span>
+            <span className="flex-1">{s.action}</span>
+            <span className="text-xs text-muted-foreground">{s.scope}</span>
+          </div>
+        ))}
+      </Card>
+    </Page>
+  );
+}
+
+function About() {
+  const info = useWorkspace((s) => s.info);
+  return (
+    <Page title="About">
+      <Card className="items-center py-10 text-center">
+        <Logo className="size-16" />
+        <div>
+          <div className="font-display text-2xl font-semibold">Altar Studio</div>
+          <div className="text-sm text-muted-foreground">by Milton Black</div>
+        </div>
+        <div className="text-xs text-muted-foreground">Version {info?.version ?? "0.1.0"} · Free and open source (MIT)</div>
+        <p className="max-w-md text-sm text-muted-foreground">
+          Prepare and present church services — scripture, songs, hymns, prayers, sermons, media, cameras and breakers — offline, with no account or subscription.
+        </p>
+        <p className="max-w-md text-xs text-muted-foreground">
+          Content packs, fonts, sample media and branding carry their own permissions. EasyWorship is a workflow reference only; Altar Studio uses its own interface and file formats.
+        </p>
+      </Card>
+    </Page>
+  );
 }

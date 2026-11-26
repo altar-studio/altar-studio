@@ -17,7 +17,6 @@ import {
   BookOpen,
   ChevronRight,
   CopyPlus,
-  Film,
   FolderPlus,
   GripVertical,
   HandHeart,
@@ -62,6 +61,7 @@ import { usePresent } from "@/state/present";
 import { useService } from "@/state/service";
 import { useUI } from "@/state/ui";
 import { PanelShell } from "./PresentPage";
+import { PreflightButton } from "./Preflight";
 
 export const KIND_ICON: Record<ItemKind, React.ComponentType<{ className?: string }>> = {
   song: Music,
@@ -235,6 +235,7 @@ export function ScheduleTree() {
       active={section === "schedule"}
       actions={
         <>
+          <PreflightButton />
           {multi.size > 1 && (
             <Tip label="Group selected items">
               <Button
@@ -536,4 +537,3 @@ async function updateFromLibrary(item: ScheduleItem) {
   }
 }
 
-export { Film };
