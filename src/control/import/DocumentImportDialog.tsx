@@ -12,6 +12,7 @@ import { api, errorMessage, inTauri, pickFiles } from "@/lib/api";
 import { validateReference } from "@/lib/bible";
 import { extractDocument, generate, proposeRoles, type BlockRole, type Extracted, type Generated, type ImportTarget, type ReviewBlock } from "@/lib/docparse";
 import { itemFromResource, newGroup, scriptureItem } from "@/lib/items";
+import { loadPassage } from "@/lib/scriptureRefs";
 import { buildSearchText, songSubtitle } from "@/lib/search";
 import type { PresentationData, Resource, ScheduleItem, SongData } from "@/lib/types";
 import { cn, uid } from "@/lib/utils";
@@ -133,20 +134,15 @@ export function DocumentImportDialog() {
           for (const { status } of refs) {
             if (status.state !== "complete") continue;
             try {
-              const rows = await api.biblePassage(pack.id, status.book.id, status.chapter, status.start, status.end);
-              scheduleItems.push(
-                scriptureItem({
-                  translation: pack.id,
-                  translationName: pack.name,
-                  book: status.book.id,
-                  bookName: pack.structure.books.find((b) => b.id === status.book.id)?.name ?? status.book.name,
-                  chapter: status.chapter,
-                  start: status.start,
-                  end: status.end,
-                  verses: rows.map((v) => ({ verse: v.verse, text: v.text })),
-                  attribution: pack.rights?.attribution ?? pack.abbreviation,
-                }),
-              );
+              const snap = await loadPassage(pack, {
+                translation: pack.id,
+                book: status.book.id,
+                chapter: status.chapter,
+                start: status.start,
+                end: status.end,
+                ranges: status.ranges.length > 1 ? status.ranges : undefined,
+              });
+              scheduleItems.push(scriptureItem(snap));
             } catch {
               /* stays pending */
             }

@@ -117,7 +117,15 @@ export function ContextMenuLabel({ className, ...props }: React.ComponentProps<t
 
 /* ================= Select ================= */
 export const Select = SelectPrimitive.Root;
-export const SelectValue = SelectPrimitive.Value;
+/** Long option labels end in an ellipsis instead of spilling out of the trigger. */
+export function SelectValue({ className, ...props }: React.ComponentProps<typeof SelectPrimitive.Value> & { className?: string }) {
+  // Radix ignores className on Value, so the truncation lives on a wrapper.
+  return (
+    <span data-slot="select-value" className={cn("min-w-0 flex-1 truncate text-left", className)}>
+      <SelectPrimitive.Value {...props} />
+    </span>
+  );
+}
 export const SelectGroup = SelectPrimitive.Group;
 
 export function SelectTrigger({
@@ -130,7 +138,7 @@ export function SelectTrigger({
     <SelectPrimitive.Trigger
       data-size={size}
       className={cn(
-        "flex w-full items-center justify-between gap-2 rounded-md border border-input bg-panel-sunken/60 px-2.5 text-[13px] whitespace-nowrap shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/30 disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-muted-foreground data-[size=default]:h-8 data-[size=sm]:h-7 data-[size=sm]:text-xs *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+        "flex w-full items-center justify-between gap-2 rounded-md border border-input bg-panel-sunken/60 px-2.5 text-[13px] whitespace-nowrap shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/30 disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-muted-foreground data-[size=default]:h-8 data-[size=sm]:h-7 data-[size=sm]:text-xs min-w-0 overflow-hidden [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
         className,
       )}
       {...props}

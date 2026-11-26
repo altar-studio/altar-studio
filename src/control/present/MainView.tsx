@@ -1,11 +1,11 @@
 /* Main View: staged slides of the selected group, item or typed scripture range, with item
  * separators, readiness and clear Staged/Preview/Live markers (SCH02–SCH04, FR18). */
 import * as React from "react";
-import { AlertTriangle, ArrowLeft, Columns2, Eye, LayoutGrid, Pencil, Play, Send, StickyNote, Video, Volume2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Columns2, Eye, History, LayoutGrid, Pencil, Play, Send, SkipBack, StickyNote, Trash2, Video, Volume2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge, EmptyState, ScrollArea, Slider } from "@/components/ui/misc";
 import { Tip } from "@/components/ui/overlay";
-import { SimpleSelect } from "@/components/ui/menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, SimpleSelect } from "@/components/ui/menu";
 import { api } from "@/lib/api";
 import { KIND_LABEL } from "@/lib/items";
 import type { RenderSlide, ScheduleItem, SplitLayout } from "@/lib/types";
@@ -62,6 +62,7 @@ export function MainView() {
       icon={<LayoutGrid />}
       actions={
         <>
+          <LiveHistoryButtons />
           {previousStaged && (
             <Tip label={`Back to ${previousStaged.title}`}>
               <Button variant="ghost" size="xs" onClick={() => usePresent.getState().goBack()}>
@@ -222,7 +223,11 @@ function Thumb({
       data-slide={`${slide.itemId}:${index}`}
       data-enter-gesture="true"
       onClick={onSelect}
-      onDoubleClick={() => void usePresent.getState().sendPreview()}
+      onDoubleClick={() => {
+        // Double-click sends this slide Live (the first click already selected it).
+        onSelect();
+        void usePresent.getState().goLive();
+      }}
       className={cn(
         "group relative flex flex-col overflow-hidden rounded-lg border-2 bg-panel-sunken text-left transition-[border-color,box-shadow] outline-none",
         isLive ? "border-live" : isPreview ? "border-preview" : selected ? "border-primary" : "border-transparent hover:border-hairline-strong",
@@ -260,6 +265,68 @@ function Thumb({
         </span>
       )}
     </button>
+  );
+}
+
+/** Previous live (send the item that was live before this one Live again) and a dropdown of
+ *  everything sent Live this session. */
+function LiveHistoryButtons() {
+  const history = usePresent((s) => s.history);
+  const cursor = usePresent((s) => s.historyCursor);
+  const liveItemId = usePresent((s) => s.live?.live?.itemId);
+  let prev = cursor + 1;
+  while (prev < history.length && history[prev].target.itemId === liveItemId) prev++;
+  const previous = history[prev];
+  return (
+    <>
+      <Tip label={previous ? `Send “${previous.target.title}” Live again` : "No earlier live item"}>
+        <span>
+          <Button variant="ghost" size="xs" disabled={!previous} onClick={() => void usePresent.getState().goLivePrevious()} aria-label="Previous live item">
+            <SkipBack /> <span className="hidden xl:inline">Previous live</span>
+          </Button>
+        </span>
+      </Tip>
+      <DropdownMenu>
+        <Tip label="Live history">
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon-xs" aria-label="Live history" disabled={!history.length}>
+              <History />
+            </Button>
+          </DropdownMenuTrigger>
+        </Tip>
+        <DropdownMenuContent align="end" className="max-h-[60vh] w-80 overflow-y-auto">
+          <DropdownMenuLabel>Sent live · click to send again</DropdownMenuLabel>
+          {history.map((h, i) => {
+            const Icon = KIND_ICON[h.target.kind];
+            const slide = h.target.slides[h.target.index];
+            const onScreen = h.target.itemId === liveItemId && i === cursor;
+            return (
+              <DropdownMenuItem key={h.id} onSelect={() => void usePresent.getState().goLiveFromHistory(i)} className="gap-2">
+                <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-[12.5px] font-medium">{h.target.title}</span>
+                  <span className="truncate text-[10.5px] text-muted-foreground">
+                    {KIND_LABEL[h.target.kind]}
+                    {h.target.slides.length > 1 && slide ? ` · ${slide.label || `slide ${h.target.index + 1}`} (${h.target.index + 1}/${h.target.slides.length})` : ""}
+                  </span>
+                </span>
+                {onScreen ? (
+                  <Badge variant="live">Live</Badge>
+                ) : (
+                  <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
+                    {new Date(h.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                  </span>
+                )}
+              </DropdownMenuItem>
+            );
+          })}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => usePresent.getState().clearHistory()} className="text-muted-foreground">
+            <Trash2 /> Clear history
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
   );
 }
 

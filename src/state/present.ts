@@ -36,6 +36,15 @@ interface Armed {
   target: LiveTarget;
 }
 
+/** One item sent Live, newest first. `target.index` follows the slide last shown live. */
+export interface HistoryEntry {
+  id: string;
+  target: LiveTarget;
+  at: number;
+}
+
+const HISTORY_LIMIT = 50;
+
 interface PresentStore {
   staged: Staged | null;
   previousStaged: Staged | null;
@@ -47,6 +56,13 @@ interface PresentStore {
   /** Staged scripture whose reference field is now incomplete/invalid: shown, but never a keyboard target. */
   stale: string | null;
   setStale: (reason: string | null) => void;
+  /** Items sent Live this session, newest first; consecutive slides of one item share an entry. */
+  history: HistoryEntry[];
+  /** Index in `history` of what is live: 0 normally, higher after going back. */
+  historyCursor: number;
+  goLivePrevious: () => Promise<boolean>;
+  goLiveFromHistory: (index: number) => Promise<boolean>;
+  clearHistory: () => void;
 
   init: () => Promise<() => void>;
   stageNode: (nodeId: string) => void;
@@ -58,7 +74,7 @@ interface PresentStore {
 
   currentTarget: () => LiveTarget | null;
   sendPreview: (target?: LiveTarget | null) => Promise<boolean>;
-  goLive: (target?: LiveTarget | null, opts?: { skipTransition?: boolean }) => Promise<boolean>;
+  goLive: (target?: LiveTarget | null, opts?: { skipTransition?: boolean; historyIndex?: number }) => Promise<boolean>;
   /** Enter gesture on the staged selection, or on `target` when given (e.g. a sermon's scripture list). */
   enterGesture: (e: KeyboardEvent, context: string, target?: LiveTarget | null) => Promise<void>;
   cancelGesture: (reason?: string) => void;
@@ -93,6 +109,8 @@ export const usePresent = create<PresentStore>((set, get) => ({
   ack: null,
   lastPreviewTarget: null,
   stale: null,
+  history: [],
+  historyCursor: 0,
   setStale: (stale) => {
     if (stale) get().cancelGesture("stale");
     if (get().stale !== stale) set({ stale });
@@ -100,7 +118,18 @@ export const usePresent = create<PresentStore>((set, get) => ({
 
   init: async () => {
     set({ live: await api.liveState() });
-    const un1 = await listen<LiveState>("live:state", (live) => set({ live }));
+    const un1 = await listen<LiveState>("live:state", (live) => {
+      set({ live });
+      // Remember the slide reached by stepping (PageDown etc.) so going back returns to it.
+      const { history, historyCursor } = get();
+      const h = history[historyCursor];
+      const l = live.live;
+      if (h && l && l.itemId === h.target.itemId && l.index !== h.target.index) {
+        const next = history.slice();
+        next[historyCursor] = { ...h, target: { ...h.target, index: Math.min(l.index, h.target.slides.length - 1) } };
+        set({ history: next });
+      }
+    });
     const un2 = await listen<{ role: string; monitor: string }>("output:lost", (p) => {
       get().cancelGesture("output");
       toast.error(`${p.role === "audience" ? "Audience" : "Confidence"} display disconnected`, {
@@ -265,6 +294,7 @@ export const usePresent = create<PresentStore>((set, get) => ({
     const transition = breaker ? { ...breaker, slide: { ...breaker.slide, fx } } : null;
     try {
       await api.liveGo(uid(), pinned, transition);
+      recordHistory(t, opts?.historyIndex);
       // Keep Preview in step with what was committed.
       void api.livePreview(pinned).catch(() => {});
       get().flash(transition ? `Live after ${transition.durationMs} ms transition` : "Live", "live");
@@ -310,6 +340,26 @@ export const usePresent = create<PresentStore>((set, get) => ({
     if (!ok) set({ armed: null });
   },
 
+  goLivePrevious: async () => {
+    const { history, historyCursor, live } = get();
+    // Skip entries for what is on screen now (e.g. it went live again from the schedule).
+    let i = historyCursor + 1;
+    while (i < history.length && history[i].target.itemId === live?.live?.itemId) i++;
+    if (i >= history.length) {
+      get().flash("Nothing earlier in the live history", "error");
+      return false;
+    }
+    return get().goLiveFromHistory(i);
+  },
+
+  goLiveFromHistory: async (index) => {
+    const h = get().history[index];
+    if (!h) return false;
+    return get().goLive(h.target, { historyIndex: index });
+  },
+
+  clearHistory: () => set({ history: [], historyCursor: 0 }),
+
   cancelGesture: () => {
     if (get().armed) set({ armed: null });
   },
@@ -343,6 +393,21 @@ export const usePresent = create<PresentStore>((set, get) => ({
 
   flash: (message, kind) => set({ ack: { message, kind, at: Date.now() } }),
 }));
+
+/** Record a Go Live. Going back through history only moves the cursor; anything else becomes
+ *  the newest entry (or refreshes it when it is the same item as the newest). */
+function recordHistory(t: LiveTarget, historyIndex: number | undefined) {
+  const { history } = usePresent.getState();
+  if (historyIndex !== undefined && history[historyIndex]?.target.itemId === t.itemId) {
+    const next = history.slice();
+    next[historyIndex] = { ...next[historyIndex], target: t, at: Date.now() };
+    usePresent.setState({ history: next, historyCursor: historyIndex });
+    return;
+  }
+  const entry: HistoryEntry = { id: uid(), target: t, at: Date.now() };
+  const rest = history[0]?.target.itemId === t.itemId ? history.slice(1) : history;
+  usePresent.setState({ history: [entry, ...rest].slice(0, HISTORY_LIMIT), historyCursor: 0 });
+}
 
 /** Visual effect into an item: the item's own setting, else its group's, else the app default. */
 function resolveFx(target: LiveTarget): FxSettings {

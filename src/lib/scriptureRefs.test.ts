@@ -45,6 +45,16 @@ describe("scripture drag into the schedule", () => {
     expect(range.children.map((c) => (c.snapshot as ScriptureSnapshot).verses.length)).toEqual([1, 1, 1]);
   });
 
+  it("turns a comma list into a group of just those verses", () => {
+    const list: ScriptureSnapshot = { ...snap(1, 6), ranges: [[1, 2], [4, 4], [6, 6]] };
+    list.verses = list.verses.filter((v) => [1, 2, 4, 6].includes(v.verse));
+    const g = passageNode(list);
+    expect(g.type === "group" && g.name).toBe("John 3:1-2, 4, 6 (TST)");
+    expect(g.type === "group" && g.children.map((c) => c.title)).toEqual(["John 3:1 (TST)", "John 3:2 (TST)", "John 3:4 (TST)", "John 3:6 (TST)"]);
+    expect(passageItem(list).id).toBe("scripture:test:JHN:3:1-2,4-4,6-6");
+    expect(passageItem(list).title).toBe("John 3:1-2, 4, 6 (TST)");
+  });
+
   it("uses the reference field's stable ID for a passage", () => {
     expect(passageItem(snap(16, 18)).id).toBe("scripture:test:JHN:3:16-18");
   });

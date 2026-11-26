@@ -1,4 +1,5 @@
 /* Schedule item factories and helpers. Adding a library resource captures a versioned snapshot (FR11). */
+import { formatReference } from "./bible";
 import type {
   Asset,
   BreakerData,
@@ -41,7 +42,7 @@ export function itemFromResource(r: Resource): ScheduleItem | null {
 }
 
 export function scriptureItem(snap: ScriptureSnapshot): ScheduleItem {
-  const ref = `${snap.bookName} ${snap.chapter}:${snap.start}${snap.end !== snap.start ? `-${snap.end}` : ""}`;
+  const ref = formatReference(snap.bookName, snap.chapter, snap.start, snap.end, snap.ranges);
   return { type: "item", id: uid(), kind: "scripture", title: `${ref} (${snap.attribution ?? snap.translation.toUpperCase()})`, snapshot: snap };
 }
 

@@ -8,6 +8,7 @@ import { errorMessage } from "@/lib/api";
 import { documentReferences, loadPassage, passageItem, startScriptureDrag, type DocumentReference } from "@/lib/scriptureRefs";
 import type { BiblePack, PresentationData, ScriptureSnapshot } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { passageId, passageRanges } from "@/lib/bible";
 import { targetForItem, usePresent, type Staged, type StagedEntry } from "@/state/present";
 
 const DOC_KINDS = new Set(["sermon", "prayer"]);
@@ -30,7 +31,7 @@ export function useOpenDocuments(): StagedEntry[] {
 
 type Loaded = Record<string, ScriptureSnapshot | { error: string }>;
 
-const refKey = (r: DocumentReference) => (r.ref ? `${r.ref.translation}:${r.ref.book}:${r.ref.chapter}:${r.ref.start}-${r.ref.end}` : `x:${r.text}`);
+const refKey = (r: DocumentReference) => (r.ref ? passageId(r.ref.translation, r.ref.book, r.ref.chapter, passageRanges(r.ref)) : `x:${r.text}`);
 
 export function DocumentScriptures({ entries, pack }: { entries: StagedEntry[]; pack: BiblePack | null }) {
   const live = usePresent((s) => s.live);

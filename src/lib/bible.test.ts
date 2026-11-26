@@ -73,3 +73,42 @@ describe("findReferences (DOC03)", () => {
     expect(findReferences("As John 3:16 says, and also Gen 1:1-3.")).toEqual(["John 3:16", "Gen 1:1-3"]);
   });
 });
+
+describe("comma verse lists", () => {
+  it("accepts ranges and single verses separated by commas", () => {
+    const s = validateReference("Genesis 1:1-2,4,6", pack);
+    expect(s.state).toBe("complete");
+    if (s.state !== "complete") return;
+    expect(s.ranges).toEqual([[1, 2], [4, 4], [6, 6]]);
+    expect([s.start, s.end]).toEqual([1, 6]);
+    expect(s.canonical).toBe("Genesis 1:1-2, 4, 6");
+  });
+
+  it("accepts spaces and sorts and merges overlapping parts", () => {
+    const s = validateReference("gen 1 : 6 , 1-2, 2-3", pack);
+    expect(s.state === "complete" && s.ranges).toEqual([[1, 3], [6, 6]]);
+    const one = validateReference("Genesis 1:3,1-2", pack);
+    expect(one.state === "complete" && one.canonical).toBe("Genesis 1:1-3");
+  });
+
+  it("waits for a verse after a trailing comma and rejects empty parts", () => {
+    expect(validateReference("Genesis 1:1,", pack)).toMatchObject({ state: "incomplete", message: "Enter a verse after the comma" });
+    expect(validateReference("Genesis 1:1,,4", pack).state).toBe("invalid");
+    expect(validateReference("Genesis 1:1-,4", pack).state).toBe("invalid");
+    expect(validateReference("Genesis 1:1,40", pack).state).toBe("invalid");
+  });
+
+  it("tracks the segment being typed", () => {
+    const p = parseReference("John 3:16-17,19-");
+    expect(p.segments).toHaveLength(2);
+    expect(p.hasComma).toBe(true);
+    expect([p.start, p.end, p.hasHyphen, p.part]).toEqual([19, undefined, true, "end"]);
+  });
+
+  it("finds lists in document text without swallowing numbered books", () => {
+    expect(findReferences("Read Genesis 1:1-2, 4, 6 today")).toEqual(["Genesis 1:1-2, 4, 6"]);
+    expect(findReferences("John 3:16, 2 Peter 1:3")).toEqual(["John 3:16", "2 Peter 1:3"]);
+    expect(findReferences("See John 3:16, 18 and live")).toEqual(["John 3:16, 18"]);
+    expect(findReferences("John 3:16, 4:5")).toEqual(["John 3:16"]);
+  });
+});

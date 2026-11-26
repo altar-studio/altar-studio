@@ -2,7 +2,7 @@
  * and the references found in a sermon or prayer document. */
 import type * as React from "react";
 import { api } from "./api";
-import { findReferences, formatReference, validateReference } from "./bible";
+import { findReferences, formatReference, inRanges, mergeRanges, passageId, passageRanges, validateReference, type VerseRanges } from "./bible";
 import { newGroup, scriptureItem } from "./items";
 import type { BiblePack, PresentationData, ScheduleItem, ScheduleNode, ScriptureSnapshot } from "./types";
 
@@ -12,7 +12,13 @@ export interface PassageRef {
   chapter: number;
   start: number;
   end: number;
+  /** Comma list ("1-2, 4, 6"); omitted for a single range. */
+  ranges?: VerseRanges;
 }
+
+/** Number of verses a reference covers. */
+export const verseCount = (r: { start: number; end: number; ranges?: VerseRanges }) =>
+  passageRanges(r).reduce((n, [a, b]) => n + b - a + 1, 0);
 
 const MIME = "application/x-altar-scripture";
 /** Marks a multi-verse drag; drop targets can read types (not data) while dragging. */
@@ -21,7 +27,7 @@ const RANGE_MIME = "application/x-altar-scripture-range";
 export function startScriptureDrag(e: React.DragEvent, ref: PassageRef, label: string) {
   e.dataTransfer.effectAllowed = "copy";
   e.dataTransfer.setData(MIME, JSON.stringify(ref));
-  if (ref.end !== ref.start) e.dataTransfer.setData(RANGE_MIME, "1");
+  if (verseCount(ref) > 1) e.dataTransfer.setData(RANGE_MIME, "1");
   e.dataTransfer.setData("text/plain", label);
   const ghost = document.createElement("div");
   ghost.textContent = label;
@@ -54,7 +60,10 @@ export function readScriptureDrag(dt: DataTransfer): PassageRef | null {
 }
 
 export async function loadPassage(pack: BiblePack, ref: PassageRef): Promise<ScriptureSnapshot> {
-  const rows = await api.biblePassage(pack.id, ref.book, ref.chapter, ref.start, ref.end);
+  const ranges = mergeRanges(passageRanges(ref));
+  const start = ranges[0][0];
+  const end = ranges[ranges.length - 1][1];
+  const rows = (await api.biblePassage(pack.id, ref.book, ref.chapter, start, end)).filter((r) => inRanges(r.verse, ranges));
   if (!rows.length) throw new Error("Those verses are not in this Bible");
   const book = pack.structure.books.find((b) => b.id === ref.book);
   return {
@@ -63,8 +72,9 @@ export async function loadPassage(pack: BiblePack, ref: PassageRef): Promise<Scr
     book: ref.book,
     bookName: book?.name ?? ref.book,
     chapter: ref.chapter,
-    start: ref.start,
-    end: ref.end,
+    start,
+    end,
+    ranges: ranges.length > 1 ? ranges : undefined,
     verses: rows.map((r) => ({ verse: r.verse, text: r.text })),
     attribution: pack.rights?.attribution ?? pack.abbreviation,
   };
@@ -72,7 +82,7 @@ export async function loadPassage(pack: BiblePack, ref: PassageRef): Promise<Scr
 
 /** The item the reference field stages for this passage: same ID, so Live markers line up. */
 export function passageItem(snap: ScriptureSnapshot): ScheduleItem {
-  return { ...scriptureItem(snap), id: `scripture:${snap.translation}:${snap.book}:${snap.chapter}:${snap.start}-${snap.end}` };
+  return { ...scriptureItem(snap), id: passageId(snap.translation, snap.book, snap.chapter, passageRanges(snap)) };
 }
 
 /** One verse → a scripture item; a range → a group with one item per verse. */
@@ -80,8 +90,8 @@ export function passageNode(snap: ScriptureSnapshot): ScheduleNode {
   if (snap.verses.length <= 1) return scriptureItem(snap);
   const suffix = snap.attribution ?? snap.translation.toUpperCase();
   return newGroup(
-    `${formatReference(snap.bookName, snap.chapter, snap.start, snap.end)} (${suffix})`,
-    snap.verses.map((v) => scriptureItem({ ...snap, start: v.verse, end: v.verse, verses: [v] })),
+    `${formatReference(snap.bookName, snap.chapter, snap.start, snap.end, snap.ranges)} (${suffix})`,
+    snap.verses.map((v) => scriptureItem({ ...snap, start: v.verse, end: v.verse, ranges: undefined, verses: [v] })),
   );
 }
 
@@ -113,10 +123,14 @@ export function documentReferences(docs: PresentationData[], pack: BiblePack | n
   for (const text of raw) {
     const st = validateReference(text, pack);
     if (st.state === "complete") {
-      const key = `${st.book.id}:${st.chapter}:${st.start}-${st.end}`;
+      const key = passageId(pack!.id, st.book.id, st.chapter, st.ranges);
       if (seen.has(key)) continue;
       seen.add(key);
-      out.push({ text, canonical: st.canonical, ref: { translation: pack!.id, book: st.book.id, chapter: st.chapter, start: st.start, end: st.end } });
+      out.push({
+        text,
+        canonical: st.canonical,
+        ref: { translation: pack!.id, book: st.book.id, chapter: st.chapter, start: st.start, end: st.end, ranges: st.ranges.length > 1 ? st.ranges : undefined },
+      });
     } else {
       const key = text.toLowerCase().replace(/\s+/g, " ");
       if (seen.has(key)) continue;

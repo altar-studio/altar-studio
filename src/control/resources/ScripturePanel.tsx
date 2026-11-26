@@ -4,10 +4,11 @@ import { create } from "zustand";
 import { toast } from "sonner";
 import { AlertCircle, BookOpen, CheckCircle2, ListPlus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ResizableGroup, ResizableHandle, ResizablePanel } from "@/components/ui/resizable";
 import { Badge, EmptyState, ScrollArea } from "@/components/ui/misc";
 import { SimpleSelect } from "@/components/ui/menu";
 import { api, errorMessage } from "@/lib/api";
-import { BOOK_BY_ID, formatReference, matchBooks, parseReference, resolveBook, validateReference, type RefStatus } from "@/lib/bible";
+import { BOOK_BY_ID, formatReference, inRanges, matchBooks, mergeRanges, parseReference, passageId, resolveBook, validateReference, type RefStatus, type VerseRanges } from "@/lib/bible";
 import { scriptureItem } from "@/lib/items";
 import type { BiblePack, ScheduleItem, ScriptureSnapshot, VerseRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -15,7 +16,7 @@ import { installBundledKjv } from "@/lib/bundledBible";
 import { usePresent } from "@/state/present";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
-import { startScriptureDrag } from "@/lib/scriptureRefs";
+import { loadPassage, passageItem, startScriptureDrag } from "@/lib/scriptureRefs";
 import { addToSchedule, SearchBox, useDebounced } from "./common";
 import { DocumentScriptures, useOpenDocuments } from "./DocumentScriptures";
 
@@ -83,8 +84,15 @@ export function ScripturePanel() {
   }
 
   return (
-    <div className="flex h-full min-h-0">
-    <div className="flex h-full min-w-0 flex-1 flex-col">
+    <ResizableGroup
+      orientation="horizontal"
+      id="scripture-split"
+      onLayoutChanged={(layout) => {
+        if (layout.docs) saveDocSplit(layout.docs);
+      }}
+    >
+    <ResizablePanel id="lookup" minSize="30">
+    <div className="flex h-full min-w-0 flex-col">
       <div className="flex flex-wrap items-start gap-2 border-b border-hairline p-2">
         <ReferenceField pack={pack} text={text} setText={setText} onPassage={setPassage} />
         <SimpleSelect
@@ -126,13 +134,34 @@ export function ScripturePanel() {
         )}
       </div>
     </div>
+    </ResizablePanel>
     {openDocs.length > 0 && (
-      <div className="h-full min-w-0 flex-1 border-l border-hairline">
-        <DocumentScriptures entries={openDocs} pack={pack} />
-      </div>
+      <>
+        <ResizableHandle className="before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-hairline" aria-label="Resize the scripture list" />
+        <ResizablePanel id="docs" defaultSize={String(loadDocSplit())} minSize="22" maxSize="70">
+          <DocumentScriptures entries={openDocs} pack={pack} />
+        </ResizablePanel>
+      </>
     )}
-    </div>
+    </ResizableGroup>
   );
+}
+
+/** Width of the sermon/prayer scripture list, in percent, remembered on this computer. */
+function loadDocSplit(): number {
+  try {
+    const v = Number(localStorage.getItem("scripture.docSplit"));
+    return v >= 22 && v <= 70 ? v : 50;
+  } catch {
+    return 50;
+  }
+}
+function saveDocSplit(v: number) {
+  try {
+    localStorage.setItem("scripture.docSplit", String(Math.round(v)));
+  } catch {
+    /* storage unavailable: keep the default next time */
+  }
 }
 
 /* ---------------- Smart reference field ---------------- */
@@ -179,25 +208,17 @@ function ReferenceField({
         return false;
       }
       try {
-        const rows = await api.biblePassage(pack.id, st.book.id, st.chapter, st.start, st.end);
-        if (rev !== revision.current) return false;
-        const structBook = pack.structure.books.find((b) => b.id === st.book.id);
-        const snap: ScriptureSnapshot = {
+        const snap: ScriptureSnapshot = await loadPassage(pack, {
           translation: pack.id,
-          translationName: pack.name,
           book: st.book.id,
-          bookName: structBook?.name ?? st.book.name,
           chapter: st.chapter,
           start: st.start,
           end: st.end,
-          verses: rows.map((r) => ({ verse: r.verse, text: r.text })),
-          attribution: pack.rights?.attribution ?? pack.abbreviation,
-        };
-        const item: ScheduleItem = {
-          ...scriptureItem(snap),
-          // Stable identity for the same passage so the Enter gesture can pin it.
-          id: `scripture:${pack.id}:${st.book.id}:${st.chapter}:${st.start}-${st.end}`,
-        };
+          ranges: st.ranges.length > 1 ? st.ranges : undefined,
+        });
+        if (rev !== revision.current) return false;
+        // Stable identity for the same passage so the Enter gesture can pin it.
+        const item: ScheduleItem = passageItem(snap);
         const cur = usePresent.getState().staged;
         const keepLayout = cur?.source === "scripture" ? cur.entries[0]?.item.layout : undefined;
         usePresent.getState().stageItem({ ...item, layout: keepLayout }, "scripture", st.canonical);
@@ -300,7 +321,7 @@ function ReferenceField({
       }
       // Flush: make sure the staged passage matches this exact text before previewing.
       const staged = usePresent.getState().staged;
-      const expectedId = `scripture:${pack?.id}:${st.book.id}:${st.chapter}:${st.start}-${st.end}`;
+      const expectedId = passageId(pack?.id ?? "", st.book.id, st.chapter, st.ranges);
       if (staged?.entries[0]?.item.id !== expectedId || usePresent.getState().stale) {
         const ok = await stage(st);
         if (!ok) return;
@@ -336,8 +357,17 @@ function ReferenceField({
   const parts = [
     { label: "Book", value: bookResolved?.name ?? parsed.bookText, active: parsed.part === "book" },
     { label: "Chapter", value: parsed.chapter && !Number.isNaN(parsed.chapter) ? String(parsed.chapter) : "", active: parsed.part === "chapter" },
-    { label: "Verse", value: parsed.start ? String(parsed.start) : "", active: parsed.part === "start" },
-    { label: "To", value: parsed.end ? String(parsed.end) : parsed.hasHyphen ? "…" : "", active: parsed.part === "end" },
+    {
+      label: parsed.hasComma ? "Verses" : "Verse",
+      // With a comma list, show every verse typed so far ("1-2, 4, 6").
+      value: parsed.hasComma
+        ? parsed.segments.map((g) => (g.start === undefined ? "…" : g.hyphen ? `${g.start}-${g.end ?? "…"}` : String(g.start))).join(", ")
+        : parsed.start
+          ? String(parsed.start)
+          : "",
+      active: parsed.part === "start" || (parsed.hasComma && parsed.part === "end"),
+    },
+    ...(parsed.hasComma ? [] : [{ label: "To", value: parsed.end ? String(parsed.end) : parsed.hasHyphen ? "…" : "", active: parsed.part === "end" }]),
   ];
 
   return (
@@ -492,7 +522,17 @@ function ChapterBrowser({ pack, text, onPick }: { pack: BiblePack | null; text: 
       </ScrollArea>
     );
   }
-  const sel = st.state === "complete" ? { s: st.start, e: st.end } : null;
+  const sel: VerseRanges | null = st.state === "complete" ? st.ranges : null;
+  /** Ctrl+click adds or removes one verse, making a comma list ("1-2, 4, 6"). */
+  const toggleVerse = (verse: number) => {
+    const set = new Set<number>();
+    for (const [a, b] of sel ?? []) for (let n = a; n <= b; n++) set.add(n);
+    if (set.has(verse)) set.delete(verse);
+    else set.add(verse);
+    if (!set.size) return onPick(`${structBook.name} ${chapter}:`);
+    const ranges = mergeRanges([...set].map((n) => [n, n] as [number, number]));
+    onPick(formatReference(structBook.name, chapter, ranges[0][0], ranges[ranges.length - 1][1], ranges));
+  };
   return (
     <ScrollArea className="h-full">
       <div className="flex flex-col p-2">
@@ -500,21 +540,30 @@ function ChapterBrowser({ pack, text, onPick }: { pack: BiblePack | null; text: 
           <span className="font-semibold">
             {structBook.name} {chapter}
           </span>
-          <span className="text-muted-foreground">Click a verse · Shift+click to select a range · drag to the schedule</span>
+          <span className="text-muted-foreground">Click a verse · Shift+click for a range · Ctrl+click to add verses · drag to the schedule</span>
         </div>
         {verses.map((v) => {
-          const active = sel && v.verse >= sel.s && v.verse <= sel.e;
+          const active = !!sel && inRanges(v.verse, sel);
           return (
             <button
               key={v.verse}
               draggable
               onDragStart={(e) => {
                 // Dragging inside the highlight carries the whole range; elsewhere just that verse.
-                const [a, b] = active && sel ? [sel.s, sel.e] : [v.verse, v.verse];
-                startScriptureDrag(e, { translation: pack.id, book: structBook.id, chapter, start: a, end: b }, formatReference(structBook.name, chapter, a, b));
+                const ranges: VerseRanges = active && sel ? sel : [[v.verse, v.verse]];
+                const a = ranges[0][0];
+                const b = ranges[ranges.length - 1][1];
+                startScriptureDrag(
+                  e,
+                  { translation: pack.id, book: structBook.id, chapter, start: a, end: b, ranges: ranges.length > 1 ? ranges : undefined },
+                  formatReference(structBook.name, chapter, a, b, ranges),
+                );
               }}
               onClick={(e) => {
-                if (e.shiftKey && anchor.current) {
+                if (e.ctrlKey || e.metaKey) {
+                  anchor.current = v.verse;
+                  toggleVerse(v.verse);
+                } else if (e.shiftKey && anchor.current) {
                   const a = Math.min(anchor.current, v.verse);
                   const b = Math.max(anchor.current, v.verse);
                   onPick(formatReference(structBook.name, chapter, a, b));

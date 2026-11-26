@@ -370,6 +370,8 @@ export interface ScriptureSnapshot {
   chapter: number;
   start: number;
   end: number;
+  /** Set for comma lists ("Psalm 23:1-2, 4, 6"): only these verses are in `verses`. */
+  ranges?: [number, number][];
   verses: { verse: number; text: string }[];
   attribution?: string;
 }
