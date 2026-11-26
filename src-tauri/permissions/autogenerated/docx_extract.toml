@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-docx-extract"
+description = "Enables the docx_extract command without any pre-configured scope."
+commands.allow = ["docx_extract"]
+
+[[permission]]
+identifier = "deny-docx-extract"
+description = "Denies the docx_extract command without any pre-configured scope."
+commands.deny = ["docx_extract"]

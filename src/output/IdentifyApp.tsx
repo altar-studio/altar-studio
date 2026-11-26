@@ -1,10 +1,8 @@
+import { identifyInfo } from "@/lib/role";
+
 /* Identify Displays test pattern (FR23, EXT02). */
 export function IdentifyApp() {
-  const p = new URLSearchParams(location.search);
-  const n = p.get("n") ?? "?";
-  const name = p.get("name") ?? "";
-  const w = p.get("w");
-  const h = p.get("h");
+  const { n, name, w, h } = identifyInfo;
   const bars = ["#ffffff", "#f4e04d", "#3fd0d4", "#3ecf5a", "#d04fd0", "#ef4f4f", "#3f5fef", "#111111"];
   return (
     <div className="fixed inset-0 flex flex-col bg-black text-white" style={{ cursor: "none" }}>

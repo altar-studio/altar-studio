@@ -2,9 +2,17 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "output",
   "description": "Audience, confidence and identify windows: render and acknowledge only.",
-  "windows": ["audience", "confidence", "identify-*"],
+  "windows": [
+    "audience",
+    "confidence",
+    "identify-*"
+  ],
   "permissions": [
     "core:event:allow-listen",
-    "core:event:allow-unlisten"
+    "core:event:allow-unlisten",
+    "allow-live-frame",
+    "allow-output-ack",
+    "allow-settings-get",
+    "allow-asset-get"
   ]
 }

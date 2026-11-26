@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-package-inspect"
+description = "Enables the package_inspect command without any pre-configured scope."
+commands.allow = ["package_inspect"]
+
+[[permission]]
+identifier = "deny-package-inspect"
+description = "Denies the package_inspect command without any pre-configured scope."
+commands.deny = ["package_inspect"]

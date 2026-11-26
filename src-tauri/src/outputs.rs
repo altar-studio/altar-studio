@@ -86,12 +86,17 @@ pub fn output_open(app: AppHandle, coord: State<Coordinator>, role: String, moni
         let _ = existing.destroy();
     }
     let session = uuid::Uuid::new_v4().to_string();
-    let url = format!("index.html?role={role}&session={session}");
     let title = if role == "audience" { "Altar Studio — Audience" } else { "Altar Studio — Confidence" };
     let pos: PhysicalPosition<i32> = *monitor.position();
     let size: PhysicalSize<u32> = *monitor.size();
+    // Role and window-session ID are injected before any page script runs (query strings are not
+    // reliable for app URLs, and inline scripts are blocked by the CSP).
+    let init = format!(
+        "window.__ALTAR__ = {};",
+        serde_json::json!({ "role": role, "session": session })
+    );
 
-    let window = WebviewWindowBuilder::new(&app, &role, WebviewUrl::App(url.into()))
+    let window = WebviewWindowBuilder::new(&app, &role, WebviewUrl::App("index.html".into()))
         .title(title)
         .decorations(false)
         .resizable(false)
@@ -100,16 +105,19 @@ pub fn output_open(app: AppHandle, coord: State<Coordinator>, role: String, moni
         .skip_taskbar(true)
         .background_color(tauri::window::Color(0, 0, 0, 255))
         .shadow(false)
+        .initialization_script(&init)
         .build()?;
     // Physical coordinates; never multiply an already-physical position by the scale factor.
     window.set_position(pos)?;
     window.set_size(size)?;
-    window.set_fullscreen(true)?;
-    window.show()?;
-    // Keep keyboard focus on the operator control window.
-    if let Ok(ctl) = control(&app) {
-        let _ = ctl.set_focus();
-    }
+    // The window stays hidden until it acknowledges its first (black) frame, so no unstyled or
+    // white content can reach the projector. A bounded fallback reveals it anyway.
+    let app2 = app.clone();
+    let role2 = role.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(2500));
+        reveal(&app2, &role2);
+    });
 
     let info = OutputInfo {
         role: role.clone(),
@@ -156,20 +164,18 @@ pub fn output_identify(app: AppHandle, seconds: Option<u64>) -> AppResult<()> {
             let _ = w.destroy();
         }
         let name = m.name().cloned().unwrap_or_default();
-        let url = format!(
-            "index.html?role=identify&n={}&name={}&w={}&h={}",
-            i + 1,
-            urlencode(&name),
-            m.size().width,
-            m.size().height
+        let init = format!(
+            "window.__ALTAR__ = {};",
+            serde_json::json!({ "role": "identify", "n": i + 1, "name": name, "w": m.size().width, "h": m.size().height })
         );
-        let w = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
+        let w = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
             .decorations(false)
             .visible(false)
             .focused(false)
             .skip_taskbar(true)
             .always_on_top(true)
             .background_color(tauri::window::Color(0, 0, 0, 255))
+            .initialization_script(&init)
             .build()?;
         w.set_position(*m.position())?;
         w.set_size(*m.size())?;
@@ -190,13 +196,19 @@ pub fn output_identify(app: AppHandle, seconds: Option<u64>) -> AppResult<()> {
     Ok(())
 }
 
-fn urlencode(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
+
+/// Show an output window (once) and make it fullscreen on its assigned monitor, keeping keyboard
+/// focus on the control window.
+pub fn reveal(app: &AppHandle, role: &str) {
+    let Some(w) = app.get_webview_window(role) else { return };
+    if w.is_visible().unwrap_or(true) {
+        return;
+    }
+    let _ = w.show();
+    let _ = w.set_fullscreen(true);
+    if let Ok(ctl) = control(app) {
+        let _ = ctl.set_focus();
+    }
 }
 
 /// Bounded display check while an output is armed. If the assigned screen disappears the output is

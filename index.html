@@ -9,15 +9,6 @@
       html, body { background: #191a22; margin: 0; }
       html.output, html.output body { background: #000; cursor: none; }
     </style>
-    <script>
-      // Output windows are opened with ?role=audience|confidence; make them black immediately.
-      (function () {
-        var role = new URLSearchParams(location.search).get("role");
-        if (role === "audience" || role === "confidence" || role === "identify") {
-          document.documentElement.classList.add("output");
-        }
-      })();
-    </script>
   </head>
 
   <body>

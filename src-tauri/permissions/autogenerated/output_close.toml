@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-output-close"
+description = "Enables the output_close command without any pre-configured scope."
+commands.allow = ["output_close"]
+
+[[permission]]
+identifier = "deny-output-close"
+description = "Denies the output_close command without any pre-configured scope."
+commands.deny = ["output_close"]

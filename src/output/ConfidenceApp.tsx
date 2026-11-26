@@ -17,7 +17,7 @@ function useNow(ms = 1000) {
 export function ConfidenceApp() {
   const frame = useLiveFrame("confidence");
   const now = useNow(500);
-  const init = useWorkspace((s) => s.init);
+  const init = useWorkspace((s) => s.initOutput);
   const conf = useWorkspace((s) => s.settings.confidence);
   React.useEffect(() => {
     void init();

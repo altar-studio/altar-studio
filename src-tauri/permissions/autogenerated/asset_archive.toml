@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-asset-archive"
+description = "Enables the asset_archive command without any pre-configured scope."
+commands.allow = ["asset_archive"]
+
+[[permission]]
+identifier = "deny-asset-archive"
+description = "Denies the asset_archive command without any pre-configured scope."
+commands.deny = ["asset_archive"]

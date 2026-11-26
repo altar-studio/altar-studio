@@ -6,6 +6,7 @@ import type { Frame } from "@/lib/types";
 import { useWorkspace } from "@/state/workspace";
 import { SceneView } from "@/render/SceneView";
 import { canvasFor } from "@/render/layout";
+import { windowSession } from "@/lib/role";
 
 const BLACK: Frame = {
   revision: 0,
@@ -28,7 +29,7 @@ const BLACK: Frame = {
 
 export function useLiveFrame(role: string) {
   const [frame, setFrame] = React.useState<Frame>(BLACK);
-  const session = React.useMemo(() => new URLSearchParams(location.search).get("session") ?? "", []);
+  const session = windowSession;
   React.useEffect(() => {
     let un: (() => void) | undefined;
     let alive = true;
@@ -58,7 +59,7 @@ export function useLiveFrame(role: string) {
 export function AudienceApp() {
   const frame = useLiveFrame("audience");
   const aspect = useWorkspace((s) => s.settings.aspect);
-  const init = useWorkspace((s) => s.init);
+  const init = useWorkspace((s) => s.initOutput);
   React.useEffect(() => {
     void init();
   }, [init]);

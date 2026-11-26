@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pptx-import"
+description = "Enables the pptx_import command without any pre-configured scope."
+commands.allow = ["pptx_import"]
+
+[[permission]]
+identifier = "deny-pptx-import"
+description = "Denies the pptx_import command without any pre-configured scope."
+commands.deny = ["pptx_import"]

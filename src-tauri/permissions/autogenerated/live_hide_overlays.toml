@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-live-hide-overlays"
+description = "Enables the live_hide_overlays command without any pre-configured scope."
+commands.allow = ["live_hide_overlays"]
+
+[[permission]]
+identifier = "deny-live-hide-overlays"
+description = "Denies the live_hide_overlays command without any pre-configured scope."
+commands.deny = ["live_hide_overlays"]

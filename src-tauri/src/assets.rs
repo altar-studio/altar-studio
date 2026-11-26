@@ -285,3 +285,18 @@ pub fn read_binary_file(path: String) -> AppResult<tauri::ipc::Response> {
     }
     Ok(tauri::ipc::Response::new(std::fs::read(&path)?))
 }
+
+/// Write a user-reviewed text export (diagnostics) to a path chosen in the native save dialog.
+#[tauri::command]
+pub fn write_text_file(path: String, contents: String) -> AppResult<()> {
+    let p = Path::new(&path);
+    let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if !matches!(ext.as_str(), "json" | "txt") {
+        return Err(AppError::invalid("Only .json or .txt exports are allowed"));
+    }
+    if contents.len() > 20 * 1024 * 1024 {
+        return Err(AppError::invalid("Export is too large"));
+    }
+    std::fs::write(p, contents)?;
+    Ok(())
+}

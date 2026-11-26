@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-asset-update"
+description = "Enables the asset_update command without any pre-configured scope."
+commands.allow = ["asset_update"]
+
+[[permission]]
+identifier = "deny-asset-update"
+description = "Denies the asset_update command without any pre-configured scope."
+commands.deny = ["asset_update"]

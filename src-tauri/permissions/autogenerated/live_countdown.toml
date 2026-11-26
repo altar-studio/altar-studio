@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-live-countdown"
+description = "Enables the live_countdown command without any pre-configured scope."
+commands.allow = ["live_countdown"]
+
+[[permission]]
+identifier = "deny-live-countdown"
+description = "Denies the live_countdown command without any pre-configured scope."
+commands.deny = ["live_countdown"]

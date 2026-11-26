@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bible-remove"
+description = "Enables the bible_remove command without any pre-configured scope."
+commands.allow = ["bible_remove"]
+
+[[permission]]
+identifier = "deny-bible-remove"
+description = "Denies the bible_remove command without any pre-configured scope."
+commands.deny = ["bible_remove"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-get-many"
+description = "Enables the library_get_many command without any pre-configured scope."
+commands.allow = ["library_get_many"]
+
+[[permission]]
+identifier = "deny-library-get-many"
+description = "Denies the library_get_many command without any pre-configured scope."
+commands.deny = ["library_get_many"]

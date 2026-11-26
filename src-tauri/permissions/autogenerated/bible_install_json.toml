@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bible-install-json"
+description = "Enables the bible_install_json command without any pre-configured scope."
+commands.allow = ["bible_install_json"]
+
+[[permission]]
+identifier = "deny-bible-install-json"
+description = "Denies the bible_install_json command without any pre-configured scope."
+commands.deny = ["bible_install_json"]

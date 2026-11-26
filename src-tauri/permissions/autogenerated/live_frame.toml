@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-live-frame"
+description = "Enables the live_frame command without any pre-configured scope."
+commands.allow = ["live_frame"]
+
+[[permission]]
+identifier = "deny-live-frame"
+description = "Denies the live_frame command without any pre-configured scope."
+commands.deny = ["live_frame"]

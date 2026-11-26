@@ -9,9 +9,12 @@ mod backup;
 mod bible;
 mod coordinator;
 mod db;
+mod docparse;
 mod error;
 mod library;
 mod outputs;
+mod package;
+mod pptx;
 mod workspace;
 
 use std::sync::{Arc, RwLock};
@@ -83,6 +86,7 @@ pub fn run() {
             assets::asset_check,
             assets::read_text_file,
             assets::read_binary_file,
+            assets::write_text_file,
             bible::bible_install,
             bible::bible_install_json,
             bible::bible_list,
@@ -92,6 +96,11 @@ pub fn run() {
             backup::backup_create,
             backup::backup_list,
             backup::backup_restore,
+            package::package_export,
+            package::package_inspect,
+            package::package_import,
+            docparse::docx_extract,
+            pptx::pptx_import,
             coordinator::live_state,
             coordinator::live_frame,
             coordinator::live_preview,

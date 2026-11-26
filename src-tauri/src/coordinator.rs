@@ -642,6 +642,7 @@ pub fn output_ack(app: AppHandle, coord: State<Coordinator>, role: String, sessi
     if info.session != session {
         return Ok(());
     }
+    let first_ack = info.ack_at == 0;
     info.ack_revision = info.ack_revision.max(revision);
     info.ack_at = now;
     let transition_to_start = if role == "audience" {
@@ -654,6 +655,9 @@ pub fn output_ack(app: AppHandle, coord: State<Coordinator>, role: String, sessi
     };
     let _ = app.emit("live:ack", serde_json::json!({ "role": role, "revision": revision, "at": now }));
     drop(st);
+    if first_ack {
+        crate::outputs::reveal(&app, &role);
+    }
     if let Some(id) = transition_to_start {
         start_transition_timer(&app, &id);
     }

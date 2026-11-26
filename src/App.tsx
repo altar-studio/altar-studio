@@ -1,6 +1,5 @@
 import * as React from "react";
-
-const role = new URLSearchParams(location.search).get("role") ?? "control";
+import { windowRole as role } from "@/lib/role";
 
 const ControlApp = React.lazy(() => import("@/control/ControlApp").then((m) => ({ default: m.ControlApp })));
 const AudienceApp = React.lazy(() => import("@/output/AudienceApp").then((m) => ({ default: m.AudienceApp })));

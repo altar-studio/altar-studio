@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-asset-import-bytes"
+description = "Enables the asset_import_bytes command without any pre-configured scope."
+commands.allow = ["asset_import_bytes"]
+
+[[permission]]
+identifier = "deny-asset-import-bytes"
+description = "Denies the asset_import_bytes command without any pre-configured scope."
+commands.deny = ["asset_import_bytes"]

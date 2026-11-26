@@ -14,7 +14,7 @@
       {
         "label": "control",
         "title": "Altar Studio",
-        "url": "index.html?role=control",
+        "url": "index.html",
         "width": 1440,
         "height": 900,
         "minWidth": 1280,

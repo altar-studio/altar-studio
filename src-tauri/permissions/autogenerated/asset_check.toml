@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-asset-check"
+description = "Enables the asset_check command without any pre-configured scope."
+commands.allow = ["asset_check"]
+
+[[permission]]
+identifier = "deny-asset-check"
+description = "Denies the asset_check command without any pre-configured scope."
+commands.deny = ["asset_check"]

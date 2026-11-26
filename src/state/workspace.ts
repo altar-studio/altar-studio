@@ -31,6 +31,8 @@ interface WorkspaceStore {
   /** Bumped whenever anything that affects rendering changes. */
   renderVersion: number;
   init: () => Promise<void>;
+  /** Output windows only need display settings — never the library. */
+  initOutput: () => Promise<void>;
   reloadKind: (kind: ResourceKind) => Promise<void>;
   reloadAssets: () => Promise<void>;
   reloadBibles: () => Promise<void>;
@@ -82,6 +84,11 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
     } catch (e) {
       set({ error: errorMessage(e), ready: false });
     }
+  },
+
+  initOutput: async () => {
+    const stored = await api.settingsGet<Partial<AppSettings>>("app").catch(() => null);
+    set({ settings: { ...DEFAULT_SETTINGS, ...(stored ?? {}), confidence: { ...DEFAULT_SETTINGS.confidence, ...(stored?.confidence ?? {}) } } });
   },
 
   reloadKind: async (kind) => {
