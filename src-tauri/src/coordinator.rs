@@ -251,18 +251,18 @@ fn log(app: &AppHandle, service: Option<&str>, cmd: &str, rev: u64, result: &str
 /* ------------------------------------------------------------------ */
 
 #[tauri::command]
-pub fn live_state(coord: State<Coordinator>) -> AppResult<LiveState> {
+pub async fn live_state(coord: State<'_, Coordinator>) -> AppResult<LiveState> {
     Ok(lock(&coord)?.clone())
 }
 
 #[tauri::command]
-pub fn live_frame(coord: State<Coordinator>) -> AppResult<Frame> {
+pub async fn live_frame(coord: State<'_, Coordinator>) -> AppResult<Frame> {
     Ok(lock(&coord)?.frame())
 }
 
 /// Set the explicit Preview snapshot. Never touches Live.
 #[tauri::command]
-pub fn live_preview(app: AppHandle, coord: State<Coordinator>, target: Option<Target>) -> AppResult<u64> {
+pub async fn live_preview(app: AppHandle, coord: State<'_, Coordinator>, target: Option<Target>) -> AppResult<u64> {
     if let Some(t) = &target {
         t.validate()?;
     }
@@ -276,9 +276,9 @@ pub fn live_preview(app: AppHandle, coord: State<Coordinator>, target: Option<Ta
 
 /// Commit a pinned target live, optionally through a timed transition breaker.
 #[tauri::command]
-pub fn live_go(
+pub async fn live_go(
     app: AppHandle,
-    coord: State<Coordinator>,
+    coord: State<'_, Coordinator>,
     command_id: String,
     target: Target,
     transition: Option<TransitionRequest>,
@@ -387,7 +387,7 @@ fn complete_transition(app: &AppHandle, id: &str) {
 
 /// Step within the committed item; holds at its boundaries (FR17).
 #[tauri::command]
-pub fn live_step(app: AppHandle, coord: State<Coordinator>, command_id: String, delta: i32) -> AppResult<Value> {
+pub async fn live_step(app: AppHandle, coord: State<'_, Coordinator>, command_id: String, delta: i32) -> AppResult<Value> {
     let mut st = lock(&coord)?;
     if !st.accept_command(&command_id) {
         return Ok(serde_json::json!({ "moved": false, "revision": st.revision }));
@@ -417,7 +417,7 @@ pub fn live_step(app: AppHandle, coord: State<Coordinator>, command_id: String, 
 
 /// Jump to a specific slide within the committed item.
 #[tauri::command]
-pub fn live_goto(app: AppHandle, coord: State<Coordinator>, command_id: String, item_id: String, index: usize) -> AppResult<u64> {
+pub async fn live_goto(app: AppHandle, coord: State<'_, Coordinator>, command_id: String, item_id: String, index: usize) -> AppResult<u64> {
     let mut st = lock(&coord)?;
     if !st.accept_command(&command_id) {
         return Ok(st.revision);
@@ -438,7 +438,7 @@ pub fn live_goto(app: AppHandle, coord: State<Coordinator>, command_id: String, 
 }
 
 #[tauri::command]
-pub fn live_mode(app: AppHandle, coord: State<Coordinator>, mode: OutputMode) -> AppResult<u64> {
+pub async fn live_mode(app: AppHandle, coord: State<'_, Coordinator>, mode: OutputMode) -> AppResult<u64> {
     let mut st = lock(&coord)?;
     if mode != OutputMode::Content {
         // Black and Logo cancel pending transitions and their queued completion.
@@ -457,7 +457,7 @@ pub fn live_mode(app: AppHandle, coord: State<Coordinator>, mode: OutputMode) ->
 }
 
 #[tauri::command]
-pub fn live_clear_text(app: AppHandle, coord: State<Coordinator>, on: bool) -> AppResult<u64> {
+pub async fn live_clear_text(app: AppHandle, coord: State<'_, Coordinator>, on: bool) -> AppResult<u64> {
     let mut st = lock(&coord)?;
     st.clear_text = on;
     st.revision += 1;
@@ -467,7 +467,7 @@ pub fn live_clear_text(app: AppHandle, coord: State<Coordinator>, on: bool) -> A
 }
 
 #[tauri::command]
-pub fn live_set_logo(app: AppHandle, coord: State<Coordinator>, slide: Option<Value>) -> AppResult<()> {
+pub async fn live_set_logo(app: AppHandle, coord: State<'_, Coordinator>, slide: Option<Value>) -> AppResult<()> {
     let mut st = lock(&coord)?;
     st.logo = slide;
     if st.logo.is_none() && st.mode == OutputMode::Logo {
@@ -480,7 +480,7 @@ pub fn live_set_logo(app: AppHandle, coord: State<Coordinator>, slide: Option<Va
 
 /// Skip: commit the queued scene now. Stop: hold the breaker on screen.
 #[tauri::command]
-pub fn live_transition(app: AppHandle, coord: State<Coordinator>, action: String) -> AppResult<u64> {
+pub async fn live_transition(app: AppHandle, coord: State<'_, Coordinator>, action: String) -> AppResult<u64> {
     let mut st = lock(&coord)?;
     let Some(t) = st.transition.as_mut() else { return Ok(st.revision) };
     match action.as_str() {
@@ -517,7 +517,7 @@ pub fn live_transition(app: AppHandle, coord: State<Coordinator>, action: String
 
 /// Lower-third cue control: show | hide | update | retrigger | hideAll.
 #[tauri::command]
-pub fn live_overlay(app: AppHandle, coord: State<Coordinator>, action: String, cue: Option<Value>) -> AppResult<u64> {
+pub async fn live_overlay(app: AppHandle, coord: State<'_, Coordinator>, action: String, cue: Option<Value>) -> AppResult<u64> {
     let mut st = lock(&coord)?;
     let cue_id = cue.as_ref().and_then(|c| c.get("id")).and_then(|v| v.as_str()).map(|s| s.to_string());
     match action.as_str() {
@@ -567,7 +567,7 @@ pub fn live_overlay(app: AppHandle, coord: State<Coordinator>, action: String, c
 }
 
 #[tauri::command]
-pub fn live_hide_overlays(app: AppHandle, coord: State<Coordinator>, on: bool) -> AppResult<u64> {
+pub async fn live_hide_overlays(app: AppHandle, coord: State<'_, Coordinator>, on: bool) -> AppResult<u64> {
     let mut st = lock(&coord)?;
     st.hide_overlays = on;
     st.revision += 1;
@@ -578,7 +578,7 @@ pub fn live_hide_overlays(app: AppHandle, coord: State<Coordinator>, on: bool) -
 
 /// Media playback: play | pause | stop | restart | volume | mute.
 #[tauri::command]
-pub fn live_media(app: AppHandle, coord: State<Coordinator>, action: String, value: Option<f64>) -> AppResult<()> {
+pub async fn live_media(app: AppHandle, coord: State<'_, Coordinator>, action: String, value: Option<f64>) -> AppResult<()> {
     let mut st = lock(&coord)?;
     match action.as_str() {
         "play" => st.media.state = "playing".into(),
@@ -598,7 +598,7 @@ pub fn live_media(app: AppHandle, coord: State<Coordinator>, action: String, val
 }
 
 #[tauri::command]
-pub fn live_countdown(app: AppHandle, coord: State<Coordinator>, seconds: Option<i64>) -> AppResult<()> {
+pub async fn live_countdown(app: AppHandle, coord: State<'_, Coordinator>, seconds: Option<i64>) -> AppResult<()> {
     let mut st = lock(&coord)?;
     st.countdown_end = seconds.map(|s| chrono::Utc::now().timestamp_millis() + s * 1000);
     broadcast(&app, &st);
@@ -606,7 +606,7 @@ pub fn live_countdown(app: AppHandle, coord: State<Coordinator>, seconds: Option
 }
 
 #[tauri::command]
-pub fn live_stage_message(app: AppHandle, coord: State<Coordinator>, message: Option<String>) -> AppResult<()> {
+pub async fn live_stage_message(app: AppHandle, coord: State<'_, Coordinator>, message: Option<String>) -> AppResult<()> {
     let mut st = lock(&coord)?;
     st.message = message.filter(|m| !m.trim().is_empty());
     broadcast(&app, &st);
@@ -615,7 +615,7 @@ pub fn live_stage_message(app: AppHandle, coord: State<Coordinator>, message: Op
 
 /// Return to black and clear the committed scene (used by recovery and Clear All).
 #[tauri::command]
-pub fn live_clear(app: AppHandle, coord: State<Coordinator>) -> AppResult<u64> {
+pub async fn live_clear(app: AppHandle, coord: State<'_, Coordinator>) -> AppResult<u64> {
     let mut st = lock(&coord)?;
     st.cancel_transition();
     st.live = None;
@@ -629,7 +629,7 @@ pub fn live_clear(app: AppHandle, coord: State<Coordinator>) -> AppResult<u64> {
 
 /// Output windows acknowledge the scene revision they rendered.
 #[tauri::command]
-pub fn output_ack(app: AppHandle, coord: State<Coordinator>, role: String, session: String, revision: u64) -> AppResult<()> {
+pub async fn output_ack(app: AppHandle, coord: State<'_, Coordinator>, role: String, session: String, revision: u64) -> AppResult<()> {
     let mut st = lock(&coord)?;
     let now = chrono::Utc::now().timestamp_millis();
     let slot = match role.as_str() {

@@ -13,6 +13,11 @@ import { usePresent } from "@/state/present";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
 
+/** Windows reports device paths such as \.\DISPLAY5; show "Display 2" instead. */
+export function displayLabel(m: Pick<MonitorInfo, "name" | "index">) {
+  return !m.name || m.name.startsWith("\\\\.\\") ? `Display ${m.index + 1}` : m.name;
+}
+
 export function OutputsDialog() {
   const open = useUI((s) => s.outputsOpen);
   const setOpen = useUI((s) => s.setOutputsOpen);
@@ -64,7 +69,7 @@ export function OutputsPanel() {
     }
     try {
       await api.outputOpen(role, m.key);
-      toast.success(`${role === "audience" ? "Audience" : "Confidence"} output on ${m.name}`, { description: "It starts black until you go live." });
+      toast.success(`${role === "audience" ? "Audience" : "Confidence"} output on ${displayLabel(m)}`, { description: "It starts black until you go live." });
     } catch (e) {
       toast.error("Could not open output", { description: errorMessage(e) });
     }
@@ -92,7 +97,7 @@ export function OutputsPanel() {
                 style={{ left: (m.x - minX) * scale, top: (m.y - minY) * scale, width: m.width * scale - 4, height: m.height * scale - 4 }}
               >
                 <span className="font-display text-lg font-bold">{m.index + 1}</span>
-                <span className="max-w-full truncate px-1">{m.name}</span>
+                <span className="max-w-full truncate px-1">{displayLabel(m)}</span>
                 {m.isControl && <span className="text-[10px] text-muted-foreground">Control</span>}
                 {role && <span className="text-[10px] font-semibold">{role}</span>}
               </div>
@@ -122,7 +127,7 @@ export function OutputsPanel() {
                   { value: "__none", label: "Not assigned" },
                   ...monitors.map((m) => ({
                     value: m.key,
-                    label: `${m.index + 1}. ${m.name} — ${m.width}×${m.height}${m.scaleFactor !== 1 ? ` @${m.scaleFactor}x` : ""}${m.isControl ? " (control)" : ""}`,
+                    label: `${displayLabel(m)} — ${m.width}×${m.height}${m.scaleFactor !== 1 ? ` @${m.scaleFactor}x` : ""}${m.isControl ? " (control)" : ""}`,
                   })),
                 ]}
               />

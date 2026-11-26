@@ -36,9 +36,12 @@ export function FirstRun({ info, onDone }: { info: WorkspaceInfo; onDone: () => 
     setBusy(true);
     try {
       if (sample || bible) {
-        if (sample) {
+        // Never install the sample library twice (e.g. when setup is restarted before finishing).
+        const already = await api.settingsGet<boolean>("sampleInstalled");
+        if (sample && !already) {
           const svc = await installSampleContent({ bible });
           await api.settingsSet("lastServiceId", svc.id);
+          await api.settingsSet("sampleInstalled", true);
         } else if (bible) {
           const json = (await import("@/assets/sample/kjv-sample.json?raw")).default;
           await api.bibleInstallJson(json);
