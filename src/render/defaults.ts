@@ -1,4 +1,29 @@
-import type { AppSettings, BackgroundRef, BreakerData, LowerThirdData, TextStyle, ThemeData } from "@/lib/types";
+import type { AppSettings, BackgroundRef, BreakerData, LowerThirdBand, LowerThirdData, OverlayKey, OverlayKeyMode, TextStyle, ThemeData } from "@/lib/types";
+
+/** Sensible starting values per keying mode for imported overlays. */
+export function defaultOverlayKey(mode: OverlayKeyMode = "none", color = "#00b140"): OverlayKey {
+  if (mode === "black") return { mode, color: "#000000", tolerance: 0.04, softness: 0.55, spill: 0 };
+  if (mode === "chroma") return { mode, color, tolerance: 0.1, softness: 0.08, spill: 0.6 };
+  return { mode, color, tolerance: 0, softness: 0, spill: 0 };
+}
+
+export function defaultLowerThirdBand(p: Partial<LowerThirdBand> = {}): LowerThirdBand {
+  return {
+    position: "bottom",
+    height: 26,
+    inset: 5,
+    offset: 4,
+    fill: "#0c0e18",
+    opacity: 0.82,
+    radius: 16,
+    accent: "#4778FF",
+    fontSize: 50,
+    headingSize: 32,
+    showHeading: true,
+    align: "left",
+    ...p,
+  };
+}
 
 export const AUDIENCE_FONTS = [
   "Outfit Variable",
@@ -131,6 +156,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   safeMargins: { top: 5, right: 5, bottom: 5, left: 5 },
   minFontSize: 40,
   sectionBoundaryTransitions: false,
+  itemTransition: { type: "fade", durationMs: 500, betweenSlides: false },
   shortcuts: {},
   hiddenSections: [],
 };

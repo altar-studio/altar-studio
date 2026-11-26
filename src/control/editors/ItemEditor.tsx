@@ -7,7 +7,8 @@ import { Input, Textarea } from "@/components/ui/input";
 import { Badge, Field, Label, ScrollArea, Slider, Switch } from "@/components/ui/misc";
 import { SimpleSelect } from "@/components/ui/menu";
 import { findNode, KIND_LABEL } from "@/lib/items";
-import type { PresentationData, ScheduleItem, SongData, SplitLayout } from "@/lib/types";
+import type { FxType, PresentationData, ScheduleItem, SongData, SplitLayout } from "@/lib/types";
+import { FX_OPTIONS, fxLabel } from "@/render/fx";
 import { buildItemSlides } from "@/render/layout";
 import { SlideView } from "@/render/SlideRenderer";
 import { usePresent } from "@/state/present";
@@ -25,6 +26,9 @@ export function ItemEditor({ itemId, onClose }: { itemId: string; onClose: () =>
   const breakers = useWorkspace((s) => s.breakers);
   const feeds = useWorkspace((s) => s.feeds);
   const lc = useWorkspace((s) => s.layout)();
+  const groupFx = svc && found?.parent?.type === "group" ? found.parent.fx : undefined;
+  const appFx = useWorkspace((s) => s.settings.itemTransition);
+  const defaultFx = groupFx ?? appFx;
 
   const slides = React.useMemo(() => (item ? buildItemSlides(item, lc) : []), [item, lc]);
   if (!item) return null;
@@ -142,6 +146,26 @@ export function ItemEditor({ itemId, onClose }: { itemId: string; onClose: () =>
                       </Field>
                     </>
                   )}
+                </>
+              )}
+            </Section>
+          )}
+          {item.kind !== "note" && item.kind !== "audio" && (
+            <Section title="Transition effect into this item">
+              <SimpleSelect
+                size="default"
+                value={item.fx?.type ?? "__default"}
+                onChange={(v) => patch({ fx: v === "__default" ? undefined : { type: v as FxType, durationMs: item.fx?.durationMs ?? defaultFx.durationMs, betweenSlides: item.fx?.betweenSlides } })}
+                options={[{ value: "__default", label: `Default (${fxLabel(defaultFx)})` }, ...FX_OPTIONS]}
+              />
+              {item.fx && item.fx.type !== "cut" && (
+                <>
+                  <Field label={`Duration ${item.fx.durationMs} ms`}>
+                    <Slider min={150} max={2000} step={50} value={[item.fx.durationMs]} onValueChange={([v]) => patch({ fx: { ...item.fx!, durationMs: v } })} />
+                  </Field>
+                  <Label className="gap-2">
+                    <Switch checked={!!item.fx.betweenSlides} onCheckedChange={(v) => patch({ fx: { ...item.fx!, betweenSlides: v } })} /> Also between this item’s slides
+                  </Label>
                 </>
               )}
             </Section>

@@ -20,6 +20,37 @@ function setStatus(s: Session, st: Session["status"]) {
   s.listeners.forEach((l) => l(st));
 }
 
+function constraints(feed: FeedData, deviceId?: string): MediaStreamConstraints {
+  return {
+    audio: false, // camera inputs are video-only in the MVP to avoid room-audio feedback
+    video: {
+      deviceId: deviceId ? { exact: deviceId } : undefined,
+      width: feed.width ? { ideal: feed.width } : { ideal: 1920 },
+      height: feed.height ? { ideal: feed.height } : { ideal: 1080 },
+      frameRate: feed.frameRate ? { ideal: feed.frameRate } : undefined,
+    },
+  };
+}
+
+/** Device IDs can change (reinstalled drivers, virtual cameras such as Iriun Webcam, another
+ * computer): if the saved ID is gone, fall back to a device with the same name. */
+async function openCamera(feed: FeedData): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getUserMedia(constraints(feed, feed.deviceId));
+  } catch (e) {
+    const name = (e as { name?: string })?.name;
+    if (!feed.deviceLabel || (name !== "OverconstrainedError" && name !== "NotFoundError" && name !== "NotReadableError")) throw e;
+    const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+    const match = devices.find((d) => d.label === feed.deviceLabel) ?? devices.find((d) => d.label.toLowerCase().startsWith(feed.deviceLabel!.toLowerCase().replace(/\s*\(.*\)$/, "")));
+    if (!match || match.deviceId === feed.deviceId) throw e;
+    return navigator.mediaDevices.getUserMedia(constraints(feed, match.deviceId));
+  }
+}
+
+export function isIriun(label?: string) {
+  return !!label && /iriun/i.test(label);
+}
+
 export function acquireCamera(feed: FeedData): { key: string; session: Session } | null {
   if (feed.type !== "local") return null; // RTSP / phone sources need the native decoder adapter
   if (!navigator.mediaDevices?.getUserMedia) return null;
@@ -27,16 +58,7 @@ export function acquireCamera(feed: FeedData): { key: string; session: Session }
   let s = sessions.get(key);
   if (!s) {
     const session: Session = { refs: 0, status: "connecting", listeners: new Set(), stream: null as unknown as Promise<MediaStream> };
-    session.stream = navigator.mediaDevices
-      .getUserMedia({
-        audio: false, // camera inputs are video-only in the MVP to avoid room-audio feedback
-        video: {
-          deviceId: feed.deviceId ? { exact: feed.deviceId } : undefined,
-          width: feed.width ? { ideal: feed.width } : { ideal: 1920 },
-          height: feed.height ? { ideal: feed.height } : { ideal: 1080 },
-          frameRate: feed.frameRate ? { ideal: feed.frameRate } : undefined,
-        },
-      })
+    session.stream = openCamera(feed)
       .then((stream) => {
         setStatus(session, "live");
         stream.getVideoTracks().forEach((t) =>

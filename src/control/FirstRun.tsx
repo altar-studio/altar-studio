@@ -8,6 +8,7 @@ import { Dialog, DialogContent } from "@/components/ui/overlay";
 import { Checkbox, Label } from "@/components/ui/misc";
 import { api, errorMessage, inTauri, pickFiles, type WorkspaceInfo } from "@/lib/api";
 import { installSampleContent } from "@/lib/sample";
+import { BUNDLED_KJV_ID, installBundledKjv } from "@/lib/bundledBible";
 import { useService } from "@/state/service";
 import { useWorkspace } from "@/state/workspace";
 import { OutputsPanel } from "./OutputsDialog";
@@ -43,8 +44,8 @@ export function FirstRun({ info, onDone }: { info: WorkspaceInfo; onDone: () => 
           await api.settingsSet("lastServiceId", svc.id);
           await api.settingsSet("sampleInstalled", true);
         } else if (bible) {
-          const json = (await import("@/assets/sample/kjv-sample.json?raw")).default;
-          await api.bibleInstallJson(json);
+          await installBundledKjv();
+          await useWorkspace.getState().updateSettings({ defaultTranslation: BUNDLED_KJV_ID });
         }
       }
       await useWorkspace.getState().init();
@@ -116,10 +117,10 @@ export function FirstRun({ info, onDone }: { info: WorkspaceInfo; onDone: () => 
                   <Checkbox checked={bible} onCheckedChange={(v) => setBible(v === true)} className="mt-0.5" />
                   <div>
                     <div className="flex items-center gap-2 text-sm font-medium">
-                      <BookOpen className="size-4 text-[#e9c46a]" /> KJV sample Bible pack
+                      <BookOpen className="size-4 text-[#e9c46a]" /> King James Version (complete)
                     </div>
                     <div className="text-xs text-muted-foreground">
-                      Public-domain King James Version chapters (Genesis 1 & 3, Psalms 23 & 100, John 3, 1 Corinthians 13). Install complete approved packs later in Settings → Bibles.
+                      The full public-domain KJV (66 books, 31,102 verses), stored on this computer. Add other approved packs later in Settings → Bibles.
                     </div>
                   </div>
                 </label>

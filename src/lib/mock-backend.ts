@@ -373,6 +373,15 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
       live.recent.push(a.commandId);
       live.transition = null;
       live.mode = "content";
+      live.clearText = false;
+      live.hideOverlays = false;
+      if (!live.live || live.live.itemId !== a.target.itemId) {
+        live.overlays = live.overlays.filter((o) => o.keepVisible || o.itemId === a.target.itemId);
+        if (live.media.state !== "playing") {
+          live.media.state = "playing";
+          live.media.nonce++;
+        }
+      }
       if (a.transition && a.transition.durationMs > 0) {
         const id = crypto.randomUUID();
         queued = a.target;
@@ -491,12 +500,55 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
       live.revision++;
       broadcast();
       return live.revision;
+    case "docx_extract": {
+      const f = pendingFile(a.path);
+      if (!f) throw "File not available in browser preview";
+      return mockDocx(new Uint8Array(await f.arrayBuffer()), !!a.keepEmpty);
+    }
     case "package_export":
     case "package_inspect":
     case "package_import":
-    case "docx_extract":
     case "pptx_import":
       throw "This action needs the desktop app";
   }
   throw `Unknown command ${cmd}`;
+}
+
+/** Browser-preview stand-in for the Rust DOCX reader (text, headings, lists, blank paragraphs). */
+async function mockDocx(bytes: Uint8Array, keepEmpty: boolean) {
+  const { default: JSZip } = await import("jszip");
+  const zip = await JSZip.loadAsync(bytes);
+  const xml = await zip.file("word/document.xml")?.async("string");
+  if (!xml) throw "This file has no Word document body (word/document.xml)";
+  const doc = new DOMParser().parseFromString(xml, "application/xml");
+  const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+  const out: { kind: string; level: number; text: string; locator: string; style?: string }[] = [];
+  const body = doc.getElementsByTagNameNS(W, "body")[0];
+  for (const p of Array.from(body?.children ?? [])) {
+    if (p.localName !== "p") continue;
+    let text = "";
+    const walk = (n: Element) => {
+      for (const c of Array.from(n.children)) {
+        if (c.localName === "del" || c.localName === "pPr" || c.localName === "Fallback") continue;
+        if (c.localName === "t") text += c.textContent ?? "";
+        else if (c.localName === "br" || c.localName === "cr") text += "\n";
+        else if (c.localName === "tab") text += "\t";
+        else walk(c);
+      }
+    };
+    walk(p);
+    text = text.trim();
+    const style = p.getElementsByTagNameNS(W, "pStyle")[0]?.getAttributeNS(W, "val") ?? undefined;
+    const s = (style ?? "").replace(/\s/g, "").toLowerCase();
+    const heading = s === "title" ? 1 : /^heading[1-9]$/.test(s) ? Number(s.slice(7)) : 0;
+    const locator = `p${out.length + 1}`;
+    if (!text) {
+      if (keepEmpty) out.push({ kind: "empty", level: 0, text: "", locator });
+      continue;
+    }
+    if (heading) out.push({ kind: "heading", level: heading, text, locator, style });
+    else if (p.getElementsByTagNameNS(W, "numPr").length) out.push({ kind: "list", level: 1, text, locator, style });
+    else out.push({ kind: "paragraph", level: 0, text, locator, style });
+  }
+  return out;
 }

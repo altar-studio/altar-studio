@@ -1,4 +1,4 @@
-/* Bulk UTF-8 text import with parsing preview, validation and per-file results (FR03).
+/* Bulk UTF-8 text and Word (.docx) import with parsing preview, validation and per-file results (FR03).
  * Failed files never leave partial songs: only fully valid songs are committed, in one batch. */
 import * as React from "react";
 import { AlertTriangle, CheckCircle2, FileText, XCircle } from "lucide-react";
@@ -8,7 +8,7 @@ import { Badge, Checkbox, ScrollArea } from "@/components/ui/misc";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/overlay";
 import { api, errorMessage, pickFiles } from "@/lib/api";
 import { buildSearchText, songSubtitle } from "@/lib/search";
-import { parseSongText, type ParsedSong } from "@/lib/songtext";
+import { parseSongText, songTextFromDocBlocks, type ParsedSong } from "@/lib/songtext";
 import { cn, uid } from "@/lib/utils";
 import { songSlideChunks } from "@/render/layout";
 import { notifyLibraryChanged } from "../resources/SongsPanel";
@@ -37,7 +37,7 @@ export function SongImportDialog({ open, onOpenChange }: { open: boolean; onOpen
   }, [open]);
 
   const choose = async () => {
-    const paths = await pickFiles({ title: "Import songs from text", multiple: true, filters: [{ name: "Text", extensions: ["txt"] }] });
+    const paths = await pickFiles({ title: "Import songs and hymns", multiple: true, filters: [{ name: "Lyrics (text or Word)", extensions: ["txt", "docx"] }] });
     if (!paths.length) return;
     setBusy(true);
     cancelled.current = false;
@@ -47,8 +47,17 @@ export function SongImportDialog({ open, onOpenChange }: { open: boolean; onOpen
       const path = paths[i];
       const name = path.split(/[\\/]/).pop() ?? path;
       try {
-        const text = await api.readTextFile(path);
-        const parsed = parseSongText(text, name);
+        const ext = name.split(".").pop()?.toLowerCase();
+        let parsed: ParsedSong;
+        if (ext === "doc") throw new Error("Legacy .doc files are not supported. Open it in Word and save as .docx.");
+        if (ext === "docx") {
+          // Blank paragraphs are kept: they are how stanzas are separated in Word.
+          const doc = songTextFromDocBlocks(await api.docxExtract(path, true));
+          parsed = parseSongText(doc.text, name);
+          parsed.warnings.unshift(...doc.warnings);
+        } else {
+          parsed = parseSongText(await api.readTextFile(path), name);
+        }
         let duplicateOf: string | undefined;
         if (parsed.title) {
           const dupes = await api.libraryList({ kind: "song", query: parsed.title, limit: 5 });
@@ -91,16 +100,16 @@ export function SongImportDialog({ open, onOpenChange }: { open: boolean; onOpen
     <Dialog open={open} onOpenChange={(v) => !busy && onOpenChange(v)}>
       <DialogContent className="max-w-4xl">
         <DialogHeader>
-          <DialogTitle>Import songs from text</DialogTitle>
+          <DialogTitle>Import songs and hymns</DialogTitle>
           <DialogDescription>
-            UTF-8 .txt files with optional “Title:”, “Author:”, “Number:”, “Order:” lines and section labels such as [Verse 1], [Chorus]. Review every song before importing; possible duplicates are not merged.
+            Word (.docx) or UTF-8 .txt files. In Word, leave a blank line between stanzas; a Title or Heading-styled first line becomes the title. Text files take optional “Title:”, “Author:”, “Number:”, “Order:” lines and section labels such as [Verse 1], [Chorus]. Review every song before importing; possible duplicates are not merged.
           </DialogDescription>
         </DialogHeader>
         {results.length === 0 ? (
           <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-hairline-strong p-10">
             <FileText className="size-8 text-muted-foreground" />
             <Button onClick={() => void choose()} disabled={busy}>
-              Choose text files…
+              Choose .docx or .txt files…
             </Button>
           </div>
         ) : (

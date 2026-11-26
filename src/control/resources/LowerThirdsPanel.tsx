@@ -7,10 +7,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge, EmptyState, Field, ScrollArea, Switch, Label } from "@/components/ui/misc";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/menu";
-import { api, errorMessage, pickFiles } from "@/lib/api";
-import type { LowerThirdData, OverlayCue, Resource, ScriptureSnapshot } from "@/lib/types";
+import { api, assetUrl, errorMessage, pickFiles } from "@/lib/api";
+import type { LowerThirdData, OverlayCue, OverlayKey, Resource, ScriptureSnapshot } from "@/lib/types";
 import { cn, uid } from "@/lib/utils";
-import { defaultLowerThird } from "@/render/defaults";
+import { defaultLowerThird, defaultOverlayKey } from "@/render/defaults";
+import { guessKey, loadVideoFrame } from "@/render/keyer";
 import { LowerThirdLayer, ScaledCanvas } from "@/render/SlideRenderer";
 import { canvasFor } from "@/render/layout";
 import { usePresent } from "@/state/present";
@@ -40,7 +41,7 @@ export function LowerThirdsPanel() {
               <DropdownMenuItem onSelect={() => useUI.getState().openEditor({ kind: "lowerthird", subtype: "scripture" })}>Scripture</DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => void importOverlay()}>
-                <FileUp /> Import transparent PNG / WebM / MOV…
+                <FileUp /> Import PNG / WebM / MOV / MP4…
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -256,19 +257,35 @@ function useFieldOverflow(data: LowerThirdData) {
 }
 
 async function importOverlay() {
-  const paths = await pickFiles({ title: "Import transparent overlay", filters: [{ name: "Transparent overlays", extensions: ["png", "webm", "mov"] }] });
+  const paths = await pickFiles({ title: "Import overlay", filters: [{ name: "Overlays", extensions: ["png", "webm", "mov", "mp4", "m4v"] }] });
   if (!paths.length) return;
   const res = await api.assetImport(paths);
   const a = res[0]?.asset;
   if (!a) return toast.error("Import failed", { description: res[0]?.error });
   useWorkspace.getState().upsertAsset(a);
   if (a.kind === "image" && a.ext !== "png") toast.warning("Only PNG images carry transparency");
+  // MP4/H.264 has no alpha channel: look at a frame and propose a key (black, green/blue
+  // screen or packed alpha matte). The operator can change it in the template editor.
+  let key: OverlayKey | undefined;
+  if (a.kind === "video" && ["mp4", "m4v"].includes(a.ext.toLowerCase())) {
+    const src = assetUrl(a.path);
+    let guess: ReturnType<typeof guessKey> = "none";
+    try {
+      if (src) guess = guessKey(await loadVideoFrame(src));
+    } catch {
+      guess = "none";
+    }
+    key = typeof guess === "string" ? defaultOverlayKey(guess) : defaultOverlayKey("chroma", guess.color);
+    const label = { none: "", black: "a black background (luma key)", chroma: "a coloured screen (chroma key)", "matte-right": "a side-by-side alpha matte", "matte-bottom": "a stacked alpha matte" }[key.mode];
+    if (key.mode === "none") toast.info("MP4 has no transparency", { description: "Choose how to key it under Imported artwork → Keying in the editor." });
+    else toast.success("MP4 keying applied", { description: `Detected ${label}. Fine-tune it under Imported artwork → Keying.` });
+  }
   const data: LowerThirdData = {
     ...defaultLowerThird("announcement"),
     source: "imported",
     elements: [],
     fields: [],
-    imported: { assetHash: a.hash, x: 0, y: 0, w: 1920, h: 1080, loop: false, end: "hold" },
+    imported: { assetHash: a.hash, x: 0, y: 0, w: 1920, h: 1080, loop: false, end: "hold", key },
   };
   const r = await api.librarySave<LowerThirdData>({ id: uid(), kind: "lowerthird", title: a.name.replace(/\.[^.]+$/, ""), subtitle: "Imported", searchText: a.name, data });
   await useWorkspace.getState().reloadKind("lowerthird");

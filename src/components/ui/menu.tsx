@@ -92,6 +92,22 @@ export function ContextMenuItem({
     </CM.Item>
   );
 }
+export const ContextMenuSub = CM.Sub;
+export function ContextMenuSubTrigger({ className, children, ...props }: React.ComponentProps<typeof CM.SubTrigger>) {
+  return (
+    <CM.SubTrigger className={cn(itemClass, "data-[state=open]:bg-accent", className)} {...props}>
+      {children}
+      <ChevronRightIcon className="ml-auto" />
+    </CM.SubTrigger>
+  );
+}
+export function ContextMenuSubContent({ className, ...props }: React.ComponentProps<typeof CM.SubContent>) {
+  return (
+    <CM.Portal>
+      <CM.SubContent className={cn(contentClass, className)} {...props} />
+    </CM.Portal>
+  );
+}
 export function ContextMenuSeparator({ className, ...props }: React.ComponentProps<typeof CM.Separator>) {
   return <CM.Separator className={cn("-mx-1 my-1 h-px bg-hairline", className)} {...props} />;
 }

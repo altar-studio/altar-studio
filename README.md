@@ -15,7 +15,7 @@ npm run tauri build    # installers
 
 Requirements: Node 20+, Rust (stable), and the Tauri 2 platform prerequisites (WebView2 on Windows, Xcode tools on macOS).
 
-On first run you choose a workspace folder (default: `Documents/Altar Studio`), optionally install sample content (public-domain hymns, an original song, prayers, a sermon outline, themes, breakers, lower thirds) and a KJV sample Bible pack, then assign displays or skip to single-screen rehearsal.
+On first run you choose a workspace folder (default: `Documents/Altar Studio`), optionally install sample content (public-domain hymns, an original song, prayers, a sermon outline, themes, breakers, lower thirds) and the complete King James Version Bible pack, then assign displays or skip to single-screen rehearsal.
 
 ## Operating a service
 

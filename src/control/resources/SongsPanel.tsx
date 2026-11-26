@@ -99,7 +99,7 @@ export function SongsPanel() {
             <Plus /> New
           </Button>
         </Tip>
-        <Tip label="Import UTF-8 text files">
+        <Tip label="Import lyrics from Word (.docx) or text files">
           <Button size="sm" variant="secondary" onClick={() => setImportOpen(true)}>
             <FileUp /> Import
           </Button>

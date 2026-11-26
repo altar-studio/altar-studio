@@ -9,6 +9,8 @@ import { Badge, Field, Kbd, Label, ScrollArea, Slider, Switch } from "@/componen
 import { SimpleSelect } from "@/components/ui/menu";
 import { api, confirmDialog, errorMessage, inTauri, pickFiles, pickSavePath } from "@/lib/api";
 import { formatBytes, cn } from "@/lib/utils";
+import { BUNDLED_KJV_ID, installBundledKjv } from "@/lib/bundledBible";
+import { FX_OPTIONS } from "@/render/fx";
 import { useWorkspace } from "@/state/workspace";
 import { SECTIONS } from "@/state/ui";
 import { OutputsPanel } from "../OutputsDialog";
@@ -132,6 +134,24 @@ function PresentationSettings() {
         </Label>
       </Card>
       <Card>
+        <div className="text-sm font-medium">Transition effect</div>
+        <p className="-mt-2 text-xs text-muted-foreground">
+          Plays on the audience screen when Live switches to a different item or presentation. Schedule items and groups can override it (right-click → Transition effect).
+        </p>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="Effect">
+            <SimpleSelect size="default" value={s.itemTransition.type} onChange={(v) => void update({ itemTransition: { ...s.itemTransition, type: v } })} options={FX_OPTIONS} />
+          </Field>
+          <Field label={`Duration ${s.itemTransition.durationMs} ms`}>
+            <Slider min={150} max={2000} step={50} disabled={s.itemTransition.type === "cut"} value={[s.itemTransition.durationMs]} onValueChange={([v]) => void update({ itemTransition: { ...s.itemTransition, durationMs: v } })} />
+          </Field>
+        </div>
+        <Label className="gap-2">
+          <Switch checked={!!s.itemTransition.betweenSlides} disabled={s.itemTransition.type === "cut"} onCheckedChange={(v) => void update({ itemTransition: { ...s.itemTransition, betweenSlides: v } })} />
+          Also use it when stepping between slides of the same item
+        </Label>
+      </Card>
+      <Card>
         <Field label={`Minimum font size ${s.minFontSize}px`} hint="Text shrinks to fit down to this size; beyond it the slide is flagged instead of clipped.">
           <Slider min={20} max={100} value={[s.minFontSize]} onValueChange={([v]) => void update({ minFontSize: v })} />
         </Field>
@@ -203,6 +223,24 @@ function BibleSettings() {
         <Button onClick={() => void install()}>
           <Upload /> Install pack…
         </Button>
+        {!bibles.some((b) => b.id === BUNDLED_KJV_ID) && (
+          <Button
+            variant="secondary"
+            onClick={async () => {
+              const t = toast.loading("Installing the King James Version…");
+              try {
+                const p = await installBundledKjv();
+                await useWorkspace.getState().reloadBibles();
+                if (!def || !bibles.some((b) => b.id === def)) await useWorkspace.getState().updateSettings({ defaultTranslation: p.id });
+                toast.success(`Installed ${p.name}`, { id: t });
+              } catch (e) {
+                toast.error("Could not install", { id: t, description: errorMessage(e) });
+              }
+            }}
+          >
+            <BookOpen /> Install King James Version (complete)
+          </Button>
+        )}
       </div>
       {bibles.map((b) => {
         const chapters = b.structure.books.reduce((n, bk) => n + bk.verses.filter((v) => v > 0).length, 0);

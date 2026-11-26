@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSongText, songToText } from "./songtext";
+import { parseSongText, songTextFromDocBlocks, songToText } from "./songtext";
 
 describe("song text import (FR03, DOC04)", () => {
   it("parses metadata, labelled sections and order with repeats", () => {
@@ -67,5 +67,47 @@ refrain line
     const again = parseSongText(songToText(r.title, r.data));
     expect(again.data.sections.map((s) => s.text)).toEqual(r.data.sections.map((s) => s.text));
     expect(again.data.arrangement.length).toBe(3);
+  });
+});
+
+describe("songTextFromDocBlocks (DOCX lyrics)", () => {
+  const p = (text: string) => ({ kind: "paragraph" as const, text });
+  const e = { kind: "empty" as const, text: "" };
+
+  it("splits stanzas on blank paragraphs and takes a heading title", () => {
+    const { text } = songTextFromDocBlocks([
+      { kind: "heading", text: "Blessed Assurance" },
+      p("Blessed assurance, Jesus is mine!"),
+      p("O what a foretaste of glory divine!"),
+      e,
+      p("Perfect submission, all is at rest,"),
+      p("I in my Saviour am happy and blest,"),
+    ]);
+    const song = parseSongText(text, "blessed.docx");
+    expect(song.title).toBe("Blessed Assurance");
+    expect(song.data.sections).toHaveLength(2);
+    expect(song.data.sections[1].text.split("\n")).toHaveLength(2);
+  });
+
+  it("treats multi-line paragraphs as stanzas when there are no blank paragraphs", () => {
+    const { text } = songTextFromDocBlocks([p("Line a\nLine b"), p("Line c\nLine d")]);
+    expect(parseSongText(text, "x.docx").data.sections).toHaveLength(2);
+  });
+
+  it("turns heading-styled section labels into sections", () => {
+    const { text } = songTextFromDocBlocks([
+      { kind: "heading", text: "Verse 1" },
+      p("One"),
+      { kind: "heading", text: "Chorus" },
+      p("Refrain line"),
+    ]);
+    const song = parseSongText(text, "x.docx");
+    expect(song.data.sections.map((s) => s.type)).toEqual(["verse", "chorus"]);
+  });
+
+  it("uses a short first line set apart by a blank paragraph as the title", () => {
+    const { text, warnings } = songTextFromDocBlocks([p("It Is Well"), e, p("When peace like a river"), p("attendeth my way"), e, p("Though Satan should buffet")]);
+    expect(parseSongText(text, "x.docx").title).toBe("It Is Well");
+    expect(warnings[0]).toMatch(/title/);
   });
 });

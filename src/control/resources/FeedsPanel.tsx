@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { BackgroundLayer, ScaledCanvas } from "@/render/SlideRenderer";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
+import { isIriun } from "@/render/camera";
 import { addToSchedule, stageLibraryItem } from "./common";
 
 export function FeedsPanel({ active }: { active: boolean }) {
@@ -33,6 +34,9 @@ export function FeedsPanel({ active }: { active: boolean }) {
           <DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={() => useUI.getState().openEditor({ kind: "feed", subtype: "local" })}>
               <Camera /> Local camera or capture device
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => useUI.getState().openEditor({ kind: "feed", subtype: "iriun" })}>
+              <Smartphone /> Phone via Iriun Webcam
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => useUI.getState().openEditor({ kind: "feed", subtype: "ip" })}>
               <Wifi /> Network (RTSP) camera
@@ -60,7 +64,7 @@ export function FeedsPanel({ active }: { active: boolean }) {
 
 function FeedCard({ feed, active, selected, onSelect }: { feed: Resource<FeedData>; active: boolean; selected: boolean; onSelect: () => void }) {
   const d = feed.data;
-  const Icon = d.type === "local" ? Camera : d.type === "ip" ? Wifi : Smartphone;
+  const Icon = d.type === "local" ? (isIriun(d.deviceLabel) ? Smartphone : Camera) : d.type === "ip" ? Wifi : Smartphone;
   return (
     <div
       onClick={() => {
@@ -91,7 +95,7 @@ function FeedCard({ feed, active, selected, onSelect }: { feed: Resource<FeedDat
         <div className="flex min-w-0 flex-1 flex-col leading-tight">
           <span className="truncate text-[12px] font-medium">{feed.title}</span>
           <span className="truncate text-[10.5px] text-muted-foreground">
-            {d.type === "local" ? d.deviceLabel || "Camera" : d.type === "ip" ? "Needs native RTSP decoder" : "Pair from the phone app"}
+            {d.type === "local" ? (isIriun(d.deviceLabel) ? "Phone via Iriun Webcam" : d.deviceLabel || "Camera") : d.type === "ip" ? "Needs native RTSP decoder" : "Pair from the phone app"}
             {d.mirror ? " · mirrored" : ""}
           </span>
         </div>

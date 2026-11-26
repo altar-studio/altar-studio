@@ -6,6 +6,7 @@ import { usePresent, syncLogo } from "@/state/present";
 import { useService } from "@/state/service";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
+import { migrateSampleBible } from "@/lib/bundledBible";
 import { installKeyboard } from "./keyboard";
 import { TopBar } from "./TopBar";
 import { PresentPage } from "./present/PresentPage";
@@ -40,6 +41,7 @@ export function ControlApp() {
       }
       await openLastService();
       void syncLogo();
+      void migrateSampleBible().catch((e) => console.error("KJV upgrade failed:", errorMessage(e)));
     })().catch((e) => console.error(errorMessage(e)));
     const unKeys = installKeyboard();
     return () => {

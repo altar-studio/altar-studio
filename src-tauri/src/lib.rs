@@ -13,6 +13,7 @@ mod docparse;
 mod error;
 mod library;
 mod outputs;
+mod permissions;
 mod package;
 mod pptx;
 mod workspace;
@@ -56,6 +57,9 @@ pub fn run() {
                 eprintln!("Failed to open workspace: {e}");
             }
             outputs::spawn_display_watch(app.handle().clone());
+            if let Some(ctl) = tauri::Manager::get_webview_window(app, "control") {
+                permissions::grant_camera(&ctl);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

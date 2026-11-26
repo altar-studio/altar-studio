@@ -60,6 +60,8 @@ struct Para {
 #[derive(Default)]
 struct Parser {
     blocks: Vec<DocBlock>,
+    /// Emit "empty" blocks for blank body paragraphs (stanza breaks in song lyrics).
+    keep_empty: bool,
     /// Depth inside an ignored subtree (deleted revisions, compatibility fallbacks, ...).
     skip: usize,
     /// Nesting of w:p (text boxes put paragraphs inside paragraphs).
@@ -200,6 +202,9 @@ impl Parser {
             }
         }
         if text.is_empty() {
+            if self.keep_empty && self.tbl_depth == 0 {
+                self.push_block("empty", 0, String::new(), None);
+            }
             return;
         }
         if let Some(level) = para.style.as_deref().and_then(heading_level) {
@@ -215,10 +220,14 @@ impl Parser {
 }
 
 fn parse_document(xml: &[u8]) -> AppResult<Vec<DocBlock>> {
+    parse_document_with(xml, false)
+}
+
+fn parse_document_with(xml: &[u8], keep_empty: bool) -> AppResult<Vec<DocBlock>> {
     let mut reader = Reader::from_reader(xml);
     // Turn <w:tab/> into Start+End so every element goes through the same balanced path.
     reader.config_mut().expand_empty_elements = true;
-    let mut parser = Parser::default();
+    let mut parser = Parser { keep_empty, ..Parser::default() };
     let mut buf = Vec::new();
     let malformed = |e: quick_xml::Error| AppError::invalid(format!("The document text could not be read (malformed XML: {e})"));
     loop {
@@ -245,7 +254,7 @@ fn parse_document(xml: &[u8]) -> AppResult<Vec<DocBlock>> {
     Ok(parser.blocks)
 }
 
-pub fn extract(path: &Path) -> AppResult<Vec<DocBlock>> {
+pub fn extract(path: &Path, keep_empty: bool) -> AppResult<Vec<DocBlock>> {
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     match ext.as_str() {
         "doc" => return Err(AppError::invalid("Legacy .doc files are not supported. Open it in a word processor and save as .docx.")),
@@ -281,12 +290,12 @@ pub fn extract(path: &Path) -> AppResult<Vec<DocBlock>> {
     if xml.len() as u64 > MAX_DOCUMENT_XML_BYTES {
         return Err(AppError::invalid("The document body is too large to import"));
     }
-    parse_document(&xml)
+    parse_document_with(&xml, keep_empty)
 }
 
 #[tauri::command]
-pub async fn docx_extract(path: String) -> AppResult<Vec<DocBlock>> {
-    tauri::async_runtime::spawn_blocking(move || extract(Path::new(&path)))
+pub async fn docx_extract(path: String, keep_empty: Option<bool>) -> AppResult<Vec<DocBlock>> {
+    tauri::async_runtime::spawn_blocking(move || extract(Path::new(&path), keep_empty.unwrap_or(false)))
         .await
         .map_err(|e| AppError::invalid(e.to_string()))?
 }
@@ -313,6 +322,20 @@ mod tests {
         assert_eq!((b[2].kind.as_str(), b[2].level, b[2].text.as_str()), ("list", 2, "Item\tA"));
         assert_eq!(b[3].text, "Kept new\nline2 & more");
         assert_eq!((b[4].kind.as_str(), b[4].text.as_str(), b[4].locator.as_str()), ("table", "a | b", "p5"));
+    }
+
+    #[test]
+    fn keeps_blank_paragraphs_as_stanza_breaks() {
+        let xml = br#"<w:document xmlns:w="w"><w:body>
+<w:p><w:r><w:t>Line one</w:t></w:r></w:p>
+<w:p><w:r><w:t>Line two</w:t></w:r></w:p>
+<w:p></w:p>
+<w:p><w:r><w:br/></w:r></w:p>
+<w:p><w:r><w:t>Verse two</w:t></w:r></w:p>
+</w:body></w:document>"#;
+        let kinds: Vec<_> = parse_document_with(xml, true).unwrap().into_iter().map(|b| b.kind).collect();
+        assert_eq!(kinds, ["paragraph", "paragraph", "empty", "empty", "paragraph"]);
+        assert_eq!(parse_document(xml).unwrap().len(), 3);
     }
 
     #[test]

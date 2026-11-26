@@ -35,7 +35,7 @@ async function sha256(bytes: Uint8Array) {
   return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export async function extractDocument(path: string, signal: { cancelled: boolean }, onProgress?: (p: number) => void): Promise<Extracted> {
+export async function extractDocument(path: string, signal: { cancelled: boolean }, onProgress?: (p: number) => void, opts: { lyrics?: boolean } = {}): Promise<Extracted> {
   const filename = path.split(/[\\/]/).pop() ?? path;
   const ext = filename.split(".").pop()?.toLowerCase();
   if (ext === "doc") throw new Error("Legacy .doc files are not supported. Open it in a word processor and save as .docx.");
@@ -45,8 +45,11 @@ export async function extractDocument(path: string, signal: { cancelled: boolean
   let raw: DocBlock[] = [];
   let hash = "";
   if (ext === "docx") {
-    raw = await api.docxExtract(path);
+    raw = await api.docxExtract(path, !!opts.lyrics);
     hash = await sha256(new TextEncoder().encode(raw.map((b) => b.text).join("\n")));
+    // Lyrics are typed one line per paragraph with blank paragraphs between stanzas: rebuild the
+    // stanzas so each becomes one block (one verse) instead of one block per line.
+    if (opts.lyrics) raw = stanzaBlocks(raw);
     if (raw.some((b) => b.kind === "table")) warnings.push("The document contains tables; rows were imported as single lines — check their order.");
   } else if (ext === "txt") {
     const text = await api.readTextFile(path);
@@ -64,6 +67,23 @@ export async function extractDocument(path: string, signal: { cancelled: boolean
   if (!raw.length) throw new Error("No text could be extracted. Scanned or image-only documents need OCR, which is not included in this release.");
   const blocks: ReviewBlock[] = raw.map((b) => ({ id: uid(), text: b.text, role: "body", level: b.level, locator: b.locator, kind: b.kind, refs: findReferences(b.text) }));
   return { filename, hash, blocks, warnings };
+}
+
+export function stanzaBlocks(raw: DocBlock[]): DocBlock[] {
+  const out: DocBlock[] = [];
+  let cur: DocBlock | null = null;
+  for (const b of raw) {
+    if (b.kind === "empty" || b.kind === "heading") {
+      cur = null;
+      if (b.kind === "heading") out.push(b);
+      continue;
+    }
+    if (cur) {
+      cur.text += `\n${b.text}`;
+      cur.locator = `${cur.locator.split("–")[0]}–${b.locator}`;
+    } else out.push((cur = { ...b, kind: "paragraph", level: 0 }));
+  }
+  return out;
 }
 
 function textToBlocks(text: string): DocBlock[] {

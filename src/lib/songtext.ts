@@ -195,3 +195,55 @@ export function songToText(title: string, d: SongData): string {
   ].filter(Boolean);
   return [...head, "", ...d.sections.map((s) => `[${s.label}]\n${s.text}\n`)].join("\n");
 }
+
+/** Paragraph blocks extracted from a Word document (see `docx_extract` with keepEmpty). */
+export interface SongDocBlock {
+  kind: "heading" | "paragraph" | "list" | "table" | "empty";
+  text: string;
+}
+
+/**
+ * Turn Word paragraphs into the song text format, so DOCX lyrics import exactly like .txt.
+ *  - Blank paragraphs separate stanzas (the usual way lyrics are typed in Word).
+ *  - Without blank paragraphs, a paragraph holding several lines (Shift+Enter breaks) is a stanza.
+ *  - A leading Title/Heading-styled paragraph that is not a section label becomes the title.
+ *  - Heading-styled section labels ("Verse 1", "Chorus") become [Section] headers.
+ */
+export function songTextFromDocBlocks(blocks: SongDocBlock[]): { text: string; warnings: string[] } {
+  const warnings: string[] = [];
+  const bs = [...blocks];
+  while (bs.length && bs[0].kind === "empty") bs.shift();
+  while (bs.length && bs[bs.length - 1].kind === "empty") bs.pop();
+  const isSectionLabel = (t: string) => HEADER_RE.test(t.trim());
+  const hasMeta = bs.length > 0 && META_RE.test(bs[0].text.split("\n")[0]);
+  let title: string | undefined;
+  if (!hasMeta && bs[0]?.kind === "heading" && !isSectionLabel(bs[0].text)) {
+    title = bs.shift()!.text.replace(/\s+/g, " ").trim();
+  } else if (!hasMeta && bs.length > 2 && bs[1]?.kind === "empty" && !bs[0].text.includes("\n") && bs[0].text.length <= 60 && !isSectionLabel(bs[0].text) && !/^\s*\d{1,2}[.)]\s/.test(bs[0].text) && !/[,;]$/.test(bs[0].text.trim())) {
+    // A short single line set apart by a blank paragraph at the top reads as the title.
+    title = bs.shift()!.text.trim();
+    warnings.push(`Used “${title}” (the first line) as the title — check it`);
+  }
+  const hasEmpty = bs.some((b) => b.kind === "empty");
+  const multiLine = bs.some((b) => b.kind !== "empty" && b.text.includes("\n"));
+  const lines: string[] = [];
+  for (const b of bs) {
+    if (b.kind === "empty") {
+      if (lines.length && lines[lines.length - 1] !== "") lines.push("");
+      continue;
+    }
+    const text = b.text.replace(/\t/g, " ").replace(/[  ]+$/gm, "");
+    if (b.kind === "heading" && isSectionLabel(text)) {
+      if (lines.length && lines[lines.length - 1] !== "") lines.push("");
+      lines.push(`[${text.trim().replace(/^\[|\]$|:$/g, "")}]`);
+      continue;
+    }
+    lines.push(...text.split("\n"));
+    if (!hasEmpty && multiLine) lines.push("");
+  }
+  const sectionsMarked = lines.some((l) => HEADER_RE.test(l));
+  if (!hasEmpty && !multiLine && !sectionsMarked && lines.length > 6)
+    warnings.push("No blank lines between stanzas were found, so the lyrics came in as one section — split them in the editor");
+  const text = `${title ? `Title: ${title}\n\n` : ""}${lines.join("\n").replace(/\n{3,}/g, "\n\n")}`;
+  return { text, warnings };
+}
