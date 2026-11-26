@@ -331,7 +331,7 @@ function presentationSlides(item: ScheduleItem, pres: PresentationData, lc: Layo
   const theme = themeFor("presentation", item.themeId ?? pres.themeId, lc);
   return pres.slides.map((es: EditableSlide, i) => {
     const bg = resolveBackground(es.background ?? item.background ?? pres.background ?? theme.background, lc);
-    const s = baseSlide(item, lc, `${item.id}:${es.id}`, (es.heading?.trim() || es.body?.trim().split(/s+/).slice(0, 4).join(" ") || `Slide ${i + 1}`).slice(0, 28), bg);
+    const s = baseSlide(item, lc, `${item.id}:${es.id}`, (es.heading?.trim() || es.body?.trim().split(" ").slice(0, 4).join(" ") || `Slide ${i + 1}`).slice(0, 28), bg);
     const area = applySplit(s, item.layout, bg, lc);
     const box = marginsBox(theme.margins, lc.canvas, area);
     const minFont = Math.max(30, Math.min(theme.minFontSize, lc.minFontSize));

@@ -1,14 +1,14 @@
 /* Sample content made from original or public-domain material (spec "Navigation and first run"). */
 import { api } from "./api";
 import { itemFromResource, newGroup, noteItem, scriptureItem } from "./items";
-import { buildSearchText } from "./search";
+import { buildSearchText, songSubtitle } from "./search";
 import type { BreakerData, LowerThirdData, PresentationData, Resource, SongData, ThemeData } from "./types";
 import { uid } from "./utils";
 import { background, defaultBreaker, defaultLowerThird, defaultTheme, textStyle } from "@/render/defaults";
 
 function song(title: string, data: Omit<SongData, "tags" | "linesPerSlide"> & Partial<SongData>): Partial<Resource<SongData>> & { id: string; kind: "song"; title: string } {
   const d: SongData = { tags: [], linesPerSlide: 0, ...data };
-  return { id: uid(), kind: "song", title, subtitle: d.authors.join(", "), searchText: buildSearchText("song", title, d), data: d };
+  return { id: uid(), kind: "song", title, subtitle: songSubtitle(d), searchText: buildSearchText("song", title, d), data: d };
 }
 
 function sec(type: SongData["sections"][number]["type"], label: string, short: string, text: string) {

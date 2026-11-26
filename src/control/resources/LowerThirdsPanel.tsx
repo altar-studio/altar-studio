@@ -1,0 +1,278 @@
+/* Lower-third library, field values and live cues: Preview, Show, Update Live, Hide, Hide All,
+ * Retrigger (LTH01–LTH06). */
+import * as React from "react";
+import { Eye, EyeOff, FileUp, Layers, MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, Send, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge, EmptyState, Field, ScrollArea, Switch, Label } from "@/components/ui/misc";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/menu";
+import { api, errorMessage, pickFiles } from "@/lib/api";
+import type { LowerThirdData, OverlayCue, Resource, ScriptureSnapshot } from "@/lib/types";
+import { cn, uid } from "@/lib/utils";
+import { defaultLowerThird } from "@/render/defaults";
+import { LowerThirdLayer, ScaledCanvas } from "@/render/SlideRenderer";
+import { canvasFor } from "@/render/layout";
+import { usePresent } from "@/state/present";
+import { useUI } from "@/state/ui";
+import { useWorkspace } from "@/state/workspace";
+
+export function LowerThirdsPanel() {
+  const lts = useWorkspace((s) => s.lowerThirds);
+  const list = Object.values(lts).sort((a, b) => a.title.localeCompare(b.title));
+  const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  const selected = (selectedId && lts[selectedId]) || list[0] || null;
+
+  return (
+    <div className="flex h-full min-h-0">
+      <div className="flex w-[44%] min-w-[220px] flex-col border-r border-hairline">
+        <div className="flex items-center gap-1.5 p-2">
+          <span className="flex-1 text-[11.5px] text-muted-foreground">Templates</span>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="xs">
+                <Plus /> New
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => useUI.getState().openEditor({ kind: "lowerthird", subtype: "speaker" })}>Speaker name & role</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => useUI.getState().openEditor({ kind: "lowerthird", subtype: "announcement" })}>Announcement</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => useUI.getState().openEditor({ kind: "lowerthird", subtype: "scripture" })}>Scripture</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => void importOverlay()}>
+                <FileUp /> Import transparent PNG / WebM / MOV…
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        <ScrollArea className="min-h-0 flex-1">
+          {list.length === 0 ? (
+            <EmptyState icon={<Layers />} title="No lower thirds" description="Design names, roles and announcements, or import transparent artwork." />
+          ) : (
+            <div className="flex flex-col gap-1 px-2 pb-2">
+              {list.map((r) => (
+                <button
+                  key={r.id}
+                  onClick={() => setSelectedId(r.id)}
+                  onDoubleClick={() => useUI.getState().openEditor({ kind: "lowerthird", id: r.id })}
+                  className={cn("flex items-center gap-2 overflow-hidden rounded-lg border-2 bg-panel-sunken text-left", selected?.id === r.id ? "border-primary" : "border-transparent hover:border-hairline-strong")}
+                >
+                  <div className="checkerboard relative aspect-video w-24 shrink-0">
+                    <LtThumb data={r.data} />
+                  </div>
+                  <div className="min-w-0 flex-1 py-1">
+                    <div className="truncate text-[12px] font-medium">{r.title}</div>
+                    <div className="text-[10.5px] text-muted-foreground">{r.data.source === "imported" ? "Imported" : `${r.data.fields.length} fields`}</div>
+                  </div>
+                  <LiveDot id={r.id} />
+                </button>
+              ))}
+            </div>
+          )}
+        </ScrollArea>
+      </div>
+      <div className="min-w-0 flex-1">{selected ? <CueControl key={selected.id} template={selected} /> : null}</div>
+    </div>
+  );
+}
+
+function LiveDot({ id }: { id: string }) {
+  const on = usePresent((s) => s.live?.overlays.some((o) => o.id === id));
+  return on ? <Badge variant="live" className="mr-2">On air</Badge> : null;
+}
+
+function LtThumb({ data }: { data: LowerThirdData }) {
+  return (
+    <ScaledCanvas canvas={{ w: 1920, h: 1080 }} className="absolute inset-0" background="transparent">
+      <LowerThirdLayer cue={{ id: "t", data }} mode="thumb" canvas={{ w: 1920, h: 1080 }} />
+    </ScaledCanvas>
+  );
+}
+
+function CueControl({ template }: { template: Resource<LowerThirdData> }) {
+  const [data, setData] = React.useState<LowerThirdData>(() => structuredClone(template.data));
+  const [autoHide, setAutoHide] = React.useState<number>(template.data.autoHideMs ?? 0);
+  const [keepVisible, setKeepVisible] = React.useState(!!template.data.keepVisible);
+  const live = usePresent((s) => s.live);
+  const aspect = useWorkspace((s) => s.settings.aspect);
+  const onAir = live?.overlays.find((o) => o.id === template.id);
+  const hideTimer = React.useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  // Scripture-bound fields follow the committed passage (LTH02) without retriggering the entry animation.
+  const liveRef = live?.live;
+  React.useEffect(() => {
+    if (!liveRef || liveRef.kind !== "scripture") return;
+    const slide = liveRef.slides[liveRef.index];
+    const ref = slide?.footer?.text?.split("  ·  ")[0] ?? liveRef.title;
+    const verse = slide?.text?.lines.join(" ") ?? "";
+    const next = {
+      ...data,
+      fields: data.fields.map((f) => (f.binding === "scripture.reference" ? { ...f, value: ref } : f.binding === "scripture.text" ? { ...f, value: verse } : f.binding === "item.title" ? { ...f, value: liveRef.title } : f)),
+    };
+    if (JSON.stringify(next.fields) !== JSON.stringify(data.fields)) {
+      setData(next);
+      if (onAir) void api.liveOverlay("update", cue(next));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveRef?.itemId, liveRef?.index]);
+
+  const cue = (d = data): OverlayCue => ({
+    id: template.id,
+    revision: template.revision,
+    title: template.title,
+    data: d,
+    itemId: live?.live?.itemId,
+    keepVisible,
+    nonce: onAir?.nonce,
+  });
+
+  const show = async () => {
+    try {
+      await api.liveOverlay("show", cue());
+      if (hideTimer.current) clearTimeout(hideTimer.current);
+      if (autoHide > 0) {
+        const id = template.id;
+        hideTimer.current = setTimeout(() => {
+          // Only hide if this exact cue instance is still on air (no stale timer can hide a newer cue).
+          const cur = usePresent.getState().live?.overlays.find((o) => o.id === id);
+          if (cur && cur.nonce === (onAir?.nonce ?? 0) + 1) void api.liveOverlay("hide", { id });
+        }, autoHide);
+      }
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  };
+
+  const overflow = useFieldOverflow(data);
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex items-center gap-2 border-b border-hairline px-3 py-2">
+        <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold">{template.title}</span>
+        {onAir && <Badge variant="live">On air</Badge>}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="icon-xs" variant="ghost" aria-label="Template actions">
+              <MoreHorizontal />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => useUI.getState().openEditor({ kind: "lowerthird", id: template.id })}>
+              <Pencil /> Edit template
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={async () => {
+                await api.librarySave({ ...template, data: { ...data, autoHideMs: autoHide, keepVisible } });
+                await useWorkspace.getState().reloadKind("lowerthird");
+                toast.success("Field values saved to template");
+              }}
+            >
+              <RefreshCw /> Save values to template
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              variant="destructive"
+              onSelect={async () => {
+                await api.libraryDelete([template.id]);
+                await useWorkspace.getState().reloadKind("lowerthird");
+              }}
+            >
+              <Trash2 /> Archive
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="flex flex-col gap-3 p-3">
+          <div className="checkerboard relative overflow-hidden rounded-md">
+            <ScaledCanvas canvas={canvasFor(aspect)} className="aspect-video w-full" background="linear-gradient(135deg,#2b3050,#151827)">
+              <LowerThirdLayer cue={{ id: "preview", data }} mode="thumb" canvas={canvasFor(aspect)} />
+            </ScaledCanvas>
+            <span className="absolute top-1.5 left-1.5 rounded bg-preview px-1 text-[9.5px] font-bold text-black uppercase">Preview</span>
+          </div>
+          {data.fields.map((f, i) => (
+            <Field key={f.key} label={<span className="flex items-center gap-1.5">{f.label}{f.binding && f.binding !== "none" && <Badge variant="secondary" className="normal-case">↔ {f.binding}</Badge>}{overflow[f.key] && <Badge variant="warning">May wrap</Badge>}</span>}>
+              <Input
+                value={f.value}
+                onChange={(e) => setData((d) => ({ ...d, fields: d.fields.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)) }))}
+              />
+            </Field>
+          ))}
+          <div className="flex items-center gap-4">
+            <Label className="gap-2">
+              <Switch checked={keepVisible} onCheckedChange={setKeepVisible} /> Keep visible across items
+            </Label>
+            <Label className="gap-2">
+              Auto-hide
+              <Input type="number" min={0} step={1} value={autoHide / 1000} onChange={(e) => setAutoHide(Math.max(0, Number(e.target.value) * 1000))} className="h-7 w-16" />
+              s
+            </Label>
+          </div>
+        </div>
+      </ScrollArea>
+      <div className="grid grid-cols-2 gap-1.5 border-t border-hairline p-2">
+        {!onAir ? (
+          <Button variant="live" className="col-span-2" onClick={() => void show()}>
+            <Send /> Show
+          </Button>
+        ) : (
+          <>
+            <Button onClick={() => void api.liveOverlay("update", cue())}>
+              <Send /> Update Live
+            </Button>
+            <Button variant="secondary" onClick={() => void api.liveOverlay("hide", { id: template.id })}>
+              <EyeOff /> Hide
+            </Button>
+            <Button variant="secondary" onClick={() => void api.liveOverlay("retrigger", cue())}>
+              <RotateCcw /> Retrigger
+            </Button>
+          </>
+        )}
+        <Button variant="ghost" className={onAir ? "" : "col-span-2"} onClick={() => void api.liveOverlay("hideAll")}>
+          <Eye /> Hide all overlays
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Flag text fields that may wrap or overflow their box before commit (LTH02). */
+function useFieldOverflow(data: LowerThirdData) {
+  return React.useMemo(() => {
+    const out: Record<string, boolean> = {};
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    for (const el of data.elements) {
+      if (el.type !== "text" || !el.text) continue;
+      const keys = [...el.text.matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].map((m) => m[1]);
+      const text = el.text.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, k) => data.fields.find((f) => f.key === k)?.value ?? "");
+      ctx.font = `${el.style?.fontWeight ?? 500} ${el.style?.fontSize ?? 40}px "${el.style?.fontFamily ?? "Inter Variable"}"`;
+      const w = ctx.measureText(text).width;
+      const lines = Math.ceil(w / el.w);
+      const h = lines * (el.style?.fontSize ?? 40) * (el.style?.lineHeight ?? 1.2);
+      if (h > el.h + 1) keys.forEach((k) => (out[k] = true));
+    }
+    return out;
+  }, [data]);
+}
+
+async function importOverlay() {
+  const paths = await pickFiles({ title: "Import transparent overlay", filters: [{ name: "Transparent overlays", extensions: ["png", "webm", "mov"] }] });
+  if (!paths.length) return;
+  const res = await api.assetImport(paths);
+  const a = res[0]?.asset;
+  if (!a) return toast.error("Import failed", { description: res[0]?.error });
+  useWorkspace.getState().upsertAsset(a);
+  if (a.kind === "image" && a.ext !== "png") toast.warning("Only PNG images carry transparency");
+  const data: LowerThirdData = {
+    ...defaultLowerThird("announcement"),
+    source: "imported",
+    elements: [],
+    fields: [],
+    imported: { assetHash: a.hash, x: 0, y: 0, w: 1920, h: 1080, loop: false, end: "hold" },
+  };
+  const r = await api.librarySave<LowerThirdData>({ id: uid(), kind: "lowerthird", title: a.name.replace(/\.[^.]+$/, ""), subtitle: "Imported", searchText: a.name, data });
+  await useWorkspace.getState().reloadKind("lowerthird");
+  useUI.getState().openEditor({ kind: "lowerthird", id: r.id });
+}
+
+export type { ScriptureSnapshot };

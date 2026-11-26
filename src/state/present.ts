@@ -44,6 +44,9 @@ interface PresentStore {
   armed: Armed | null;
   ack: { message: string; kind: "preview" | "live" | "error"; at: number } | null;
   lastPreviewTarget: LiveTarget | null;
+  /** Staged scripture whose reference field is now incomplete/invalid: shown, but never a keyboard target. */
+  stale: string | null;
+  setStale: (reason: string | null) => void;
 
   init: () => Promise<() => void>;
   stageNode: (nodeId: string) => void;
@@ -88,6 +91,11 @@ export const usePresent = create<PresentStore>((set, get) => ({
   armed: null,
   ack: null,
   lastPreviewTarget: null,
+  stale: null,
+  setStale: (stale) => {
+    if (stale) get().cancelGesture("stale");
+    if (get().stale !== stale) set({ stale });
+  },
 
   init: async () => {
     set({ live: await api.liveState() });
@@ -143,7 +151,7 @@ export const usePresent = create<PresentStore>((set, get) => ({
     const staged: Staged = { source, nodeId: null, title: title ?? item.title, entries: [stagedEntry(item, null)] };
     const first = staged.entries[0].slides.length ? { itemId: item.id, index: 0 } : null;
     get().cancelGesture("selection");
-    set({ staged, previousStaged: prev && prev.source !== source ? prev : get().previousStaged, selection: first });
+    set({ staged, previousStaged: prev && prev.source !== source ? prev : get().previousStaged, selection: first, stale: null });
   },
 
   /** Rebuild staged slides after an edit; keeps the selection by ID (SCH05). */
@@ -202,8 +210,9 @@ export const usePresent = create<PresentStore>((set, get) => ({
   },
 
   currentTarget: () => {
-    const { staged, selection } = get();
+    const { staged, selection, stale } = get();
     if (!staged || !selection) return null;
+    if (stale && staged.source === "scripture") return null;
     const entry = staged.entries.find((e) => e.item.id === selection.itemId);
     if (!entry || !entry.slides.length) return null;
     return {

@@ -31,3 +31,11 @@ export function firstLine(d: SongData): string {
   }
   return "";
 }
+
+export function songSubtitle(d: SongData): string {
+  const parts = [d.authors.join(", ")];
+  if (d.contentType === "hymn") parts.push(d.hymnNumber ? `Hymn #${d.hymnNumber}${d.hymnal ? ` (${d.hymnal})` : ""}` : "Hymn");
+  const first = firstLine(d);
+  if (first) parts.push(first);
+  return parts.filter(Boolean).join(" · ");
+}
