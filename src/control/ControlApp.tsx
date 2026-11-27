@@ -1,6 +1,8 @@
 import * as React from "react";
 import { Toaster } from "sonner";
 import { api, errorMessage } from "@/lib/api";
+import { BRAND, MARK_LIT, MARK_PATHS, MARK_PATHS_COMPACT } from "@/lib/brand";
+import { cn } from "@/lib/utils";
 import { TooltipProvider } from "@/components/ui/overlay";
 import { usePresent, syncLogo } from "@/state/present";
 import { useService } from "@/state/service";
@@ -135,17 +137,25 @@ async function openLastService() {
   if (id) await svc.open(id);
 }
 
-export function Logo({ className }: { className?: string }) {
+/** The Altar Studio mark. `compact` uses the 16 px pixel-snapped geometry; `mono` paints it in currentColor. */
+export function Logo({ className, compact, mono }: { className?: string; compact?: boolean; mono?: boolean }) {
   return (
-    <svg viewBox="0 0 32 32" className={className} aria-hidden>
-      <defs>
-        <linearGradient id="altar-g" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#7da0ff" />
-          <stop offset="1" stopColor="#3159e6" />
-        </linearGradient>
-      </defs>
-      <rect x="1" y="1" width="30" height="30" rx="8" fill="url(#altar-g)" />
-      <path d="M14.5 6.5h3v6h5v3h-5v10h-3v-10h-5v-3h5z" fill="#fff" />
+    <svg viewBox="0 0 100 100" className={className} aria-hidden>
+      {(compact ? MARK_PATHS_COMPACT : MARK_PATHS).map((d, i) => (
+        <path key={i} d={d} fill={mono ? "currentColor" : i === MARK_LIT ? BRAND.blue : BRAND.paper} />
+      ))}
     </svg>
+  );
+}
+
+/** The "altar studio" wordmark, set in the display font; size it with a text-* class. */
+export function Wordmark({ className }: { className?: string }) {
+  return (
+    <span className={cn("font-display leading-none tracking-[-0.01em] whitespace-nowrap", className)}>
+      <span className="font-medium text-foreground">altar</span>{" "}
+      <span className="font-normal" style={{ color: BRAND.mutedOnDark }}>
+        studio
+      </span>
+    </span>
   );
 }
