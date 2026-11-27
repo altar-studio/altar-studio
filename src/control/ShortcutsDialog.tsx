@@ -17,7 +17,7 @@ export function ShortcutsDialog() {
             <Keyboard className="size-4" /> Keyboard shortcuts
           </DialogTitle>
           <DialogDescription>
-            Shortcuts work only in this window and never while you are typing in a field. Press Enter once to preview, then again within {interval} ms to go live.
+            Shortcuts work only in this window. While you are typing in a field, only F1, Escape, Ctrl+L, Ctrl+Tab and Ctrl/Cmd+Enter work. Press Enter once to preview, then again within {interval} ms to go live.
           </DialogDescription>
         </DialogHeader>
         <div className="overflow-hidden rounded-lg border border-hairline">

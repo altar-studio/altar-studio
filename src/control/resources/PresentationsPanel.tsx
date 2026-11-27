@@ -45,7 +45,7 @@ export function PresentationsPanel({ subtype }: { subtype: PresentationSubtype }
 
   const importDeck = async () => {
     if (!inTauri) return toast.error("PowerPoint import needs the desktop app");
-    const [path] = await pickFiles({ title: "Import PowerPoint", filters: [{ name: "PowerPoint", extensions: ["pptx", "ppt"] }] });
+    const [path] = await pickFiles({ title: "Import PowerPoint", filters: [{ name: "PowerPoint", extensions: ["pptx"] }] });
     if (!path) return;
     const t = toast.loading("Importing PowerPoint…");
     try {

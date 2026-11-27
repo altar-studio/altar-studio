@@ -57,7 +57,7 @@ On first run you choose a workspace folder (default: `Documents/Altar Studio`), 
 | Sections | **Tab / Shift+Tab** outside fields, **Ctrl+Tab** anywhere |
 | Help | **F1** |
 
-Scripture entry: `gen` + **Tab** → Genesis; `3: 4-5` stages verses 4 and 5. Tab/Space move between book, chapter, verse and end verse; incomplete or invalid references can never be previewed or sent live.
+Scripture entry: `gen` + **Tab** → Genesis; `3: 4-5` stages verses 4 and 5. Tab/Space move from book to chapter to verse, then back to the book; type `-` after a verse to add an end verse; incomplete or invalid references can never be previewed or sent live.
 
 ## Architecture
 
@@ -109,7 +109,7 @@ Amazing grace! how sweet the sound
 ---            (explicit slide break)
 ```
 
-**Service package (`.altar`)** — ZIP with `manifest.json` (schema, checksums), `service.json`, `resources.json`, `assets.json` and `assets/<sha256>.<ext>`. Feeds are exported as label + type only (no credentials or device IDs); restricted Bible text stays as a translation ID and reference.
+**Service package (`.altar`)** — ZIP with `manifest.json` (schema, checksums), `service.json`, `resources.json`, `assets.json` and `assets/<sha256>.<ext>`. Feeds are exported as label + type only (no credentials or device IDs); scripture items carry their full verse text, whatever the translation's licence.
 
 ## Status of first-release capabilities
 

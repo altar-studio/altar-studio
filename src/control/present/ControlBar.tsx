@@ -90,7 +90,7 @@ export function ControlBar() {
         active={overlaysHidden}
         onClick={() => void api.liveHideOverlays(!overlaysHidden)}
         label="Hide Overlays"
-        shortcut="H = hide all"
+        shortcut="H = remove all lower thirds"
         icon={overlaysHidden ? <EyeOff /> : <Layers />}
         activeClass="bg-warning text-black hover:bg-warning/90"
       />

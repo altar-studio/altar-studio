@@ -22,7 +22,7 @@ export const SHORTCUTS: { keys: string; action: string; scope: string }[] = [
   { keys: "C", action: "Clear Text", scope: "Outside text fields" },
   { keys: "R", action: "Return to content", scope: "Outside text fields" },
   { keys: "Shift+Space", action: "Stop Media", scope: "Outside text fields" },
-  { keys: "H", action: "Hide all overlays", scope: "Outside text fields" },
+  { keys: "H", action: "Remove all lower thirds", scope: "Outside text fields" },
   { keys: "Ctrl+Z / Ctrl+Y", action: "Undo / redo schedule edits", scope: "Outside text fields" },
   { keys: "Escape", action: "Cancel pending gesture / close popup", scope: "Control window" },
   { keys: "F1", action: "Shortcut help", scope: "Control window" },
