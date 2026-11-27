@@ -436,7 +436,7 @@ function About() {
           <div className="font-display text-2xl font-semibold">Altar Studio</div>
           <div className="text-sm text-muted-foreground">by Milton Black</div>
         </div>
-        <div className="text-xs text-muted-foreground">Version {info?.version ?? "0.2.0"} · Free and open source (MIT licence proposed)</div>
+        <div className="text-xs text-muted-foreground">Version {info?.version ?? "0.2.1"} · Free and open source (MIT licence proposed)</div>
         <p className="max-w-md text-sm text-muted-foreground">
           Prepare and present church services — scripture, songs, hymns, prayers, sermons, media, cameras and breakers — offline, with no account or subscription.
         </p>
