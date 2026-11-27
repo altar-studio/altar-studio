@@ -37,6 +37,10 @@ interface UIStore {
   outputsOpen: boolean;
   importDocOpen: boolean;
   searchFocusNonce: number;
+  /** Live item slides / stage display section open. When it is closed, Main View sends a
+   *  slide Live on one click or one Enter instead of click-to-stage and Enter twice. */
+  liveDetailsOpen: boolean;
+  setLiveDetailsOpen: (v: boolean) => void;
   setPage: (p: Page) => void;
   setSection: (s: SectionId) => void;
   cycleSection: (dir: 1 | -1, hidden: string[]) => void;
@@ -55,6 +59,8 @@ export const useUI = create<UIStore>((set, get) => ({
   outputsOpen: false,
   importDocOpen: false,
   searchFocusNonce: 0,
+  liveDetailsOpen: true,
+  setLiveDetailsOpen: (liveDetailsOpen) => set({ liveDetailsOpen }),
   setPage: (page) => set({ page }),
   setSection: (section) =>
     set((s) => ({

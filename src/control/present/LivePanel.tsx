@@ -7,6 +7,8 @@ import {
   Eye,
   Layers,
   MessageSquareText,
+  PanelBottomClose,
+  PanelBottomOpen,
   Pause,
   Play,
   RotateCcw,
@@ -18,7 +20,9 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import { type Layout, usePanelRef } from "react-resizable-panels";
 import { Button } from "@/components/ui/button";
+import { ResizableGroup, ResizableHandle, ResizablePanel } from "@/components/ui/resizable";
 import { Input } from "@/components/ui/input";
 import { Badge, ScrollArea, Slider } from "@/components/ui/misc";
 import { Popover, PopoverContent, PopoverTrigger, Tip } from "@/components/ui/overlay";
@@ -29,6 +33,7 @@ import { SceneView } from "@/render/SceneView";
 import { SlideView } from "@/render/SlideRenderer";
 import { canvasFor } from "@/render/layout";
 import { usePresent } from "@/state/present";
+import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
 
 export function LivePanel() {
@@ -36,75 +41,134 @@ export function LivePanel() {
   const ack = usePresent((s) => s.ack);
   const aspect = useWorkspace((s) => s.settings.aspect);
   const canvas = canvasFor(aspect);
+  const ratio = canvas.w / canvas.h;
   const frame = React.useMemo(() => (live ? frameFromState(live) : null), [live]);
   const preview = live?.preview;
   const previewSlide = preview?.slides[preview.index];
+  const details = usePanelRef();
+  const detailsOpen = useUI((s) => s.liveDetailsOpen);
+  const setDetailsOpen = useUI((s) => s.setLiveDetailsOpen);
+  const defaultLayout = React.useMemo(loadLiveLayout, []);
+  const detailsLabel = detailsOpen ? "Hide live item slides and stage display" : "Show live item slides and stage display";
+
+  const toggleDetails = () => {
+    const p = details.current;
+    if (!p) return;
+    if (p.isCollapsed()) p.expand();
+    else p.collapse();
+  };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-1.5">
+    <ResizableGroup orientation="vertical" id="live-column" defaultLayout={defaultLayout} onLayoutChanged={saveLiveLayout}>
       {/* Preview */}
-      <section className="flex flex-col overflow-hidden rounded-xl border border-hairline bg-panel" aria-label="Preview">
-        <MonitorHeader kind="preview" title={preview?.title} detail={previewSlide ? `${previewSlide.label} · ${preview!.index + 1}/${preview!.slides.length}` : undefined} />
-        <div className="relative bg-black">
-          {previewSlide ? (
-            <SlideView slide={previewSlide} mode="preview" className="aspect-video w-full" showOverflow />
-          ) : (
-            <div className="flex aspect-video w-full items-center justify-center text-xs text-white/40">Press Enter to preview the staged slide</div>
-          )}
-        </div>
-        <div className="flex items-center gap-1.5 p-1.5">
-          <Button
-            variant="live"
-            className="h-9 flex-1 text-[13px]"
-            disabled={!previewSlide?.ready}
-            data-enter-gesture="true"
-            onClick={() => preview && void usePresent.getState().goLive(preview)}
-          >
-            <Send /> GO LIVE
-          </Button>
-          <Tip label="Preview staged slide" shortcut="Enter">
-            <Button variant="secondary" size="icon" onClick={() => void usePresent.getState().sendPreview()} aria-label="Preview staged slide">
-              <Eye />
+      <ResizablePanel id="preview" minSize={150}>
+        <section className="flex h-full flex-col overflow-hidden rounded-xl border border-hairline bg-panel" aria-label="Preview">
+          <MonitorHeader kind="preview" title={preview?.title} detail={previewSlide ? `${previewSlide.label} · ${preview!.index + 1}/${preview!.slides.length}` : undefined} />
+          <Monitor ratio={ratio}>
+            {previewSlide ? (
+              <SlideView slide={previewSlide} mode="preview" className="h-full w-full" showOverflow />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center p-2 text-center text-xs text-white/40">Press Enter to preview the staged slide</div>
+            )}
+          </Monitor>
+          <div className="flex shrink-0 items-center gap-1.5 p-1.5">
+            <Button
+              variant="live"
+              className="h-9 flex-1 text-[13px]"
+              disabled={!previewSlide?.ready}
+              data-enter-gesture="true"
+              onClick={() => preview && void usePresent.getState().goLive(preview)}
+            >
+              <Send /> GO LIVE
             </Button>
-          </Tip>
-        </div>
-      </section>
+            <Tip label="Preview staged slide" shortcut="Enter">
+              <Button variant="secondary" size="icon" onClick={() => void usePresent.getState().sendPreview()} aria-label="Preview staged slide">
+                <Eye />
+              </Button>
+            </Tip>
+          </div>
+        </section>
+      </ResizablePanel>
+      <ResizableHandle aria-label="Resize Preview and Live" />
 
       {/* Live */}
-      <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-live/40 bg-panel" aria-label="Live output">
-        <MonitorHeader
-          kind="live"
-          title={frame?.transition ? `Transition → ${frame.transition.queuedTitle}` : (live?.live?.title ?? undefined)}
-          detail={live?.live ? `${live.live.slides[live.live.index]?.label ?? ""} · ${live.live.index + 1}/${live.live.slides.length}` : undefined}
-          mode={live?.mode}
-          clearText={live?.clearText}
-        />
-        <div className="relative bg-black">
-          {frame && <SceneView frame={frame} mode="live" canvas={canvas} className="aspect-video w-full" />}
-          {ack && Date.now() - ack.at < 1800 && <AckToast key={ack.at} ack={ack} />}
-        </div>
-        <TransitionBar />
-        <div className="flex items-center gap-1 border-b border-hairline p-1.5">
-          <Tip label="Previous live slide" shortcut="PageUp">
-            <Button variant="secondary" size="sm" className="flex-1" onClick={() => void usePresent.getState().liveStep(-1)} disabled={!live?.live}>
-              <ChevronLeft /> Prev
-            </Button>
-          </Tip>
-          <Tip label="Next live slide" shortcut="PageDown">
-            <Button variant="secondary" size="sm" className="flex-1" onClick={() => void usePresent.getState().liveStep(1)} disabled={!live?.live}>
-              Next <ChevronRight />
-            </Button>
-          </Tip>
-        </div>
-        <ScrollArea className="min-h-0 flex-1">
-          <LiveStrip />
-          <MediaTransport />
-          <OverlayStackPanel />
-          <StagePanel />
-        </ScrollArea>
-      </section>
+      <ResizablePanel id="live" minSize={170}>
+        <section className="flex h-full flex-col overflow-hidden rounded-xl border border-live/40 bg-panel" aria-label="Live output">
+          <MonitorHeader
+            kind="live"
+            title={frame?.transition ? `Transition → ${frame.transition.queuedTitle}` : (live?.live?.title ?? undefined)}
+            detail={live?.live ? `${live.live.slides[live.live.index]?.label ?? ""} · ${live.live.index + 1}/${live.live.slides.length}` : undefined}
+            mode={live?.mode}
+            clearText={live?.clearText}
+          />
+          <Monitor ratio={ratio}>
+            {frame && <SceneView frame={frame} mode="live" canvas={canvas} className="h-full w-full" />}
+            {ack && Date.now() - ack.at < 1800 && <AckToast key={ack.at} ack={ack} />}
+          </Monitor>
+          <TransitionBar />
+          <div className="flex shrink-0 items-center gap-1 p-1.5">
+            <Tip label="Previous live slide" shortcut="PageUp">
+              <Button variant="secondary" size="sm" className="flex-1" onClick={() => void usePresent.getState().liveStep(-1)} disabled={!live?.live}>
+                <ChevronLeft /> Prev
+              </Button>
+            </Tip>
+            <Tip label="Next live slide" shortcut="PageDown">
+              <Button variant="secondary" size="sm" className="flex-1" onClick={() => void usePresent.getState().liveStep(1)} disabled={!live?.live}>
+                Next <ChevronRight />
+              </Button>
+            </Tip>
+            <Tip label={detailsLabel}>
+              <Button variant={detailsOpen ? "ghost" : "secondary"} size="icon-sm" onClick={toggleDetails} aria-label={detailsLabel} aria-expanded={detailsOpen}>
+                {detailsOpen ? <PanelBottomClose /> : <PanelBottomOpen />}
+              </Button>
+            </Tip>
+          </div>
+        </section>
+      </ResizablePanel>
+      <ResizableHandle aria-label="Resize live item slides and stage display" />
+
+      {/* Live item slides, media, lower thirds and stage display */}
+      <ResizablePanel id="details" panelRef={details} collapsible collapsedSize={0} minSize={90} onResize={(size) => setDetailsOpen(size.inPixels > 0)}>
+        <section className="flex h-full flex-col overflow-hidden rounded-xl border border-hairline bg-panel" aria-label="Live item slides and stage display">
+          <ScrollArea className="min-h-0 flex-1">
+            <LiveStrip />
+            <MediaTransport />
+            <OverlayStackPanel />
+            <StagePanel />
+          </ScrollArea>
+        </section>
+      </ResizablePanel>
+    </ResizableGroup>
+  );
+}
+
+/** Black monitor area that keeps the output's shape while its panel is resized. */
+function Monitor({ ratio, children }: { ratio: number; children: React.ReactNode }) {
+  return (
+    <div className="flex min-h-0 flex-1 items-center justify-center bg-panel-sunken" style={{ containerType: "size" }}>
+      <div className="relative overflow-hidden bg-black" style={{ width: `min(100cqw, calc(100cqh * ${ratio}))`, aspectRatio: String(ratio) }}>
+        {children}
+      </div>
     </div>
   );
+}
+
+/** Heights of Preview, Live and the details below, remembered on this computer. */
+function loadLiveLayout(): Layout {
+  try {
+    const v = JSON.parse(localStorage.getItem("live.layout") ?? "null") as Layout | null;
+    if (v && typeof v.preview === "number" && typeof v.live === "number" && typeof v.details === "number") return v;
+  } catch {
+    /* fall through to the default */
+  }
+  return { preview: 34, live: 40, details: 26 };
+}
+function saveLiveLayout(layout: Layout) {
+  try {
+    localStorage.setItem("live.layout", JSON.stringify(layout));
+  } catch {
+    /* storage unavailable: keep the default next time */
+  }
 }
 
 function MonitorHeader({

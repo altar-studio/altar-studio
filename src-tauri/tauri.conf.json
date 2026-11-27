@@ -21,7 +21,7 @@
         "minHeight": 720,
         "center": true,
         "backgroundColor": "#191A22",
-        "dragDropEnabled": true
+        "dragDropEnabled": false
       }
     ],
     "security": {

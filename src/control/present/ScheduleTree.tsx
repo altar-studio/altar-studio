@@ -325,8 +325,9 @@ export function ScheduleTree() {
     });
   };
 
-  const liveItemId = live?.live?.itemId;
-  const previewItemId = live?.preview?.itemId;
+  // The item behind the slide on screen: inside a media group shown as one item, the picture itself.
+  const liveItemId = live?.live?.slides[live.live.index]?.itemId ?? live?.live?.itemId;
+  const previewItemId = live?.preview?.slides[live.preview.index]?.itemId ?? live?.preview?.itemId;
 
   return (
     <PanelShell
@@ -460,7 +461,7 @@ function Row({
   const style = { transform: CSS.Translate.toString(transform), transition };
   const n = row.node;
   const isGroup = n.type === "group";
-  const childLive = isGroup && (n as ScheduleGroup).children.some((c) => c.id === liveItemId);
+  const childLive = isGroup && (n.id === liveItemId || (n as ScheduleGroup).children.some((c) => c.id === liveItemId));
   const isLive = !isGroup && n.id === liveItemId;
   const isPreview = !isGroup && n.id === previewItemId;
   const Icon = isGroup ? ListTree : KIND_ICON[(n as ScheduleItem).kind];

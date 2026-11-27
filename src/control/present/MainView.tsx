@@ -20,6 +20,7 @@ import { KIND_ICON } from "./ScheduleTree";
 
 export function MainView() {
   const staged = usePresent((s) => s.staged);
+  const quickLive = !useUI((s) => s.liveDetailsOpen);
   const selection = usePresent((s) => s.selection);
   const previousStaged = usePresent((s) => s.previousStaged);
   const live = usePresent((s) => s.live);
@@ -130,13 +131,13 @@ export function MainView() {
                     <AlertTriangle className="size-3.5" /> {targetSlide.notReadyReason}
                   </span>
                 )}
-                {armed && <span className="animate-pulse text-[11px] font-semibold text-preview">Enter again to go live</span>}
+                {armed && !quickLive && <span className="animate-pulse text-[11px] font-semibold text-preview">Enter again to go live</span>}
                 <div className="ml-auto flex items-center gap-1.5">
                   <Button size="sm" variant="secondary" onClick={() => void usePresent.getState().sendPreview()} disabled={!targetSlide.ready}>
-                    <Eye /> Preview <kbd className="ml-1 font-mono text-[10px] opacity-60">Enter</kbd>
+                    <Eye /> Preview {!quickLive && <kbd className="ml-1 font-mono text-[10px] opacity-60">Enter</kbd>}
                   </Button>
                   <Button size="sm" variant="live" onClick={() => void usePresent.getState().goLive()} disabled={!targetSlide.ready}>
-                    <Send /> Go Live <kbd className="ml-1 font-mono text-[10px] opacity-70">Ctrl+Enter</kbd>
+                    <Send /> Go Live <kbd className="ml-1 font-mono text-[10px] opacity-70">{quickLive ? "Click / Enter" : "Ctrl+Enter"}</kbd>
                   </Button>
                 </div>
               </>
@@ -218,12 +219,18 @@ function Thumb({
   isPreview: boolean;
   onSelect: () => void;
 }) {
+  // With the live item slides closed, Main View works as the live slide list: one click goes Live.
+  const quickLive = !useUI((s) => s.liveDetailsOpen);
   return (
     <button
       data-slide={`${slide.itemId}:${index}`}
       data-enter-gesture="true"
-      onClick={onSelect}
+      onClick={() => {
+        onSelect();
+        if (quickLive) void usePresent.getState().goLive();
+      }}
       onDoubleClick={() => {
+        if (quickLive) return; // the single click already sent it Live
         // Double-click sends this slide Live (the first click already selected it).
         onSelect();
         void usePresent.getState().goLive();

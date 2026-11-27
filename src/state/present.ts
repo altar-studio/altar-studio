@@ -16,6 +16,8 @@ export interface StagedEntry {
   slides: RenderSlide[];
   renderable: boolean;
   revision: number;
+  /** Items shown together as one entry (a group of media); `item` then stands for the group. */
+  members?: ScheduleItem[];
 }
 
 export interface Staged {
@@ -96,6 +98,29 @@ function stagedEntry(item: ScheduleItem, groupId: string | null): StagedEntry {
   };
 }
 
+/** A group made only of media plays as one item, so all of its pictures and videos show
+ *  together in Main View and in the live item slides. */
+export function isMediaGroup(g: ScheduleGroup): boolean {
+  return g.children.length > 1 && g.children.every((c) => c.kind === "media");
+}
+
+function mergedMediaEntry(g: ScheduleGroup): StagedEntry {
+  const parts = g.children.map((c) => stagedEntry(c, g.id));
+  return {
+    item: { type: "item", id: g.id, kind: "media", title: g.name, snapshot: null, fx: g.fx, transition: g.transition },
+    groupId: g.id,
+    // Label each picture with its own name ("image4") rather than "Image".
+    slides: parts.flatMap((p) => p.slides.map((sl) => ({ ...sl, label: p.item.title }))),
+    renderable: true,
+    revision: contentHash(parts.map((p) => p.revision)),
+    members: g.children,
+  };
+}
+
+function groupEntries(g: ScheduleGroup): StagedEntry[] {
+  return isMediaGroup(g) ? [mergedMediaEntry(g)] : g.children.map((c) => stagedEntry(c, g.id));
+}
+
 let enterDownAt = 0;
 let enterHeld = false;
 let suppressUntil = 0;
@@ -161,7 +186,7 @@ export const usePresent = create<PresentStore>((set, get) => ({
     let staged: Staged;
     if (f.node.type === "group") {
       const g = f.node as ScheduleGroup;
-      staged = { source: "group", nodeId, title: g.name, entries: g.children.map((c) => stagedEntry(c, g.id)) };
+      staged = { source: "group", nodeId, title: g.name, entries: groupEntries(g) };
     } else {
       staged = { source: "item", nodeId, title: f.node.title, entries: [stagedEntry(f.node, f.parent?.id ?? null)] };
     }
@@ -197,11 +222,9 @@ export const usePresent = create<PresentStore>((set, get) => ({
         return;
       }
       entries =
-        f.node.type === "group"
-          ? f.node.children.map((c) => stagedEntry(c, f.node.id))
-          : [stagedEntry(f.node, f.parent?.id ?? null)];
+        f.node.type === "group" ? groupEntries(f.node) : [stagedEntry(f.node, f.parent?.id ?? null)];
     } else {
-      entries = st.entries.map((e) => stagedEntry(e.item, e.groupId));
+      entries = st.entries.map((e) => (e.members ? e : stagedEntry(e.item, e.groupId)));
     }
     const sel = get().selection;
     const entry = sel && entries.find((e) => e.item.id === sel.itemId);
@@ -414,6 +437,11 @@ function resolveFx(target: LiveTarget): FxSettings {
   const ws = useWorkspace.getState();
   const svc = useService.getState().current;
   const entry = svc ? flattenItems(svc.data.items).find((f) => f.item.id === target.itemId) : undefined;
+  if (!entry && svc) {
+    // A media group live as one item: each picture changes with the group's transition.
+    const g = svc.data.items.find((n): n is ScheduleGroup => n.type === "group" && n.id === target.itemId);
+    if (g) return { ...(g.fx ?? ws.settings.itemTransition ?? { type: "cut", durationMs: 0 }), betweenSlides: true };
+  }
   return entry?.item.fx ?? entry?.group?.fx ?? ws.settings.itemTransition ?? { type: "cut", durationMs: 0 };
 }
 
@@ -429,7 +457,9 @@ function resolveTransition(target: LiveTarget, live: LiveState | null): { slide:
     const flat = flattenItems(svc.data.items);
     const entry = flat.find((f) => f.item.id === target.itemId);
     const liveEntry = flat.find((f) => f.item.id === liveItemId);
-    if (entry?.item.transition?.enabled) assignment = entry.item.transition;
+    const mediaGroup = entry ? undefined : svc.data.items.find((n): n is ScheduleGroup => n.type === "group" && n.id === target.itemId);
+    if (mediaGroup?.transition?.enabled && liveEntry?.group?.id !== mediaGroup.id) assignment = mediaGroup.transition;
+    else if (entry?.item.transition?.enabled) assignment = entry.item.transition;
     else if (entry?.group?.transition?.enabled && liveEntry?.group?.id !== entry.group.id) assignment = entry.group.transition;
     else if (ws.settings.sectionBoundaryTransitions && live?.live && (live.live.sectionId ?? live.live.itemId) !== target.sectionId)
       assignment = { breakerId: ws.settings.church.transitionBreakerId };

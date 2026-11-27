@@ -13,6 +13,7 @@ export const SHORTCUTS: { keys: string; action: string; scope: string }[] = [
   { keys: "Tab or Space", action: "Accept or advance reference part", scope: "Scripture reference field" },
   { keys: "Enter", action: "Send selected target to Preview", scope: "Main View, schedule, scripture entry" },
   { keys: "Enter Enter", action: "Send the same ready target Live", scope: "Within the double-tap interval" },
+  { keys: "Click or Enter", action: "Send a slide Live in one step", scope: "Main View, while the live item slides are hidden" },
   { keys: "Ctrl/Cmd+Enter", action: "Go Live immediately", scope: "Valid ready target" },
   { keys: "Ctrl+L", action: "Show the held logo breaker", scope: "Anywhere, including scripture entry" },
   { keys: "PageDown / PageUp", action: "Next / previous live slide", scope: "Operator context" },
@@ -91,7 +92,13 @@ export function installKeyboard() {
       // Buttons keep their native Enter activation.
       if (target instanceof HTMLButtonElement && !target.dataset.enterGesture) return;
       e.preventDefault();
-      const ctx = (target instanceof HTMLElement && target.closest("[data-gesture-context]")?.getAttribute("data-gesture-context")) || "main";
+      const ctxEl = target instanceof HTMLElement ? target.closest("[data-gesture-context]") : null;
+      const ctx = ctxEl?.getAttribute("data-gesture-context") || "main";
+      // With the live item slides closed, one Enter in Main View goes Live straight away.
+      if (ctxEl && ctx === "main" && !ui.liveDetailsOpen && !e.repeat) {
+        void present.goLive();
+        return;
+      }
       void present.enterGesture(e, ctx);
       return;
     }
