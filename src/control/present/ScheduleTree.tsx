@@ -525,7 +525,7 @@ function Row({
           <span
             className={cn(
               "flex size-6 shrink-0 items-center justify-center rounded-md",
-              isGroup ? "bg-primary/15 text-[#8fadff]" : "bg-panel-sunken text-muted-foreground",
+              isGroup ? "bg-primary/15 text-brand" : "bg-panel-sunken text-muted-foreground",
             )}
           >
             <Icon className="size-3.5" />
@@ -569,7 +569,7 @@ function Row({
             </div>
           )}
           <div className="flex shrink-0 items-center gap-1">
-            {transitionOn && <Timer className="size-3.5 text-[#8fadff]" aria-label="Timed transition" />}
+            {transitionOn && <Timer className="size-3.5 text-brand" aria-label="Timed transition" />}
             <Readiness node={n} />
             {isPreview && <Badge variant="preview">Prev</Badge>}
             {(isLive || childLive) && <Badge variant="live">Live</Badge>}

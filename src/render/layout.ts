@@ -9,6 +9,8 @@ import type {
   DeckData,
   EditableSlide,
   FeedData,
+  FontChoice,
+  FontStyle,
   LowerThirdBand,
   PresentationLayout,
   SlideObject,
@@ -38,6 +40,8 @@ export interface LayoutContext {
   feed: (id?: string) => FeedData | undefined;
   minFontSize: number;
   breaker: (id?: string) => { title: string; data: BreakerData } | undefined;
+  /** App-wide slide fonts per content type (Settings → Appearance). */
+  fonts?: { song?: FontChoice; scripture?: FontChoice; presentation?: FontChoice };
 }
 
 /* ---------------- Text measurement ---------------- */
@@ -146,7 +150,25 @@ function backgroundReady(bg: ResolvedBackground): string | null {
 /* ---------------- Theme resolution ---------------- */
 
 function themeFor(kind: "song" | "scripture" | "presentation", themeId: string | undefined, lc: LayoutContext): ThemeData {
-  return lc.theme(themeId) ?? lc.theme(lc.defaults[kind]) ?? defaultTheme(kind);
+  return withFont(lc.theme(themeId) ?? lc.theme(lc.defaults[kind]) ?? defaultTheme(kind), lc.fonts?.[kind]);
+}
+
+/** Only the fields that are set, so an unset choice keeps the theme's value. */
+function fontPatch(f: FontStyle | undefined): Partial<TextStyle> {
+  if (!f) return {};
+  const out: Partial<TextStyle> = {};
+  if (f.fontFamily) out.fontFamily = f.fontFamily;
+  if (f.fontWeight) out.fontWeight = f.fontWeight;
+  if (f.italic !== undefined) out.italic = f.italic;
+  if (f.uppercase !== undefined) out.uppercase = f.uppercase;
+  if (f.letterSpacing !== undefined) out.letterSpacing = f.letterSpacing;
+  return out;
+}
+
+/** A theme with font choices laid over its body text and heading. */
+export function withFont(theme: ThemeData, font: FontChoice | undefined): ThemeData {
+  if (!font || (!font.text && !font.heading)) return theme;
+  return { ...theme, text: { ...theme.text, ...fontPatch(font.text) }, heading: { ...theme.heading, ...fontPatch(font.heading) } };
 }
 
 function marginsBox(m: Margins, canvas: { w: number; h: number }, area?: { x: number; y: number; w: number; h: number }) {
@@ -433,7 +455,7 @@ function layoutLowerThird(s: RenderSlide, es: EditableSlide, theme: ThemeData, b
 }
 
 function presentationSlides(item: ScheduleItem, pres: PresentationData, lc: LayoutContext): RenderSlide[] {
-  const theme = themeFor("presentation", item.themeId ?? pres.themeId, lc);
+  const theme = withFont(themeFor("presentation", item.themeId ?? pres.themeId, lc), pres.font);
   const pl = pres.layout;
   return pres.slides.map((es: EditableSlide, i) => {
     const bg = resolveBackground(es.background ?? item.background ?? pres.background ?? theme.background, lc);

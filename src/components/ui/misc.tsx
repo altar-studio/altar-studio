@@ -31,11 +31,11 @@ export const badgeVariants = cva(
   {
     variants: {
       variant: {
-        default: "border-transparent bg-primary/15 text-[#8fadff]",
+        default: "border-transparent bg-primary/15 text-brand",
         secondary: "border-transparent bg-secondary text-muted-foreground",
         live: "border-transparent bg-live text-white",
         preview: "border-transparent bg-preview text-black",
-        destructive: "border-transparent bg-destructive/15 text-[#ff9b9b]",
+        destructive: "border-transparent bg-destructive/15 text-danger-soft",
         warning: "border-transparent bg-warning/15 text-warning",
         success: "border-transparent bg-success/15 text-success",
         outline: "text-muted-foreground border-hairline-strong",
@@ -177,7 +177,7 @@ function ScrollBar({ className, orientation = "vertical", ...props }: React.Comp
       )}
       {...props}
     >
-      <ScrollAreaPrimitive.ScrollAreaThumb className="relative flex-1 rounded-full bg-[#3f4354] hover:bg-[#525769]" />
+      <ScrollAreaPrimitive.ScrollAreaThumb className="relative flex-1 rounded-full bg-scroll-thumb hover:bg-scroll-thumb-hover" />
     </ScrollAreaPrimitive.ScrollAreaScrollbar>
   );
 }

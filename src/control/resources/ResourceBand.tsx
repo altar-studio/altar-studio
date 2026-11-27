@@ -56,7 +56,7 @@ export function ResourceBand() {
                 active ? "bg-panel-raised text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
               )}
             >
-              <Icon className={cn("size-3.5", active && "text-[#8fadff]")} />
+              <Icon className={cn("size-3.5", active && "text-brand")} />
               {t.label}
             </button>
           );

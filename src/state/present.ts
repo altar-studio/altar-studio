@@ -3,10 +3,11 @@
 import { create } from "zustand";
 import { toast } from "sonner";
 import { api, errorMessage, listen } from "@/lib/api";
-import { contentHash, findNode, flattenItems } from "@/lib/items";
-import type { FxSettings, LiveState, LiveTarget, RenderSlide, ScheduleGroup, ScheduleItem, ScheduleNode } from "@/lib/types";
+import { contentHash, findNode, flattenItems, mergeScriptureSnapshots } from "@/lib/items";
+import type { FxSettings, LiveState, LiveTarget, RenderSlide, ScheduleGroup, ScheduleItem, ScheduleNode, ScriptureSnapshot } from "@/lib/types";
 import { uid } from "@/lib/utils";
 import { breakerSlide, buildItemSlides, isRenderable } from "@/render/layout";
+import { useScriptureHistory } from "./scriptureHistory";
 import { useService } from "./service";
 import { useWorkspace } from "./workspace";
 
@@ -87,8 +88,13 @@ interface PresentStore {
   flash: (message: string, kind: "preview" | "live" | "error") => void;
 }
 
+/** Scripture shown in Main View or sent Live, by item ID, so a Go Live can be logged in the
+ *  scripture history with its passage. */
+const scriptureById = new Map<string, ScriptureSnapshot>();
+
 function stagedEntry(item: ScheduleItem, groupId: string | null): StagedEntry {
   const lc = useWorkspace.getState().layout();
+  if (item.kind === "scripture" && item.snapshot) scriptureById.set(item.id, item.snapshot as ScriptureSnapshot);
   return {
     item,
     groupId,
@@ -98,19 +104,38 @@ function stagedEntry(item: ScheduleItem, groupId: string | null): StagedEntry {
   };
 }
 
-/** A group made only of media plays as one item, so all of its pictures and videos show
- *  together in Main View and in the live item slides. */
-export function isMediaGroup(g: ScheduleGroup): boolean {
-  return g.children.length > 1 && g.children.every((c) => c.kind === "media");
+/** A group made only of media, or only of scripture (a dragged verse range), plays as one item:
+ *  all of its pictures or verses show together in Main View and in the live item slides. */
+export function mergedGroupKind(g: ScheduleGroup): "media" | "scripture" | null {
+  if (g.children.length < 2) return null;
+  if (g.children.every((c) => c.kind === "media")) return "media";
+  if (g.children.every((c) => c.kind === "scripture")) return "scripture";
+  return null;
 }
 
-function mergedMediaEntry(g: ScheduleGroup): StagedEntry {
+export const isMergedGroup = (g: ScheduleGroup) => mergedGroupKind(g) !== null;
+
+function mergedEntry(g: ScheduleGroup, kind: "media" | "scripture"): StagedEntry {
   const parts = g.children.map((c) => stagedEntry(c, g.id));
+  const first = g.children[0];
+  const passage = kind === "scripture" ? mergeScriptureSnapshots(g.children.map((c) => c.snapshot as ScriptureSnapshot)) : null;
+  if (passage) scriptureById.set(g.id, passage);
   return {
-    item: { type: "item", id: g.id, kind: "media", title: g.name, snapshot: null, fx: g.fx, transition: g.transition },
+    item: {
+      type: "item",
+      id: g.id,
+      kind,
+      title: g.name,
+      snapshot: passage,
+      fx: g.fx,
+      transition: g.transition,
+      // Verses share the camera layout and theme of the first verse (the layout selector sets all).
+      layout: kind === "scripture" ? first.layout : undefined,
+      themeId: kind === "scripture" ? first.themeId : undefined,
+    },
     groupId: g.id,
-    // Label each picture with its own name ("image4") rather than "Image".
-    slides: parts.flatMap((p) => p.slides.map((sl) => ({ ...sl, label: p.item.title }))),
+    // Label each picture with its own name ("image4") rather than "Image"; verses keep "23:1".
+    slides: parts.flatMap((p) => (kind === "media" ? p.slides.map((sl) => ({ ...sl, label: p.item.title })) : p.slides)),
     renderable: true,
     revision: contentHash(parts.map((p) => p.revision)),
     members: g.children,
@@ -118,7 +143,8 @@ function mergedMediaEntry(g: ScheduleGroup): StagedEntry {
 }
 
 function groupEntries(g: ScheduleGroup): StagedEntry[] {
-  return isMediaGroup(g) ? [mergedMediaEntry(g)] : g.children.map((c) => stagedEntry(c, g.id));
+  const kind = mergedGroupKind(g);
+  return kind ? [mergedEntry(g, kind)] : g.children.map((c) => stagedEntry(c, g.id));
 }
 
 let enterDownAt = 0;
@@ -184,9 +210,17 @@ export const usePresent = create<PresentStore>((set, get) => ({
     const f = findNode(svc.data.items, nodeId);
     if (!f) return;
     let staged: Staged;
+    let selection: Selection | null = null;
     if (f.node.type === "group") {
       const g = f.node as ScheduleGroup;
       staged = { source: "group", nodeId, title: g.name, entries: groupEntries(g) };
+    } else if (f.parent && isMergedGroup(f.parent)) {
+      // A verse or picture of a group shown as one item opens the whole group at that slide.
+      const g = f.parent;
+      staged = { source: "group", nodeId: g.id, title: g.name, entries: groupEntries(g) };
+      const entry = staged.entries[0];
+      const at = entry.slides.findIndex((sl) => sl.itemId === f.node.id);
+      if (at >= 0) selection = { itemId: entry.item.id, index: at };
     } else {
       staged = { source: "item", nodeId, title: f.node.title, entries: [stagedEntry(f.node, f.parent?.id ?? null)] };
     }
@@ -197,7 +231,7 @@ export const usePresent = create<PresentStore>((set, get) => ({
     set({
       staged,
       previousStaged: prev?.source === "group" && staged.source !== "group" ? prev : get().previousStaged,
-      selection: first ? { itemId: first.item.id, index: 0 } : null,
+      selection: selection ?? (first ? { itemId: first.item.id, index: 0 } : null),
     });
   },
 
@@ -318,6 +352,10 @@ export const usePresent = create<PresentStore>((set, get) => ({
     try {
       await api.liveGo(uid(), pinned, transition);
       recordHistory(t, opts?.historyIndex);
+      if (t.kind === "scripture") {
+        const passage = scriptureById.get(t.itemId);
+        if (passage) void useScriptureHistory.getState().record(passage);
+      }
       // Keep Preview in step with what was committed.
       void api.livePreview(pinned).catch(() => {});
       get().flash(transition ? `Live after ${transition.durationMs} ms transition` : "Live", "live");
@@ -438,9 +476,13 @@ function resolveFx(target: LiveTarget): FxSettings {
   const svc = useService.getState().current;
   const entry = svc ? flattenItems(svc.data.items).find((f) => f.item.id === target.itemId) : undefined;
   if (!entry && svc) {
-    // A media group live as one item: each picture changes with the group's transition.
+    // A media or scripture group live as one item.
     const g = svc.data.items.find((n): n is ScheduleGroup => n.type === "group" && n.id === target.itemId);
-    if (g) return { ...(g.fx ?? ws.settings.itemTransition ?? { type: "cut", durationMs: 0 }), betweenSlides: true };
+    if (g) {
+      const fx = g.fx ?? ws.settings.itemTransition ?? { type: "cut", durationMs: 0 };
+      // Pictures change with the group's effect; verses step like any multi-verse passage.
+      return target.kind === "media" ? { ...fx, betweenSlides: true } : fx;
+    }
   }
   return entry?.item.fx ?? entry?.group?.fx ?? ws.settings.itemTransition ?? { type: "cut", durationMs: 0 };
 }

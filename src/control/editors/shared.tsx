@@ -8,7 +8,7 @@ import { Field, Label, ScrollArea, Slider, Switch } from "@/components/ui/misc";
 import { SimpleSelect } from "@/components/ui/menu";
 import { assetUrl } from "@/lib/api";
 import { frameFromState } from "@/lib/frame";
-import type { Asset, BackgroundRef, HAlign, TextStyle, VAlign } from "@/lib/types";
+import type { Asset, BackgroundRef, FontChoice, FontStyle, HAlign, TextStyle, VAlign } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { AUDIENCE_FONTS } from "@/render/defaults";
 import { canvasFor } from "@/render/layout";
@@ -317,7 +317,7 @@ export function TextStyleControls({ value, onChange, compact }: { value: TextSty
     <div className="flex flex-col gap-3">
       <div className="grid grid-cols-[1fr_84px] gap-2">
         <Field label="Font">
-          <SimpleSelect size="sm" value={value.fontFamily} onChange={(v) => set({ fontFamily: v })} options={AUDIENCE_FONTS.map((f) => ({ value: f, label: <span style={{ fontFamily: `"${f}"` }}>{f.replace(" Variable", "")}</span> }))} />
+          <SimpleSelect size="sm" value={value.fontFamily} onChange={(v) => set({ fontFamily: v })} options={fontOptions()} />
         </Field>
         <Field label="Size">
           <Input type="number" min={12} max={300} value={value.fontSize} onChange={(e) => set({ fontSize: Number(e.target.value) || value.fontSize })} className="h-7" />
@@ -325,7 +325,7 @@ export function TextStyleControls({ value, onChange, compact }: { value: TextSty
       </div>
       <div className="grid grid-cols-[1fr_1fr] gap-2">
         <Field label="Weight">
-          <SimpleSelect size="sm" value={String(value.fontWeight)} onChange={(v) => set({ fontWeight: Number(v) })} options={[300, 400, 500, 600, 700, 800].map((w) => ({ value: String(w), label: String(w) }))} />
+          <SimpleSelect size="sm" value={String(value.fontWeight)} onChange={(v) => set({ fontWeight: Number(v) })} options={FONT_WEIGHTS} />
         </Field>
         <Field label="Colour">
           <ColorInput value={value.color} onChange={(c) => set({ color: c })} className="h-7" />
@@ -387,6 +387,132 @@ export function TextStyleControls({ value, onChange, compact }: { value: TextSty
             </Popover>
           </div>
         </>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- Font style (app settings and presentations) ---------------- */
+
+const INHERIT = "__inherit";
+export const FONT_WEIGHTS = [
+  { value: "300", label: "Light" },
+  { value: "400", label: "Regular" },
+  { value: "500", label: "Medium" },
+  { value: "600", label: "Semibold" },
+  { value: "700", label: "Bold" },
+  { value: "800", label: "Extra bold" },
+  { value: "900", label: "Black" },
+];
+
+export const fontOptions = (inherit?: string) => [
+  ...(inherit ? [{ value: INHERIT, label: <span className="text-muted-foreground">{inherit}</span> }] : []),
+  ...AUDIENCE_FONTS.map((f) => ({ value: f, label: <span style={{ fontFamily: `"${f}"` }}>{f.replace(" Variable", "")}</span> })),
+];
+
+/** Drop unset fields; undefined when nothing is chosen. */
+function cleanFont(f: FontStyle): FontStyle | undefined {
+  const out = Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined)) as FontStyle;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Font family, weight, italic and case; every field can be left to the theme (`inherit`). */
+export function FontStyleFields({ value, onChange, inherit = "Theme" }: { value: FontStyle | undefined; onChange: (f: FontStyle | undefined) => void; inherit?: string }) {
+  const v = value ?? {};
+  const set = (patch: Partial<FontStyle>) => onChange(cleanFont({ ...v, ...patch }));
+  const tri = (b: boolean | undefined) => (b === undefined ? INHERIT : b ? "on" : "off");
+  const fromTri = (s: string) => (s === INHERIT ? undefined : s === "on");
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      <Field label="Font">
+        <SimpleSelect size="sm" value={v.fontFamily ?? INHERIT} onChange={(f) => set({ fontFamily: f === INHERIT ? undefined : f })} options={fontOptions(`${inherit} font`)} />
+      </Field>
+      <Field label="Weight">
+        <SimpleSelect
+          size="sm"
+          value={v.fontWeight ? String(v.fontWeight) : INHERIT}
+          onChange={(w) => set({ fontWeight: w === INHERIT ? undefined : Number(w) })}
+          options={[{ value: INHERIT, label: <span className="text-muted-foreground">{`${inherit} weight`}</span> }, ...FONT_WEIGHTS]}
+        />
+      </Field>
+      <Field label="Style">
+        <SimpleSelect
+          size="sm"
+          value={tri(v.italic)}
+          onChange={(x) => set({ italic: fromTri(x) })}
+          options={[
+            { value: INHERIT, label: <span className="text-muted-foreground">{inherit}</span> },
+            { value: "off", label: "Normal" },
+            { value: "on", label: <i>Italic</i> },
+          ]}
+        />
+      </Field>
+      <Field label="Case">
+        <SimpleSelect
+          size="sm"
+          value={tri(v.uppercase)}
+          onChange={(x) => set({ uppercase: fromTri(x) })}
+          options={[
+            { value: INHERIT, label: <span className="text-muted-foreground">{inherit}</span> },
+            { value: "off", label: "As typed" },
+            { value: "on", label: "UPPERCASE" },
+          ]}
+        />
+      </Field>
+    </div>
+  );
+}
+
+/** A line of sample text in the chosen font, over the given fallback. */
+export function FontSample({ font, fallback, text }: { font: FontStyle | undefined; fallback: string; text: string }) {
+  return (
+    <div
+      className="truncate rounded-md bg-black px-3 py-2 text-[18px] text-white"
+      style={{
+        fontFamily: `"${font?.fontFamily ?? fallback}", "Inter Variable", sans-serif`,
+        fontWeight: font?.fontWeight,
+        fontStyle: font?.italic ? "italic" : undefined,
+        textTransform: font?.uppercase ? "uppercase" : undefined,
+      }}
+    >
+      {text}
+    </div>
+  );
+}
+
+/** Body text and heading fonts with a sample of each. */
+export function FontChoiceFields({
+  value,
+  onChange,
+  inherit = "Theme",
+  heading = true,
+  samples = { text: "The Lord is my shepherd; I shall not want.", heading: "Sunday Service" },
+  fallback = { text: "Inter Variable", heading: "Outfit Variable" },
+}: {
+  value: FontChoice | undefined;
+  onChange: (f: FontChoice | undefined) => void;
+  inherit?: string;
+  heading?: boolean;
+  samples?: { text: string; heading: string };
+  fallback?: { text: string; heading: string };
+}) {
+  const set = (patch: Partial<FontChoice>) => {
+    const next = { ...(value ?? {}), ...patch };
+    onChange(next.text || next.heading ? next : undefined);
+  };
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-2">
+        {heading && <div className="text-[11px] font-semibold text-muted-foreground">Body text</div>}
+        <FontStyleFields value={value?.text} onChange={(text) => set({ text })} inherit={inherit} />
+        <FontSample font={value?.text} fallback={fallback.text} text={samples.text} />
+      </div>
+      {heading && (
+        <div className="flex flex-col gap-2">
+          <div className="text-[11px] font-semibold text-muted-foreground">Headings</div>
+          <FontStyleFields value={value?.heading} onChange={(h) => set({ heading: h })} inherit={inherit} />
+          <FontSample font={value?.heading} fallback={fallback.heading} text={samples.heading} />
+        </div>
       )}
     </div>
   );

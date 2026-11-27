@@ -111,7 +111,7 @@ export function DocumentScriptures({ entries, pack }: { entries: StagedEntry[]; 
   return (
     <div className="flex h-full min-h-0 flex-col" data-document-scriptures>
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-hairline px-3">
-        <Icon className="size-3.5 shrink-0 text-[#8fadff]" />
+        <Icon className="size-3.5 shrink-0 text-brand" />
         <span className="min-w-0 flex-1 truncate text-[12px] font-semibold" title={title}>
           {title}
         </span>
