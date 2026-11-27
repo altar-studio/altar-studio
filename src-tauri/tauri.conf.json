@@ -48,6 +48,22 @@
     "shortDescription": "Prepare and present church services",
     "longDescription": "Altar Studio is a free and open-source desktop application for preparing and presenting church services.",
     "category": "Productivity",
+    "windows": {
+      "certificateThumbprint": null,
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "",
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "allowDowngrades": true,
+      "nsis": {
+        "installMode": "currentUser"
+      },
+      "wix": {
+        "language": "en-US"
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
