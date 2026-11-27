@@ -64,9 +64,9 @@ export function FirstRun({ info, onDone }: { info: WorkspaceInfo; onDone: () => 
         <div className="flex">
           <aside className="flex w-56 shrink-0 flex-col gap-6 bg-gradient-to-b from-[#1d2547] to-[#151827] p-6">
             <div className="flex items-center gap-2">
-              <Logo className="size-7" />
+              <Logo tone="dark" className="size-7" />
               <div>
-                <Wordmark className="block text-[17px]" />
+                <Wordmark tone="dark" className="block text-[17px]" />
                 <div className="text-[11px] text-muted-foreground">by Milton Black</div>
               </div>
             </div>

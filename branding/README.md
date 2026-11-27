@@ -17,7 +17,7 @@ The mark is four slides, the operator's slide grid, whose gutters form a cross. 
 | `app-icon-16.svg`, `-24.svg`, `-32.svg` | Pixel-snapped icons so the cross stays sharp at small sizes |
 | `build-icons.mjs` | Rebuilds `src-tauri/icons/` and `public/favicon.svg`: `npm run icons` |
 
-The wordmark is outlined, so the SVGs don't need fonts installed. In the app, `Logo` and `Wordmark` (`src/control/ControlApp.tsx`) draw the same artwork from `src/lib/brand.ts`.
+The wordmark is outlined, so the SVGs don't need fonts installed. In the app, `Logo` and `Wordmark` (`src/control/ControlApp.tsx`) draw the same artwork from `src/lib/brand.ts`. They take their colours from `--logo-ink` and `--logo-muted` in `src/styles/globals.css`, so they switch with the light and dark interface.
 
 ## Colours
 

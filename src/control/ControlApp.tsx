@@ -142,25 +142,32 @@ async function openLastService() {
   if (id) await svc.open(id);
 }
 
-/** The Altar Studio mark. `compact` uses the 16 px pixel-snapped geometry; `mono` paints it in currentColor. */
-export function Logo({ className, compact, mono }: { className?: string; compact?: boolean; mono?: boolean }) {
+/** Pins the logo colours for a surface that is always dark, whatever the interface scheme. */
+const DARK_TONE = { "--logo-ink": BRAND.paper, "--logo-muted": BRAND.mutedOnDark } as React.CSSProperties;
+
+/**
+ * The Altar Studio mark, in --logo-ink so it follows the light/dark interface. `compact` uses the
+ * 16 px pixel-snapped geometry; `mono` paints it in currentColor; `tone="dark"` pins dark-surface colours.
+ */
+export function Logo({ className, compact, mono, tone }: { className?: string; compact?: boolean; mono?: boolean; tone?: "dark" }) {
   return (
-    <svg viewBox="0 0 100 100" className={className} aria-hidden>
+    <svg viewBox="0 0 100 100" className={className} style={tone === "dark" ? DARK_TONE : undefined} aria-hidden>
       {(compact ? MARK_PATHS_COMPACT : MARK_PATHS).map((d, i) => (
-        <path key={i} d={d} fill={mono ? "currentColor" : i === MARK_LIT ? BRAND.blue : BRAND.paper} />
+        <path key={i} d={d} style={{ fill: mono ? "currentColor" : i === MARK_LIT ? BRAND.blue : "var(--logo-ink)" }} />
       ))}
     </svg>
   );
 }
 
 /** The "altar studio" wordmark, set in the display font; size it with a text-* class. */
-export function Wordmark({ className }: { className?: string }) {
+export function Wordmark({ className, tone }: { className?: string; tone?: "dark" }) {
   return (
-    <span className={cn("font-display leading-none tracking-[-0.01em] whitespace-nowrap", className)}>
-      <span className="font-medium text-foreground">altar</span>{" "}
-      <span className="font-normal" style={{ color: BRAND.mutedOnDark }}>
-        studio
-      </span>
+    <span
+      className={cn("font-display leading-none tracking-[-0.01em] whitespace-nowrap", className)}
+      style={tone === "dark" ? DARK_TONE : undefined}
+    >
+      <span className="font-medium text-[var(--logo-ink)]">altar</span>{" "}
+      <span className="font-normal text-[var(--logo-muted)]">studio</span>
     </span>
   );
 }
