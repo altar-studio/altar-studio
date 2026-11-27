@@ -486,6 +486,10 @@ export function breakerSlide(itemId: string, title: string, data: BreakerData, l
   const bg = resolveBackground(data.background, lc);
   const logo = data.logoHash ? lc.asset(data.logoHash) : undefined;
   const reason = backgroundReady(bg) ?? (data.logoHash && !logo ? "Logo file is missing" : null);
+  // The logo's kind comes from its asset, so saved breakers need no new field to use a video.
+  const video = logo?.kind === "video";
+  const poster = video && logo.meta?.thumb ? lc.asset(logo.meta.thumb as string) : undefined;
+  const height = video ? logo.meta?.height || undefined : undefined;
   return {
     id: `${itemId}:breaker`,
     itemId,
@@ -498,6 +502,7 @@ export function breakerSlide(itemId: string, title: string, data: BreakerData, l
     layout: "full",
     breaker: {
       logoSrc: assetUrl(logo?.path),
+      ...(video ? { logoKind: "video" as const, logoPoster: assetUrl(poster?.path), logoHeight: height } : {}),
       logoScale: data.logoScale,
       title: data.title,
       subtitle: data.subtitle,

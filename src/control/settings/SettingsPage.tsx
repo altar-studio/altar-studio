@@ -98,7 +98,7 @@ function ChurchSettings() {
         <Field label="Church name">
           <Input value={settings.church.name} onChange={(e) => set({ name: e.target.value })} />
         </Field>
-        <Field label="Logo">
+        <Field label="Logo" hint="An image, or a video that plays as a silent loop.">
           <div className="flex items-center gap-3">
             <AssetThumb asset={logo} className="aspect-video w-40 rounded-md" />
             <Button variant="secondary" size="sm" onClick={() => setPick(true)}>
@@ -118,7 +118,7 @@ function ChurchSettings() {
           <Slider min={300} max={5000} step={100} value={[settings.church.transitionMs]} onValueChange={([v]) => set({ transitionMs: v })} />
         </Field>
       </Card>
-      <AssetPicker open={pick} onOpenChange={setPick} kinds={["image"]} onPick={(a) => set({ logoHash: a.hash })} />
+      <AssetPicker open={pick} onOpenChange={setPick} kinds={["image", "video"]} onPick={(a) => set({ logoHash: a.hash })} />
     </Page>
   );
 }

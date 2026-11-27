@@ -97,6 +97,7 @@ export function BreakerEditor({ id, onClose }: { id?: string; onClose: () => voi
                 )}
               </div>
             </div>
+            <p className="-mt-1 text-[11px] text-muted-foreground/80">An image, or a video that plays as a silent loop.</p>
             <Field label={`Logo size ${d.logoScale}% of height`}>
               <Slider min={10} max={90} value={[d.logoScale]} onValueChange={([v]) => setData({ logoScale: v }, true)} />
             </Field>
@@ -117,7 +118,7 @@ export function BreakerEditor({ id, onClose }: { id?: string; onClose: () => voi
           </Section>
         </ScrollArea>
       </div>
-      <AssetPicker open={pick} onOpenChange={setPick} kinds={["image"]} onPick={(a) => setData({ logoHash: a.hash })} />
+      <AssetPicker open={pick} onOpenChange={setPick} kinds={["image", "video"]} onPick={(a) => setData({ logoHash: a.hash })} />
     </EditorShell>
   );
 }
