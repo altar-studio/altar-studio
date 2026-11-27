@@ -290,6 +290,9 @@ function ForegroundVideo({
   restartNonce,
   muted,
   volume,
+  poster,
+  className = "absolute inset-0 h-full w-full",
+  style,
 }: {
   media: NonNullable<RenderSlide["media"]>;
   mode: RenderMode;
@@ -297,6 +300,10 @@ function ForegroundVideo({
   restartNonce: number;
   muted: boolean;
   volume: number;
+  poster?: string;
+  /** Defaults to filling the canvas; a breaker logo sizes it like its image. */
+  className?: string;
+  style?: React.CSSProperties;
 }) {
   const ref = React.useRef<HTMLVideoElement>(null);
   React.useEffect(() => {
@@ -320,20 +327,73 @@ function ForegroundVideo({
     <video
       ref={ref}
       src={media.src}
+      poster={poster}
       autoPlay={playing}
       loop={media.loop}
       // Preview is muted; only the audience output owns audible playback (FR20).
       muted={mode !== "audience" || muted}
       playsInline
-      className="absolute inset-0 h-full w-full"
-      style={{ objectFit: media.fit === "fit" ? "contain" : "cover" }}
+      className={className}
+      style={{ objectFit: media.fit === "fit" ? "contain" : "cover", ...style }}
+    />
+  );
+}
+
+/* ---------------- Breaker logo ---------------- */
+
+/** A breaker's logo: an image, or a video playing as a muted loop. Thumbnails, and a scene that is
+ *  animating away (`still`), show a video's poster frame instead of starting it again. */
+function BreakerLogo({ logo, mode, still }: { logo: NonNullable<RenderSlide["breaker"]>; mode: RenderMode; still?: boolean }) {
+  if (!logo.logoSrc) return null;
+  if (logo.logoKind !== "video")
+    return <img src={logo.logoSrc} draggable={false} style={{ maxHeight: `${logo.logoScale}%`, maxWidth: "80%", objectFit: "contain" }} />;
+  // A fixed height keeps the logo from jumping while the video loads; like an image, it never grows
+  // past its own size.
+  const size: React.CSSProperties = {
+    height: logo.logoHeight ? `min(${logo.logoScale}%, ${logo.logoHeight}px)` : `${logo.logoScale}%`,
+    maxWidth: "80%",
+    objectFit: "contain",
+  };
+  if (mode === "thumb" || still)
+    return logo.logoPoster ? (
+      <img src={logo.logoPoster} draggable={false} style={size} />
+    ) : (
+      <div className="flex items-center justify-center rounded-3xl bg-white/5 text-white/30" style={{ ...size, aspectRatio: "16 / 9" }}>
+        <Film style={{ width: 120, height: 120 }} strokeWidth={1} />
+      </div>
+    );
+  return (
+    <ForegroundVideo
+      key={logo.logoSrc}
+      media={{ src: logo.logoSrc, kind: "video", loop: true, fit: "fit", key: logo.logoSrc }}
+      mode={mode}
+      playing
+      restartNonce={0}
+      muted
+      volume={0}
+      poster={logo.logoPoster}
+      className=""
+      style={size}
     />
   );
 }
 
 /* ---------------- Slide content (everything above the background) ---------------- */
 
-export function SlideContent({ slide, mode, clearText, showOverflow }: { slide: RenderSlide; mode: RenderMode; clearText?: boolean; showOverflow?: boolean }) {
+export function SlideContent({
+  slide,
+  mode,
+  clearText,
+  showOverflow,
+  still,
+}: {
+  slide: RenderSlide;
+  mode: RenderMode;
+  clearText?: boolean;
+  showOverflow?: boolean;
+  /** Show video logos as their poster frame (a scene being animated away). */
+  still?: boolean;
+}) {
   return (
     <>
       {slide.layout === "split" && slide.split && (
@@ -375,13 +435,7 @@ export function SlideContent({ slide, mode, clearText, showOverflow }: { slide: 
       ))}
       {slide.breaker && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-8">
-          {slide.breaker.logoSrc && (
-            <img
-              src={slide.breaker.logoSrc}
-              draggable={false}
-              style={{ maxHeight: `${slide.breaker.logoScale}%`, maxWidth: "80%", objectFit: "contain" }}
-            />
-          )}
+          {slide.breaker.logoSrc && <BreakerLogo logo={slide.breaker} mode={mode} still={still} />}
           {!clearText && slide.breaker.title && (
             <div style={{ fontFamily: '"Outfit Variable"', fontSize: 96, fontWeight: 700, color: slide.breaker.titleColor ?? "#fff", textAlign: "center", textShadow: "0 4px 18px rgba(0,0,0,0.5)" }}>
               {slide.breaker.title}

@@ -91,7 +91,7 @@ export function SceneView({
     <div ref={outRef} key={out.n} className="pointer-events-none absolute inset-0" style={{ background: outFx?.black ? "#000" : undefined }}>
       <div ref={outInnerRef} className="absolute inset-0">
         {outWithBg && <OutgoingBackground slide={out.slide} mode={mode} />}
-        <SlideContent slide={out.slide} mode={mode} clearText={frame.clearText} />
+        <SlideContent slide={out.slide} mode={mode} clearText={frame.clearText} still />
       </div>
     </div>
   );

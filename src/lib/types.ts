@@ -237,7 +237,7 @@ export interface BreakerData {
   mode: "held" | "timed";
   durationMs: number;
   background: BackgroundRef;
-  logoHash?: string;
+  logoHash?: string; // image or video asset; a video plays as a muted loop
   logoScale: number; // percent of canvas height
   title?: string;
   subtitle?: string;
@@ -503,7 +503,19 @@ export interface RenderSlide {
   footer?: { text: string; fontSize: number; color: string; align: HAlign; box: { x: number; y: number; w: number; h: number } };
   objects?: (SlideObject & { src?: string })[];
   media?: { src: string; kind: "video" | "audio" | "image"; loop: boolean; fit: "fill" | "fit"; key: string; volume?: number };
-  breaker?: { logoSrc?: string; logoScale: number; title?: string; subtitle?: string; titleColor?: string };
+  breaker?: {
+    logoSrc?: string;
+    /** "video" plays the logo as a muted loop; absent means an image (slides saved before video logos). */
+    logoKind?: "image" | "video";
+    /** Poster frame for a video logo, shown in thumbnails. */
+    logoPoster?: string;
+    /** Natural height in px of a video logo, so it is never scaled up (like an image logo). */
+    logoHeight?: number;
+    logoScale: number;
+    title?: string;
+    subtitle?: string;
+    titleColor?: string;
+  };
   deck?: { slideNumber: number; total: number };
   /** Visual transition into this slide's item; attached when the slide goes live. */
   fx?: FxSettings;
@@ -628,7 +640,7 @@ export interface VerseRow {
 
 export interface ChurchProfile {
   name: string;
-  logoHash?: string;
+  logoHash?: string; // image or video asset
   logoBreakerId?: string; // held logo breaker used by Ctrl+L
   transitionBreakerId?: string; // default timed transition template
   transitionMs: number;
