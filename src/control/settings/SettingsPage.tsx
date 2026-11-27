@@ -18,7 +18,7 @@ import { SHORTCUTS } from "../keyboard";
 import { AssetPicker, AssetThumb, FontChoiceFields } from "../editors/shared";
 import { useAppearance } from "@/state/appearance";
 import type { AppSettings, FontChoice } from "@/lib/types";
-import { Logo } from "../ControlApp";
+import { Logo, Wordmark } from "../ControlApp";
 
 const TABS = [
   { id: "church", label: "Church profile", icon: Building2 },
@@ -496,7 +496,7 @@ function About() {
       <Card className="items-center py-10 text-center">
         <Logo className="size-16" />
         <div>
-          <div className="font-display text-2xl font-semibold">Altar Studio</div>
+          <Wordmark className="mb-1.5 block text-[28px]" />
           <div className="text-sm text-muted-foreground">by Milton Black</div>
         </div>
         <div className="text-xs text-muted-foreground">Version {info?.version ?? "0.2.1"} · Free and open source (MIT licence proposed)</div>

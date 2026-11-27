@@ -6,7 +6,7 @@ import { useAppearance } from "@/state/appearance";
 import { usePresent } from "@/state/present";
 import { useService } from "@/state/service";
 import { useUI, type Page } from "@/state/ui";
-import { Logo } from "./ControlApp";
+import { Logo, Wordmark } from "./ControlApp";
 
 const PAGES: { id: Page; label: string }[] = [
   { id: "present", label: "Present" },
@@ -30,8 +30,8 @@ export function TopBar() {
   return (
     <header className="flex h-11 shrink-0 items-center gap-3 border-b border-hairline bg-panel-sunken px-3">
       <div className="flex items-center gap-2 pr-2">
-        <Logo className="size-6" />
-        <span className="font-display text-[15px] font-semibold tracking-tight">Altar Studio</span>
+        <Logo className="size-5" />
+        <Wordmark className="text-[16px]" />
       </div>
       <nav className="flex items-center gap-0.5 rounded-lg bg-panel p-0.5" aria-label="Primary">
         {PAGES.map((p) => (

@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "icons": "node branding/build-icons.mjs",
     "test": "vitest run"
   },
   "dependencies": {

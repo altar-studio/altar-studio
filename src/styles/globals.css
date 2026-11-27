@@ -60,6 +60,10 @@
   --scroll-thumb: #3a3d4c;
   --scroll-thumb-hover: #4c5063;
 
+  /* Logo and wordmark (branding/README.md); the lit slide is always #4778ff. */
+  --logo-ink: #f5f7fa;
+  --logo-muted: #9aa1b2;
+
   --radius: 0.625rem;
   color-scheme: dark;
 }
@@ -100,6 +104,9 @@ html.light:not(.output) {
   --gold: #a77a12;
   --scroll-thumb: #c5cad6;
   --scroll-thumb-hover: #a9afbe;
+
+  --logo-ink: #191a22;
+  --logo-muted: #5c6170;
 
   color-scheme: light;
 }

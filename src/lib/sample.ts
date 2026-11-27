@@ -1,5 +1,6 @@
 /* Sample content made from original or public-domain material (spec "Navigation and first run"). */
 import { api } from "./api";
+import { BRAND, MARK_LIT, MARK_PATHS } from "./brand";
 import { BUNDLED_KJV_ID, installBundledKjv } from "./bundledBible";
 import { itemFromResource, newGroup, noteItem, scriptureItem } from "./items";
 import { buildSearchText, songSubtitle } from "./search";
@@ -16,27 +17,42 @@ function sec(type: SongData["sections"][number]["type"], label: string, short: s
   return { id: uid(), type, label, short, text };
 }
 
-/** Render a simple monogram logo to PNG so the sample logo breaker has real artwork. */
+/** Render the stacked Altar Studio lockup to PNG so the sample logo breaker has real artwork. */
 async function makeLogoPng(): Promise<Uint8Array> {
   const c = document.createElement("canvas");
   c.width = 1200;
   c.height = 600;
   const g = c.getContext("2d")!;
   g.clearRect(0, 0, c.width, c.height);
-  const grad = g.createLinearGradient(380, 120, 820, 480);
-  grad.addColorStop(0, "#6f95ff");
-  grad.addColorStop(1, "#3159e6");
-  g.fillStyle = grad;
-  g.beginPath();
-  g.roundRect(450, 70, 300, 300, 70);
-  g.fill();
-  g.fillStyle = "#fff";
-  g.fillRect(588, 120, 24, 200);
-  g.fillRect(520, 180, 160, 24);
-  g.font = '600 92px "Outfit Variable", sans-serif';
+
+  // Stacked lockup proportions (branding/lockup-stacked-on-dark.svg): mark 2em, gap 0.56em, ascender 0.72em.
+  const em = 110, mark = 2 * em, top = 64;
+  g.save();
+  g.translate((c.width - mark) / 2, top);
+  g.scale(mark / 100, mark / 100);
+  MARK_PATHS.forEach((d, i) => {
+    g.fillStyle = i === MARK_LIT ? BRAND.blue : BRAND.paper;
+    g.fill(new Path2D(d));
+  });
+  g.restore();
+
+  const baseline = top + mark + 0.56 * em + 0.72 * em;
+  const heavy = `500 ${em}px "Outfit Variable", sans-serif`, light = `400 ${em}px "Outfit Variable", sans-serif`;
+  g.textAlign = "left";
+  g.font = heavy;
+  const wAltar = g.measureText("altar ").width;
+  g.font = light;
+  const wStudio = g.measureText("studio").width;
+  let x = (c.width - wAltar - wStudio) / 2;
+  g.font = heavy;
+  g.fillStyle = BRAND.paper;
+  g.fillText("altar ", x, baseline);
+  x += wAltar;
+  g.font = light;
+  g.fillStyle = BRAND.mutedOnDark;
+  g.fillText("studio", x, baseline);
+
   g.textAlign = "center";
-  g.fillStyle = "#ffffff";
-  g.fillText("Altar Studio", 600, 500);
   g.font = '400 34px "Inter Variable", sans-serif';
   g.fillStyle = "rgba(255,255,255,0.7)";
   g.fillText("Sample church logo — replace in Settings", 600, 560);

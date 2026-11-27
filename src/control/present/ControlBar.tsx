@@ -56,7 +56,7 @@ export function ControlBar() {
         }}
         label="Logo"
         shortcut="Ctrl+L"
-        icon={<Logo className="size-4" />}
+        icon={<Logo compact mono className="size-4" />}
         activeClass="bg-primary text-white hover:bg-primary/90"
       />
       <DropdownMenu>
