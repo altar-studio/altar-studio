@@ -4,6 +4,32 @@
 
 The operator workflow follows the familiar EasyWorship arrangement — schedule on the left, a central slide grid (Main View), Preview and Live monitors on the right and searchable resources below — with Altar Studio's own interface, file formats and assets.
 
+## Install
+
+Download the latest installer from [Releases](https://github.com/blackdice-byte/altar-studio/releases/latest).
+
+### Windows
+
+Run `Altar.Studio_<version>_x64-setup.exe` (or the `.msi` on managed or shared computers). The installers are not code-signed, so if SmartScreen shows "Windows protected your PC", choose **More info → Run anyway**.
+
+### macOS (10.13 or later)
+
+1. Download the DMG for your Mac: `aarch64` for Apple Silicon (M1 or later), `x64` for Intel. To check, open **Apple menu → About This Mac**: a **Chip** such as Apple M1 means Apple Silicon, an Intel **Processor** means Intel.
+2. Open the DMG and drag **Altar Studio** into **Applications**.
+3. The app is not notarized by Apple, so the first time you open it macOS shows **"Altar Studio" Not Opened** and says Apple could not verify it is free of malware. Choose **Done**, not Move to Trash.
+4. Open **Terminal** (Applications → Utilities) and run:
+
+   ```bash
+   xattr -dr com.apple.quarantine "/Applications/Altar Studio.app"
+   ```
+
+   If Terminal says "Permission denied", run the same command with `sudo ` in front and enter your Mac password.
+5. Open Altar Studio again. You only need to do this once per install.
+
+Instead of step 4, you can go to **System Settings → Privacy & Security**, scroll down to **Security**, and choose **Open Anyway** next to the message about Altar Studio. On macOS 14 or earlier, you can Control-click the app in Applications and choose **Open**.
+
+The first time you add a camera feed, macOS asks for permission to use the camera.
+
 ## Quick start
 
 ```bash
