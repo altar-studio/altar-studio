@@ -96,6 +96,95 @@ fn place_on_monitor(window: &WebviewWindow, m: &Monitor) -> AppResult<()> {
     Ok(())
 }
 
+/// A screen as the OS names it in its own settings, e.g. "Built-in Retina Display" or "HP 524sf".
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // only read from AppKit
+#[derive(Clone, Debug, PartialEq)]
+struct NamedScreen {
+    name: String,
+    rect: DesktopRect,
+}
+
+/// Cocoa screen frames have their origin at the bottom-left of the primary display with y going
+/// up; desktop rectangles (like CoreGraphics) start at its top-left with y going down.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // only read from AppKit
+fn cocoa_frame_to_desktop(x: f64, y: f64, width: f64, height: f64, primary_height: f64) -> DesktopRect {
+    DesktopRect { x, y: primary_height - (y + height), width, height }
+}
+
+/// For each monitor, the name of the OS screen covering the same desktop rectangle, if any.
+fn match_screen_names(monitors: &[DesktopRect], screens: &[NamedScreen]) -> Vec<Option<String>> {
+    let same = |a: &DesktopRect, b: &DesktopRect| {
+        (a.x - b.x).abs() < 0.5 && (a.y - b.y).abs() < 0.5 && (a.width - b.width).abs() < 0.5 && (a.height - b.height).abs() < 0.5
+    };
+    monitors
+        .iter()
+        .map(|m| {
+            screens
+                .iter()
+                .find(|s| same(&s.rect, m) && !s.name.trim().is_empty())
+                .map(|s| s.name.trim().to_string())
+        })
+        .collect()
+}
+
+/// The OS's names for the connected screens. On macOS the runtime only offers "Monitor #<model
+/// number>", so read NSScreen.localizedName (AppKit requires the main thread).
+#[cfg(target_os = "macos")]
+fn os_screens(app: &AppHandle) -> Vec<NamedScreen> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSScreen;
+
+    fn read(mtm: MainThreadMarker) -> Vec<NamedScreen> {
+        let screens = NSScreen::screens(mtm);
+        // The first screen holds the menu bar and is the origin of both coordinate systems.
+        let Some(primary_height) = screens.iter().next().map(|s| s.frame().size.height) else {
+            return Vec::new();
+        };
+        screens
+            .iter()
+            .map(|s| {
+                let f = s.frame();
+                NamedScreen {
+                    name: s.localizedName().to_string(),
+                    rect: cocoa_frame_to_desktop(f.origin.x, f.origin.y, f.size.width, f.size.height, primary_height),
+                }
+            })
+            .collect()
+    }
+
+    if let Some(mtm) = MainThreadMarker::new() {
+        return read(mtm);
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let dispatched = app.run_on_main_thread(move || {
+        if let Some(mtm) = MainThreadMarker::new() {
+            let _ = tx.send(read(mtm));
+        }
+    });
+    if dispatched.is_err() {
+        return Vec::new();
+    }
+    rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn os_screens(_app: &AppHandle) -> Vec<NamedScreen> {
+    Vec::new()
+}
+
+/// Display names for `monitors`: the OS's own name where known, else the runtime's.
+fn monitor_names(app: &AppHandle, monitors: &[Monitor]) -> Vec<String> {
+    let rects: Vec<DesktopRect> = monitors.iter().map(monitor_bounds).collect();
+    let screens = os_screens(app);
+    match_screen_names(&rects, &screens)
+        .into_iter()
+        .zip(monitors)
+        .map(|(named, m)| named.or_else(|| m.name().cloned()).unwrap_or_default())
+        .collect()
+}
+
+/// Identifies a monitor in saved settings. Built from the runtime's name (not the friendlier OS
+/// name) so existing display assignments keep matching.
 fn monitor_key(m: &Monitor) -> String {
     format!("{}@{},{}", m.name().cloned().unwrap_or_default(), m.position().x, m.position().y)
 }
@@ -120,14 +209,16 @@ pub fn list_monitors(app: &AppHandle) -> AppResult<Vec<MonitorInfo>> {
     let monitors = ctl.available_monitors()?;
     let primary = ctl.primary_monitor()?.map(|m| monitor_key(&m));
     let current = ctl.current_monitor()?.map(|m| monitor_key(&m));
+    let names = monitor_names(app, &monitors);
     Ok(monitors
         .iter()
+        .zip(names)
         .enumerate()
-        .map(|(i, m)| {
+        .map(|(i, (m, name))| {
             let key = monitor_key(m);
             MonitorInfo {
                 index: i,
-                name: m.name().cloned().unwrap_or_else(|| format!("Display {}", i + 1)),
+                name: if name.is_empty() { format!("Display {}", i + 1) } else { name },
                 width: m.size().width,
                 height: m.size().height,
                 x: m.position().x,
@@ -217,7 +308,7 @@ pub async fn output_open(app: AppHandle, coord: State<'_, Coordinator>, role: St
         role: role.clone(),
         session,
         monitor: self::monitor_key(&monitor),
-        monitor_name: monitor.name().cloned().unwrap_or_default(),
+        monitor_name: monitor_names(&app, std::slice::from_ref(&monitor)).pop().unwrap_or_default(),
         ack_revision: 0,
         ack_at: 0,
     };
@@ -252,12 +343,12 @@ pub async fn output_identify(app: AppHandle, seconds: Option<u64>) -> AppResult<
     let ctl = control(&app)?;
     let monitors = ctl.available_monitors()?;
     let mut labels = Vec::new();
-    for (i, m) in monitors.iter().enumerate() {
+    let names = monitor_names(&app, &monitors);
+    for (i, (m, name)) in monitors.iter().zip(names).enumerate() {
         let label = format!("identify-{i}");
         if let Some(w) = app.get_webview_window(&label) {
             let _ = w.destroy();
         }
-        let name = m.name().cloned().unwrap_or_default();
         let init = format!(
             "window.__ALTAR__ = {};",
             serde_json::json!({ "role": "identify", "n": i + 1, "name": name, "w": m.size().width, "h": m.size().height })
@@ -450,6 +541,45 @@ mod tests {
         let (lp, ls, lsf) = mac_laptop();
         let (_, size) = window_placement(desktop_rect(lp, ls, lsf, DesktopSpace::Logical), DesktopSpace::Logical);
         assert_eq!(size.to_physical::<u32>(lsf), ls);
+    }
+
+    fn named(name: &str, rect: DesktopRect) -> NamedScreen {
+        NamedScreen { name: name.into(), rect }
+    }
+
+    #[test]
+    fn cocoa_frames_flip_to_top_left_desktop_rects() {
+        // NSScreen frames for the laptop and an HP display whose top is level with it: Cocoa puts
+        // the taller external display's origin 98 pt below the primary's bottom edge.
+        assert_eq!(cocoa_frame_to_desktop(0.0, 0.0, 1512.0, 982.0, 982.0), rect(0.0, 0.0, 1512.0, 982.0));
+        assert_eq!(cocoa_frame_to_desktop(1512.0, -98.0, 1920.0, 1080.0, 982.0), rect(1512.0, 0.0, 1920.0, 1080.0));
+        // A display above the primary one has a positive Cocoa y and a negative desktop y.
+        assert_eq!(cocoa_frame_to_desktop(0.0, 982.0, 1920.0, 1080.0, 982.0), rect(0.0, -1080.0, 1920.0, 1080.0));
+    }
+
+    #[test]
+    fn screen_names_follow_the_matching_rectangle_not_the_order() {
+        let (lp, ls, lsf) = mac_laptop();
+        let (ep, es, esf) = mac_external();
+        let monitors = [desktop_rect(lp, ls, lsf, DesktopSpace::Logical), desktop_rect(ep, es, esf, DesktopSpace::Logical)];
+        let screens = [
+            named("HP 524sf", cocoa_frame_to_desktop(1512.0, -98.0, 1920.0, 1080.0, 982.0)),
+            named("Built-in Retina Display", cocoa_frame_to_desktop(0.0, 0.0, 1512.0, 982.0, 982.0)),
+        ];
+        assert_eq!(
+            match_screen_names(&monitors, &screens),
+            vec![Some("Built-in Retina Display".to_string()), Some("HP 524sf".to_string())]
+        );
+    }
+
+    #[test]
+    fn unmatched_or_blank_screen_names_fall_back() {
+        let monitors = [rect(0.0, 0.0, 1512.0, 982.0), rect(1512.0, 0.0, 1920.0, 1080.0)];
+        let screens = [named("  ", rect(0.0, 0.0, 1512.0, 982.0)), named("Elsewhere", rect(-1920.0, 0.0, 1920.0, 1080.0))];
+        assert_eq!(match_screen_names(&monitors, &screens), vec![None, None]);
+        assert_eq!(match_screen_names(&monitors, &[]), vec![None, None]);
+        let padded = [named(" HP 524sf\n", rect(1512.2, 0.0, 1920.0, 1080.0))];
+        assert_eq!(match_screen_names(&monitors[1..], &padded), vec![Some("HP 524sf".to_string())]);
     }
 
     #[test]

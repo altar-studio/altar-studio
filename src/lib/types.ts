@@ -592,6 +592,7 @@ export interface LiveState {
 export interface MonitorInfo {
   key: string;
   index: number;
+  /** The OS's display name where known (e.g. "HP 524sf" on macOS); `key` keeps the runtime's id. */
   name: string;
   /** Pixel resolution, for labels. */
   width: number;
