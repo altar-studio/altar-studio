@@ -16,7 +16,7 @@ import { SECTIONS } from "@/state/ui";
 import { OutputsPanel } from "../OutputsDialog";
 import { SHORTCUTS } from "../keyboard";
 import { AssetPicker, AssetThumb, FontChoiceFields } from "../editors/shared";
-import { useAppearance } from "@/state/appearance";
+import { canZoomInterface, DEFAULT_INTERFACE, UI_FONTS, UI_HEADING_FONTS, UI_SCALES, useAppearance, type UiFontId, type UiHeadingFontId } from "@/state/appearance";
 import type { AppSettings, FontChoice } from "@/lib/types";
 import { Logo, Wordmark } from "../ControlApp";
 
@@ -136,6 +136,7 @@ function AppearanceSettings() {
   const setFont = (key: (typeof FONT_KINDS)[number]["key"], f: FontChoice | undefined) => void update({ fonts: { ...(fonts ?? {}), [key]: f } });
   return (
     <Page title="Appearance & fonts" description="The look of this control window, and the fonts used on the audience slides.">
+      <SectionHeading title="Interface" description="Only this control window. Slides, Preview, Live and the output screens are not affected." />
       <Card>
         <div className="text-sm font-medium">Interface theme</div>
         <p className="-mt-2 text-xs text-muted-foreground">Dark is easier on the eyes in a dim sanctuary. Slides, Preview and Live always show their real colours.</p>
@@ -162,6 +163,8 @@ function AppearanceSettings() {
           ))}
         </div>
       </Card>
+      <InterfaceFontSettings />
+      <SectionHeading title="Slide fonts" description="What the audience sees. The interface font above never changes these." className="mt-2" />
       {FONT_KINDS.map((k) => (
         <Card key={k.key}>
           <div className="flex items-start gap-2">
@@ -179,6 +182,95 @@ function AppearanceSettings() {
         </Card>
       ))}
     </Page>
+  );
+}
+
+function SectionHeading({ title, description, className }: { title: string; description: string; className?: string }) {
+  return (
+    <div className={cn("-mb-3", className)}>
+      <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{title}</h3>
+      <p className="mt-0.5 text-xs text-muted-foreground/80">{description}</p>
+    </div>
+  );
+}
+
+/** The app's own fonts and zoom. Stored per computer with the colour scheme, not in the workspace. */
+function InterfaceFontSettings() {
+  const ui = useAppearance((s) => s.ui);
+  const setInterface = useAppearance((s) => s.setInterface);
+  const changed = ui.font !== DEFAULT_INTERFACE.font || ui.headingFont !== DEFAULT_INTERFACE.headingFont || ui.scale !== DEFAULT_INTERFACE.scale;
+  const fonts = Object.entries(UI_FONTS) as [UiFontId, (typeof UI_FONTS)[UiFontId]][];
+  const headings = Object.entries(UI_HEADING_FONTS) as [UiHeadingFontId, (typeof UI_HEADING_FONTS)[UiHeadingFontId]][];
+  return (
+    <Card>
+      <div className="flex items-start gap-2">
+        <div className="flex-1">
+          <div className="text-sm font-medium">Interface font</div>
+          <p className="text-xs text-muted-foreground">Menus, panels, lists, dialogs and labels. Songs, scripture and presentations keep their own fonts.</p>
+        </div>
+        {changed && (
+          <Button size="xs" variant="ghost" onClick={() => useAppearance.getState().resetInterface()}>
+            <RotateCcw /> Reset to default
+          </Button>
+        )}
+      </div>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(7.25rem,1fr))] gap-2" role="radiogroup" aria-label="Interface font">
+        {fonts.map(([id, f]) => (
+          <button
+            key={id}
+            role="radio"
+            aria-checked={ui.font === id}
+            onClick={() => setInterface({ font: id })}
+            className={cn("flex flex-col items-start gap-1 rounded-lg border-2 px-3 py-2.5 text-left", ui.font === id ? "border-primary bg-primary/5" : "border-hairline hover:border-hairline-strong")}
+          >
+            <span className="text-[24px] leading-none" style={{ fontFamily: f.stack }}>
+              Aa
+            </span>
+            <span className="mt-1 text-[13px] font-medium" style={{ fontFamily: f.stack }}>
+              {f.label}
+            </span>
+            <span className="text-[11px] leading-tight text-muted-foreground">{f.note}</span>
+          </button>
+        ))}
+      </div>
+      <div className="grid grid-cols-2 gap-4">
+        <Field label="Headings" hint="Page and dialog titles, service and item names.">
+          <SimpleSelect
+            size="default"
+            value={ui.headingFont}
+            onChange={(v) => setInterface({ headingFont: v })}
+            options={headings.map(([id, f]) => ({
+              value: id,
+              // "Same as interface font" inherits, so it previews the current body font.
+              label: <span style={f.stack ? { fontFamily: f.stack } : undefined}>{f.note ? `${f.label} (${f.note.toLowerCase()})` : f.label}</span>,
+            }))}
+          />
+        </Field>
+        <Field
+          label="Interface size"
+          hint={canZoomInterface ? "Zooms this window, so text and controls grow together." : "Available in the desktop app. In a browser, use the browser's own zoom."}
+        >
+          <div className="flex rounded-md bg-panel-sunken p-0.5" role="radiogroup" aria-label="Interface size">
+            {UI_SCALES.map((s) => (
+              <button
+                key={s.value}
+                role="radio"
+                aria-checked={ui.scale === s.value}
+                disabled={!canZoomInterface}
+                onClick={() => setInterface({ scale: s.value })}
+                className={cn(
+                  "flex h-8 flex-1 items-center justify-center gap-1 rounded text-[12px] disabled:pointer-events-none disabled:opacity-50",
+                  ui.scale === s.value ? "bg-panel-raised font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {s.label}
+                <span className="text-[10.5px] opacity-60">{Math.round(s.value * 100)}%</span>
+              </button>
+            ))}
+          </div>
+        </Field>
+      </div>
+    </Card>
   );
 }
 

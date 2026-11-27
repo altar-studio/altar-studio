@@ -159,11 +159,11 @@ export function Logo({ className, compact, mono, tone }: { className?: string; c
   );
 }
 
-/** The "altar studio" wordmark, set in the display font; size it with a text-* class. */
+/** The "altar studio" wordmark, always set in the brand font; size it with a text-* class. */
 export function Wordmark({ className, tone }: { className?: string; tone?: "dark" }) {
   return (
     <span
-      className={cn("font-display leading-none tracking-[-0.01em] whitespace-nowrap", className)}
+      className={cn("font-brand leading-none tracking-[-0.01em] whitespace-nowrap", className)}
       style={tone === "dark" ? DARK_TONE : undefined}
     >
       <span className="font-medium text-[var(--logo-ink)]">altar</span>{" "}

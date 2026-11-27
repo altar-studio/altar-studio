@@ -44,7 +44,8 @@ export function ScaledCanvas({
         <div className="relative overflow-hidden" style={{ width: box.w, height: box.h, background }}>
           <div
             className="absolute top-0 left-0 origin-top-left"
-            style={{ width: canvas.w, height: canvas.h, transform: `scale(${box.scale})` }}
+            // Pinned so slide content never inherits the control window's interface font.
+            style={{ width: canvas.w, height: canvas.h, transform: `scale(${box.scale})`, fontFamily: '"Inter Variable", sans-serif' }}
           >
             {children}
           </div>
