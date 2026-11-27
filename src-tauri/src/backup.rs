@@ -62,7 +62,8 @@ fn prune(ws: &Workspace, prefix: &str, keep: usize) {
     }
 }
 
-/// Daily backup after the first change of the day; weekly on Mondays. Retain 7 daily and 4 weekly.
+/// Daily backup after the first change of the day; the first daily backup of each ISO week also
+/// makes that week's weekly backup. Retain 7 daily and 4 weekly.
 pub fn maybe_daily_backup(ws: &Workspace) {
     let today = chrono::Local::now();
     let daily = format!("daily-{}.db", today.format("%Y%m%d"));

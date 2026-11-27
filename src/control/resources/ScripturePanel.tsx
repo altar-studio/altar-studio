@@ -330,7 +330,7 @@ function ReferenceField({
     }
   };
 
-  /** Tab / Space cycle: book → chapter → start → end (when a range exists) → book. */
+  /** Tab / Space cycle: book → chapter → verse → book. The end verse is entered by typing `-`. */
   const advancePart = (dir: 1 | -1) => {
     const el = inputRef.current!;
     if (dir === 1) {
