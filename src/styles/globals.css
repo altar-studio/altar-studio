@@ -112,8 +112,12 @@ html.light:not(.output) {
 }
 
 @theme inline {
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
-  --font-display: "Outfit Variable", "Inter Variable", ui-sans-serif, sans-serif;
+  /* Interface fonts (Settings → Appearance & fonts → Interface font). The control window sets
+   * --ui-font-sans/--ui-font-display; output windows never do, and slides set their own fonts. */
+  --font-sans: var(--ui-font-sans, "Inter Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif);
+  --font-display: var(--ui-font-display, "Outfit Variable", "Inter Variable", ui-sans-serif, sans-serif);
+  /* The wordmark is part of the logo, so it keeps the brand font whatever the interface uses. */
+  --font-brand: "Outfit Variable", "Inter Variable", ui-sans-serif, sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
 
   --color-workspace: var(--workspace);
