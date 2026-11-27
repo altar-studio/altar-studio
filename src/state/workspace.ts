@@ -131,6 +131,7 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
       feed: (id) => (id ? s.feeds[id]?.data : undefined),
       minFontSize: s.settings.minFontSize,
       breaker: (id) => (id && s.breakers[id] ? { title: s.breakers[id].title, data: s.breakers[id].data } : undefined),
+      fonts: s.settings.fonts,
     };
     cachedLayout = { version: s.renderVersion, ctx };
     return ctx;

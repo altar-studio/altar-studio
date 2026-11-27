@@ -5,8 +5,10 @@ import { TooltipProvider } from "@/components/ui/overlay";
 import { usePresent, syncLogo } from "@/state/present";
 import { useService } from "@/state/service";
 import { useUI } from "@/state/ui";
+import { useAppearance } from "@/state/appearance";
 import { useWorkspace } from "@/state/workspace";
 import { migrateSampleBible } from "@/lib/bundledBible";
+import { loadBundledFonts } from "@/render/fonts";
 import { installKeyboard } from "./keyboard";
 import { TopBar } from "./TopBar";
 import { PresentPage } from "./present/PresentPage";
@@ -24,12 +26,15 @@ export function ControlApp() {
   const error = useWorkspace((s) => s.error);
   const info = useWorkspace((s) => s.info);
   const page = useUI((s) => s.page);
+  const scheme = useAppearance((s) => s.scheme);
   const [firstRun, setFirstRun] = React.useState(false);
 
   React.useEffect(() => {
     let cleanup: (() => void) | undefined;
     (async () => {
       await document.fonts.ready;
+      // Slide text is measured on a canvas, so every bundled font must be loaded first.
+      await loadBundledFonts();
       await useWorkspace.getState().init();
       const ws = useWorkspace.getState();
       if (!ws.ready) return;
@@ -118,7 +123,7 @@ export function ControlApp() {
       <OutputsDialog />
       <DocumentImportDialog />
       <Toaster
-        theme="dark"
+        theme={scheme}
         position="bottom-right"
         offset={{ bottom: 64, right: 16 }}
         toastOptions={{ classNames: { toast: "!bg-popover !border-hairline-strong !text-foreground", description: "!text-muted-foreground" } }}

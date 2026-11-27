@@ -245,10 +245,10 @@ function TransitionBar() {
   const pct = Math.min(100, ((performance.now() - (startRef.current?.at ?? 0)) / t.durationMs) * 100);
   return (
     <div className="flex items-center gap-2 border-b border-hairline bg-primary/10 px-2 py-1.5">
-      <Timer className="size-3.5 text-[#8fadff]" />
+      <Timer className="size-3.5 text-brand" />
       <div className="min-w-0 flex-1">
         <div className="truncate text-[11px] font-medium">Transition · then “{t.queuedTitle}”</div>
-        <div className="mt-1 h-1 overflow-hidden rounded bg-white/10">
+        <div className="mt-1 h-1 overflow-hidden rounded bg-foreground/10">
           <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
         </div>
       </div>

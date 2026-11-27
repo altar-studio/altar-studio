@@ -3,6 +3,16 @@
 @import "@fontsource-variable/inter";
 @import "@fontsource-variable/outfit";
 @import "@fontsource-variable/jetbrains-mono";
+/* Slide fonts from Google Fonts (SIL Open Font License), bundled so they work offline. */
+@import "@fontsource-variable/montserrat";
+@import "@fontsource-variable/montserrat/wght-italic.css";
+@import "@fontsource-variable/merriweather";
+@import "@fontsource-variable/merriweather/wght-italic.css";
+@import "@fontsource-variable/playfair-display";
+@import "@fontsource-variable/playfair-display/wght-italic.css";
+@import "@fontsource-variable/cinzel";
+@import "@fontsource/bebas-neue";
+@import "@fontsource-variable/caveat";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -44,7 +54,54 @@
   --success: #3ecf8e;
   --warning: #f4b740;
 
+  --brand: #8fadff;
+  --danger-soft: #ff9b9b;
+  --gold: #e9c46a;
+  --scroll-thumb: #3a3d4c;
+  --scroll-thumb-hover: #4c5063;
+
   --radius: 0.625rem;
+  color-scheme: dark;
+}
+
+/* Light interface (Settings → Appearance, or the sun/moon button in the top bar). The slide
+ * thumbnails, Preview and Live keep their real colours; only the workspace chrome changes. */
+html.light:not(.output) {
+  --workspace: #eef0f5;
+  --panel: #ffffff;
+  --panel-raised: #e8ebf2;
+  --panel-sunken: #f5f6fa;
+  --hairline: #dcdfe8;
+  --hairline-strong: #c3c8d4;
+
+  --foreground: #161821;
+  --card-foreground: #161821;
+  --popover: #ffffff;
+  --popover-foreground: #161821;
+  --primary: #3d6cf2;
+  --secondary: #e6e9f0;
+  --secondary-foreground: #161821;
+  --muted: #eceef4;
+  --muted-foreground: #5b6273;
+  --accent: #e3e7f0;
+  --accent-foreground: #161821;
+  --destructive: #d94444;
+  --input: #cfd4df;
+  --ring: #3d6cf2;
+
+  --live: #e04848;
+  --preview: #c98a0c;
+  --staged: #3d6cf2;
+  --success: #1f9e66;
+  --warning: #b9800a;
+
+  --brand: #2f5ee0;
+  --danger-soft: #c93a3a;
+  --gold: #a77a12;
+  --scroll-thumb: #c5cad6;
+  --scroll-thumb-hover: #a9afbe;
+
+  color-scheme: light;
 }
 
 @theme inline {
@@ -83,6 +140,11 @@
   --color-staged: var(--staged);
   --color-success: var(--success);
   --color-warning: var(--warning);
+  --color-brand: var(--brand);
+  --color-danger-soft: var(--danger-soft);
+  --color-gold: var(--gold);
+  --color-scroll-thumb: var(--scroll-thumb);
+  --color-scroll-thumb-hover: var(--scroll-thumb-hover);
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -123,13 +185,13 @@
     height: 10px;
   }
   ::-webkit-scrollbar-thumb {
-    background: #3a3d4c;
+    background: var(--scroll-thumb);
     border-radius: 999px;
     border: 3px solid transparent;
     background-clip: content-box;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: #4c5063;
+    background: var(--scroll-thumb-hover);
     background-clip: content-box;
     border: 3px solid transparent;
   }

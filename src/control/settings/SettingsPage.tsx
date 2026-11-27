@@ -1,7 +1,7 @@
 /* Settings: church profile, displays, presentation behaviour, confidence, Bibles, workspace storage
  * and backups, shortcuts and about (spec "Navigation and first run"). */
 import * as React from "react";
-import { Archive, BookOpen, Building2, Download, FolderOpen, Info, Keyboard, Monitor, Presentation, RotateCcw, ScreenShare, Trash2, Upload } from "lucide-react";
+import { Archive, BookOpen, Building2, Download, FolderOpen, Info, Keyboard, Monitor, Moon, Paintbrush, Presentation, RotateCcw, ScreenShare, Sun, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,11 +15,14 @@ import { useWorkspace } from "@/state/workspace";
 import { SECTIONS } from "@/state/ui";
 import { OutputsPanel } from "../OutputsDialog";
 import { SHORTCUTS } from "../keyboard";
-import { AssetPicker, AssetThumb } from "../editors/shared";
+import { AssetPicker, AssetThumb, FontChoiceFields } from "../editors/shared";
+import { useAppearance } from "@/state/appearance";
+import type { AppSettings, FontChoice } from "@/lib/types";
 import { Logo } from "../ControlApp";
 
 const TABS = [
   { id: "church", label: "Church profile", icon: Building2 },
+  { id: "appearance", label: "Appearance & fonts", icon: Paintbrush },
   { id: "displays", label: "Displays", icon: Monitor },
   { id: "presentation", label: "Presentation", icon: Presentation },
   { id: "confidence", label: "Stage display", icon: ScreenShare },
@@ -48,6 +51,7 @@ export function SettingsPage() {
       <ScrollArea className="min-w-0 flex-1">
         <div className="mx-auto max-w-3xl p-8">
           {tab === "church" && <ChurchSettings />}
+          {tab === "appearance" && <AppearanceSettings />}
           {tab === "displays" && (
             <Page title="Displays" description="Assign the audience projector and an optional stage display. Identify shows a numbered test pattern on every screen.">
               <OutputsPanel />
@@ -115,6 +119,65 @@ function ChurchSettings() {
         </Field>
       </Card>
       <AssetPicker open={pick} onOpenChange={setPick} kinds={["image"]} onPick={(a) => set({ logoHash: a.hash })} />
+    </Page>
+  );
+}
+
+const FONT_KINDS: { key: keyof NonNullable<AppSettings["fonts"]>; label: string; hint: string; heading: boolean; sample: string; fallback: { text: string; heading: string } }[] = [
+  { key: "song", label: "Songs & hymns", hint: "Lyrics on every song and hymn slide.", heading: false, sample: "Amazing grace, how sweet the sound", fallback: { text: "Outfit Variable", heading: "Outfit Variable" } },
+  { key: "scripture", label: "Scripture", hint: "Verse text projected from the Bible.", heading: false, sample: "The LORD is my shepherd; I shall not want.", fallback: { text: "Georgia", heading: "Outfit Variable" } },
+  { key: "presentation", label: "Prayers, The Word & slides", hint: "Body text and headings. A presentation can still choose its own fonts in its editor.", heading: true, sample: "Walk in the light as He is in the light", fallback: { text: "Inter Variable", heading: "Outfit Variable" } },
+];
+
+function AppearanceSettings() {
+  const scheme = useAppearance((s) => s.scheme);
+  const fonts = useWorkspace((s) => s.settings.fonts);
+  const update = useWorkspace((s) => s.updateSettings);
+  const setFont = (key: (typeof FONT_KINDS)[number]["key"], f: FontChoice | undefined) => void update({ fonts: { ...(fonts ?? {}), [key]: f } });
+  return (
+    <Page title="Appearance & fonts" description="The look of this control window, and the fonts used on the audience slides.">
+      <Card>
+        <div className="text-sm font-medium">Interface theme</div>
+        <p className="-mt-2 text-xs text-muted-foreground">Dark is easier on the eyes in a dim sanctuary. Slides, Preview and Live always show their real colours.</p>
+        <div className="grid grid-cols-2 gap-3">
+          {(["dark", "light"] as const).map((m) => (
+            <button
+              key={m}
+              onClick={() => useAppearance.getState().setScheme(m)}
+              aria-pressed={scheme === m}
+              className={cn("flex flex-col gap-2 rounded-lg border-2 p-2 text-left", scheme === m ? "border-primary" : "border-hairline hover:border-hairline-strong")}
+            >
+              <div className={cn("flex h-16 gap-1.5 rounded-md p-1.5", m === "dark" ? "bg-[#191a22]" : "bg-[#eef0f5]")}>
+                <div className={cn("w-1/3 rounded", m === "dark" ? "bg-[#242630]" : "bg-white")} />
+                <div className={cn("flex flex-1 flex-col gap-1 rounded p-1", m === "dark" ? "bg-[#242630]" : "bg-white")}>
+                  <div className="h-1.5 w-2/3 rounded bg-[#4778ff]" />
+                  <div className={cn("h-1.5 w-1/2 rounded", m === "dark" ? "bg-[#454959]" : "bg-[#c3c8d4]")} />
+                </div>
+              </div>
+              <span className="flex items-center gap-1.5 text-[13px] font-medium">
+                {m === "dark" ? <Moon className="size-3.5" /> : <Sun className="size-3.5" />}
+                {m === "dark" ? "Dark (default)" : "Light"}
+              </span>
+            </button>
+          ))}
+        </div>
+      </Card>
+      {FONT_KINDS.map((k) => (
+        <Card key={k.key}>
+          <div className="flex items-start gap-2">
+            <div className="flex-1">
+              <div className="text-sm font-medium">{k.label} font style</div>
+              <p className="text-xs text-muted-foreground">{k.hint} Choices left on “Theme” follow each theme.</p>
+            </div>
+            {fonts?.[k.key] && (
+              <Button size="xs" variant="ghost" onClick={() => setFont(k.key, undefined)}>
+                <RotateCcw /> Use theme fonts
+              </Button>
+            )}
+          </div>
+          <FontChoiceFields value={fonts?.[k.key]} onChange={(f) => setFont(k.key, f)} heading={k.heading} samples={{ text: k.sample, heading: "Sunday Service" }} fallback={k.fallback} />
+        </Card>
+      ))}
     </Page>
   );
 }
@@ -247,7 +310,7 @@ function BibleSettings() {
         return (
           <Card key={b.id}>
             <div className="flex items-start gap-3">
-              <BookOpen className="mt-0.5 size-5 text-[#e9c46a]" />
+              <BookOpen className="mt-0.5 size-5 text-gold" />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="font-semibold">{b.name}</span>

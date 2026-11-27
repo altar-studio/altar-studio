@@ -16,7 +16,7 @@ import { buildItemSlides } from "@/render/layout";
 import { SlideView } from "@/render/SlideRenderer";
 import { useWorkspace } from "@/state/workspace";
 import { notifyLibraryChanged } from "../resources/SongsPanel";
-import { AssetPicker, BackgroundPicker, ColorInput, EditorShell, Section, useDraft } from "./shared";
+import { AssetPicker, BackgroundPicker, ColorInput, EditorShell, FONT_WEIGHTS, FontChoiceFields, Section, fontOptions, useDraft } from "./shared";
 import { ThemeSelect } from "./SongEditor";
 import { PresentationLayoutSection, REGION_PRESETS, RegionFields } from "./PresentationLayoutControls";
 
@@ -243,6 +243,24 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
             </Field>
           </Section>
           <PresentationLayoutSection value={d.layout} onChange={(l, merge) => setData({ layout: l }, merge)} />
+          <Section
+            title="Font style"
+            action={
+              d.font ? (
+                <Button size="xs" variant="ghost" onClick={() => setData({ font: undefined })}>
+                  Reset
+                </Button>
+              ) : undefined
+            }
+          >
+            <p className="-mt-1 text-[11px] text-muted-foreground">Applies to every slide of this {label}. Unset choices follow the theme and Settings → Appearance.</p>
+            <FontChoiceFields
+              value={d.font}
+              onChange={(f) => setData({ font: f })}
+              inherit="Default"
+              samples={{ text: active?.body?.split(/\r?\n/).find((l) => l.trim()) || "Slide text", heading: active?.heading?.trim() || draft.title || "Heading" }}
+            />
+          </Section>
           {active && (
             <Section title={`Slide ${activeIndex + 1}`}>
               <Field label="Slide type">
@@ -329,6 +347,22 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
                   <Field label="Text">
                     <Textarea value={obj.text ?? ""} onChange={(e) => setObj(obj.id, { text: e.target.value })} />
                   </Field>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Field label="Font">
+                      <SimpleSelect size="sm" value={obj.style?.fontFamily ?? "Inter Variable"} onChange={(f) => setObj(obj.id, { style: { ...obj.style, fontFamily: f } }, false)} options={fontOptions()} />
+                    </Field>
+                    <Field label="Weight">
+                      <SimpleSelect size="sm" value={String(obj.style?.fontWeight ?? 600)} onChange={(w) => setObj(obj.id, { style: { ...obj.style, fontWeight: Number(w) } }, false)} options={FONT_WEIGHTS} />
+                    </Field>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4">
+                    <Label className="gap-2">
+                      <Switch checked={!!obj.style?.italic} onCheckedChange={(v) => setObj(obj.id, { style: { ...obj.style, italic: v } }, false)} /> Italic
+                    </Label>
+                    <Label className="gap-2">
+                      <Switch checked={!!obj.style?.uppercase} onCheckedChange={(v) => setObj(obj.id, { style: { ...obj.style, uppercase: v } }, false)} /> Uppercase
+                    </Label>
+                  </div>
                   <div className="grid grid-cols-2 gap-2">
                     <Field label="Size">
                       <Input type="number" value={obj.style?.fontSize ?? 48} onChange={(e) => setObj(obj.id, { style: { ...obj.style, fontSize: Number(e.target.value) } })} className="h-7" />

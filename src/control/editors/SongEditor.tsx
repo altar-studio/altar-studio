@@ -300,7 +300,7 @@ function ArrangementEditor({ data, onChange }: { data: SongData; onChange: (a: s
               onChange(a);
               setDrag(null);
             }}
-            className="flex cursor-grab items-center gap-1 rounded-md bg-primary/15 py-0.5 pr-1 pl-1 text-[11.5px] font-semibold text-[#a9bfff]"
+            className="flex cursor-grab items-center gap-1 rounded-md bg-primary/15 py-0.5 pr-1 pl-1 text-[11.5px] font-semibold text-brand"
           >
             <GripVertical className="size-3 opacity-50" />
             {byId.get(sid)?.short ?? "?"}

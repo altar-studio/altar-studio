@@ -11,7 +11,9 @@ import type { DeckData, PresentationData, PresentationSubtype, Resource } from "
 import { uid } from "@/lib/utils";
 import { useUI, type SectionId } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
+import { ResizableGroup, ResizableHandle, ResizablePanel } from "@/components/ui/resizable";
 import { addToSchedule, ListRow, SearchBox, stageLibraryItem, useListKeys } from "./common";
+import { ScriptureHistory } from "./ScriptureHistory";
 import { notifyLibraryChanged, useLibraryList, useLibraryRefresh } from "./SongsPanel";
 
 const META: Record<PresentationSubtype, { icon: typeof HandHeart; empty: string; section: SectionId }> = {
@@ -63,23 +65,7 @@ export function PresentationsPanel({ subtype }: { subtype: PresentationSubtype }
     }
   };
 
-  return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center gap-2 p-2">
-        <SearchBox value={q} onChange={setQ} placeholder={`Search ${subtype === "sermon" ? "The Word" : subtype === "prayer" ? "prayers" : "presentations"}…`} section={meta.section} className="flex-1" />
-        <Button size="sm" onClick={() => useUI.getState().openEditor({ kind: "presentation", subtype })}>
-          <Plus /> New
-        </Button>
-        {subtype !== "slides" ? (
-          <Button size="sm" variant="secondary" onClick={() => useUI.getState().setImportDocOpen(true)}>
-            <FileUp /> Import document
-          </Button>
-        ) : (
-          <Button size="sm" variant="secondary" onClick={() => void importDeck()}>
-            <FileUp /> Import PowerPoint
-          </Button>
-        )}
-      </div>
+  const listView = (
       <ScrollArea className="min-h-0 flex-1">
         {list.length === 0 ? (
           <EmptyState icon={<Icon />} title={q ? "No matches" : "Nothing here yet"} description={meta.empty} />
@@ -144,6 +130,41 @@ export function PresentationsPanel({ subtype }: { subtype: PresentationSubtype }
           </div>
         )}
       </ScrollArea>
+  );
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex items-center gap-2 p-2">
+        <SearchBox value={q} onChange={setQ} placeholder={`Search ${subtype === "sermon" ? "The Word" : subtype === "prayer" ? "prayers" : "presentations"}…`} section={meta.section} className="flex-1" />
+        <Button size="sm" onClick={() => useUI.getState().openEditor({ kind: "presentation", subtype })}>
+          <Plus /> New
+        </Button>
+        {subtype !== "slides" ? (
+          <Button size="sm" variant="secondary" onClick={() => useUI.getState().setImportDocOpen(true)}>
+            <FileUp /> Import document
+          </Button>
+        ) : (
+          <Button size="sm" variant="secondary" onClick={() => void importDeck()}>
+            <FileUp /> Import PowerPoint
+          </Button>
+        )}
+      </div>
+      {subtype === "sermon" ? (
+        // The Word: documents above, the scriptures sent Live below.
+        <div className="min-h-0 flex-1">
+          <ResizableGroup orientation="vertical" id="word-history">
+            <ResizablePanel defaultSize="58" minSize="20">
+              <div className="flex h-full flex-col">{listView}</div>
+            </ResizablePanel>
+            <ResizableHandle />
+            <ResizablePanel defaultSize="42" minSize="15">
+              <ScriptureHistory />
+            </ResizablePanel>
+          </ResizableGroup>
+        </div>
+      ) : (
+        listView
+      )}
     </div>
   );
 }

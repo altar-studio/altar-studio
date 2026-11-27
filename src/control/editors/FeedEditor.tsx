@@ -102,7 +102,7 @@ export function FeedEditor({ id, subtype, onClose }: { id?: string; subtype?: st
         {d.type === "phone" ? (
           <div className="flex flex-col gap-4 p-6">
             <div className="flex items-start gap-3 rounded-lg border border-hairline bg-panel-sunken p-4">
-              <Smartphone className="mt-0.5 size-5 text-[#8fadff]" />
+              <Smartphone className="mt-0.5 size-5 text-brand" />
               <div className="text-[13px]">
                 <div className="font-semibold">Phone companion pairing</div>
                 <p className="mt-1 text-muted-foreground">
@@ -131,7 +131,7 @@ export function FeedEditor({ id, subtype, onClose }: { id?: string; subtype?: st
               {showIriunHelp && (
                 <div className="mt-3 flex flex-col gap-2 rounded-md border border-hairline bg-panel-sunken p-3 text-[12px]">
                   <div className="flex items-center gap-2 font-semibold">
-                    <Smartphone className="size-4 text-[#8fadff]" /> Iriun Webcam
+                    <Smartphone className="size-4 text-brand" /> Iriun Webcam
                     {iriunDevice ? (
                       <span className="ml-auto rounded bg-success/15 px-1.5 py-px text-[10.5px] font-semibold text-success">Driver found</span>
                     ) : (
@@ -179,7 +179,7 @@ export function FeedEditor({ id, subtype, onClose }: { id?: string; subtype?: st
                 {showIriunHelp && (
                 <div className="mt-3 flex flex-col gap-2 rounded-md border border-hairline bg-panel-sunken p-3 text-[12px]">
                   <div className="flex items-center gap-2 font-semibold">
-                    <Smartphone className="size-4 text-[#8fadff]" /> Iriun Webcam
+                    <Smartphone className="size-4 text-brand" /> Iriun Webcam
                     {iriunDevice ? (
                       <span className="ml-auto rounded bg-success/15 px-1.5 py-px text-[10.5px] font-semibold text-success">Driver found</span>
                     ) : (

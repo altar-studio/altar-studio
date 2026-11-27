@@ -1,7 +1,8 @@
-import { AlertTriangle, Check, CircleHelp, Loader2, MonitorSpeaker, MonitorUp, Redo2, Undo2 } from "lucide-react";
+import { AlertTriangle, Check, CircleHelp, Loader2, MonitorSpeaker, MonitorUp, Moon, Redo2, Sun, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tip } from "@/components/ui/overlay";
 import { cn } from "@/lib/utils";
+import { useAppearance } from "@/state/appearance";
 import { usePresent } from "@/state/present";
 import { useService } from "@/state/service";
 import { useUI, type Page } from "@/state/ui";
@@ -86,6 +87,7 @@ export function TopBar() {
             <MonitorUp />
           </Button>
         </Tip>
+        <SchemeToggle />
         <Tip label="Keyboard shortcuts" shortcut="F1">
           <Button variant="ghost" size="icon-sm" onClick={() => setShortcutsOpen(true)} aria-label="Keyboard shortcuts">
             <CircleHelp />
@@ -93,6 +95,19 @@ export function TopBar() {
         </Tip>
       </div>
     </header>
+  );
+}
+
+/** Light / dark interface switch (dark by default). */
+export function SchemeToggle() {
+  const scheme = useAppearance((s) => s.scheme);
+  const label = scheme === "dark" ? "Switch to light mode" : "Switch to dark mode";
+  return (
+    <Tip label={label}>
+      <Button variant="ghost" size="icon-sm" onClick={() => useAppearance.getState().toggle()} aria-label={label}>
+        {scheme === "dark" ? <Sun /> : <Moon />}
+      </Button>
+    </Tip>
   );
 }
 

@@ -60,6 +60,21 @@ export interface TextStyle {
   outline: { enabled: boolean; color: string; width: number };
 }
 
+/** Font choices laid over a theme's text; unset fields keep the theme's own. */
+export interface FontStyle {
+  fontFamily?: string;
+  fontWeight?: number;
+  italic?: boolean;
+  uppercase?: boolean;
+  letterSpacing?: number;
+}
+
+/** Body text and heading fonts (app-wide per content type, or for one presentation). */
+export interface FontChoice {
+  text?: FontStyle;
+  heading?: FontStyle;
+}
+
 export interface Margins {
   top: number;
   right: number;
@@ -207,6 +222,8 @@ export interface PresentationData {
   themeId?: string;
   background?: BackgroundRef;
   layout?: PresentationLayout;
+  /** Fonts for this presentation, over the theme and the app's font settings. */
+  font?: FontChoice;
   slides: EditableSlide[];
   leader?: string;
   references?: string[];
@@ -629,4 +646,6 @@ export interface AppSettings {
   itemTransition: FxSettings;
   shortcuts: Record<string, string>;
   hiddenSections: string[];
+  /** Slide fonts per content type, over the theme's fonts. */
+  fonts?: { song?: FontChoice; scripture?: FontChoice; presentation?: FontChoice };
 }
