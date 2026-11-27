@@ -593,6 +593,7 @@ export interface MonitorInfo {
   key: string;
   index: number;
   name: string;
+  /** Pixel resolution, for labels. */
   width: number;
   height: number;
   x: number;
@@ -600,6 +601,8 @@ export interface MonitorInfo {
   scaleFactor: number;
   isPrimary: boolean;
   isControl: boolean;
+  /** Position in the desktop arrangement (points on macOS, pixels elsewhere); displays never overlap here. */
+  bounds: { x: number; y: number; width: number; height: number };
 }
 
 export interface BiblePack {

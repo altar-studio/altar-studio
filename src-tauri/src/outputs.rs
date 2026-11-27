@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{
-    AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Monitor, PhysicalPosition, PhysicalSize, Position, Size,
+    State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
 use crate::coordinator::{Coordinator, OutputInfo, OutputMode, broadcast};
@@ -18,6 +18,7 @@ pub struct MonitorInfo {
     pub key: String,
     pub index: usize,
     pub name: String,
+    /// Pixel resolution as reported by the runtime (for labels only).
     pub width: u32,
     pub height: u32,
     pub x: i32,
@@ -25,6 +26,74 @@ pub struct MonitorInfo {
     pub scale_factor: f64,
     pub is_primary: bool,
     pub is_control: bool,
+    /// Where the display sits in the desktop arrangement, in the coordinate space the OS uses to
+    /// place windows. Displays tile here without overlapping; draw layout maps from this.
+    pub bounds: DesktopRect,
+}
+
+/// The coordinate space an OS uses for one desktop spanning several displays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DesktopSpace {
+    /// macOS: one global space measured in points. The runtime reports each monitor's origin and
+    /// size multiplied by that monitor's own scale factor, so on a Retina laptop next to a 1x
+    /// external screen those "physical" rectangles overlap and must be divided back to points.
+    Logical,
+    /// Windows and X11: one virtual screen measured in physical pixels, reported as-is.
+    Physical,
+}
+
+const DESKTOP_SPACE: DesktopSpace = if cfg!(target_os = "macos") { DesktopSpace::Logical } else { DesktopSpace::Physical };
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// A monitor's rectangle in the desktop space, from the runtime's per-monitor physical values.
+fn desktop_rect(pos: PhysicalPosition<i32>, size: PhysicalSize<u32>, scale_factor: f64, space: DesktopSpace) -> DesktopRect {
+    let s = match space {
+        DesktopSpace::Physical => 1.0,
+        DesktopSpace::Logical if scale_factor.is_finite() && scale_factor > 0.0 => scale_factor,
+        DesktopSpace::Logical => 1.0,
+    };
+    DesktopRect {
+        x: f64::from(pos.x) / s,
+        y: f64::from(pos.y) / s,
+        width: f64::from(size.width) / s,
+        height: f64::from(size.height) / s,
+    }
+}
+
+/// Window position and size that cover `rect`, in the unit the OS places windows with. A physical
+/// value would be divided by the scale factor of whichever screen the window is on *now* (macOS),
+/// which sends it to the wrong display; a logical one would be multiplied by it (Windows).
+fn window_placement(rect: DesktopRect, space: DesktopSpace) -> (Position, Size) {
+    match space {
+        DesktopSpace::Logical => (
+            LogicalPosition::new(rect.x, rect.y).into(),
+            LogicalSize::new(rect.width, rect.height).into(),
+        ),
+        DesktopSpace::Physical => (
+            PhysicalPosition::new(rect.x.round() as i32, rect.y.round() as i32).into(),
+            PhysicalSize::new(rect.width.round() as u32, rect.height.round() as u32).into(),
+        ),
+    }
+}
+
+fn monitor_bounds(m: &Monitor) -> DesktopRect {
+    desktop_rect(*m.position(), *m.size(), m.scale_factor(), DESKTOP_SPACE)
+}
+
+/// Move and size a (hidden) window so it exactly covers monitor `m`.
+fn place_on_monitor(window: &WebviewWindow, m: &Monitor) -> AppResult<()> {
+    let (pos, size) = window_placement(monitor_bounds(m), DESKTOP_SPACE);
+    window.set_position(pos)?;
+    window.set_size(size)?;
+    Ok(())
 }
 
 fn monitor_key(m: &Monitor) -> String {
@@ -66,6 +135,7 @@ pub fn list_monitors(app: &AppHandle) -> AppResult<Vec<MonitorInfo>> {
                 scale_factor: m.scale_factor(),
                 is_primary: primary.as_deref() == Some(key.as_str()),
                 is_control: current.as_deref() == Some(key.as_str()),
+                bounds: monitor_bounds(m),
                 key,
             }
         })
@@ -94,7 +164,8 @@ fn find_monitor(app: &AppHandle, key: &str) -> AppResult<Monitor> {
 }
 
 /// Create (or recreate) an output window on the chosen monitor. The window is created hidden with a
-/// black background, positioned with physical coordinates, made fullscreen and only then shown.
+/// black background and placed over the monitor in the OS's desktop coordinates; `reveal` shows it
+/// and makes it fullscreen there.
 #[tauri::command]
 pub async fn output_open(app: AppHandle, coord: State<'_, Coordinator>, role: String, monitor_key: String) -> AppResult<()> {
     if role != "audience" && role != "confidence" {
@@ -106,8 +177,6 @@ pub async fn output_open(app: AppHandle, coord: State<'_, Coordinator>, role: St
     }
     let session = uuid::Uuid::new_v4().to_string();
     let title = if role == "audience" { "Altar Studio — Audience" } else { "Altar Studio — Confidence" };
-    let pos: PhysicalPosition<i32> = *monitor.position();
-    let size: PhysicalSize<u32> = *monitor.size();
     // Role and window-session ID are injected before any page script runs (query strings are not
     // reliable for app URLs, and inline scripts are blocked by the CSP).
     let init = format!(
@@ -132,9 +201,9 @@ pub async fn output_open(app: AppHandle, coord: State<'_, Coordinator>, role: St
     let window = builder.build()?;
     // Cameras in the scene must never trigger a permission prompt on the projector.
     crate::permissions::grant_camera(&window);
-    // Physical coordinates; never multiply an already-physical position by the scale factor.
-    window.set_position(pos)?;
-    window.set_size(size)?;
+    // Cover the target display before the window is shown: fullscreen (in `reveal`) applies to
+    // whichever display the window is on at that moment.
+    place_on_monitor(&window, &monitor)?;
     // The window stays hidden until it acknowledges its first (black) frame, so no unstyled or
     // white content can reach the projector. A bounded fallback reveals it anyway.
     let app2 = app.clone();
@@ -206,8 +275,7 @@ pub async fn output_identify(app: AppHandle, seconds: Option<u64>) -> AppResult<
             None => builder,
         };
         let w = builder.build()?;
-        w.set_position(*m.position())?;
-        w.set_size(*m.size())?;
+        place_on_monitor(&w, m)?;
         w.show()?;
         labels.push(label);
     }
@@ -287,4 +355,106 @@ pub fn spawn_display_watch(app: AppHandle) {
             let _ = app.emit("output:lost", serde_json::json!({ "role": role, "monitor": key }));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(x: f64, y: f64, width: f64, height: f64) -> DesktopRect {
+        DesktopRect { x, y, width, height }
+    }
+
+    fn overlaps(a: DesktopRect, b: DesktopRect) -> bool {
+        a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+    }
+
+    /// What the runtime reports on macOS for a 1512×982 pt Retina laptop (2x) with a 1920×1080 1x
+    /// display arranged to its right: origins and sizes multiplied by each display's own scale.
+    fn mac_laptop() -> (PhysicalPosition<i32>, PhysicalSize<u32>, f64) {
+        (PhysicalPosition::new(0, 0), PhysicalSize::new(3024, 1964), 2.0)
+    }
+    fn mac_external() -> (PhysicalPosition<i32>, PhysicalSize<u32>, f64) {
+        (PhysicalPosition::new(1512, 0), PhysicalSize::new(1920, 1080), 1.0)
+    }
+
+    #[test]
+    fn mac_reported_rectangles_overlap_without_conversion() {
+        // The bug: read as physical pixels, the external display sits inside the laptop.
+        let (lp, ls, _) = mac_laptop();
+        let (ep, es, _) = mac_external();
+        let laptop = desktop_rect(lp, ls, 2.0, DesktopSpace::Physical);
+        let external = desktop_rect(ep, es, 1.0, DesktopSpace::Physical);
+        assert!(overlaps(laptop, external));
+    }
+
+    #[test]
+    fn mac_displays_tile_side_by_side_in_points() {
+        let (lp, ls, lsf) = mac_laptop();
+        let (ep, es, esf) = mac_external();
+        let laptop = desktop_rect(lp, ls, lsf, DesktopSpace::Logical);
+        let external = desktop_rect(ep, es, esf, DesktopSpace::Logical);
+        assert_eq!(laptop, rect(0.0, 0.0, 1512.0, 982.0));
+        assert_eq!(external, rect(1512.0, 0.0, 1920.0, 1080.0));
+        assert!(!overlaps(laptop, external));
+        assert_eq!(laptop.x + laptop.width, external.x);
+    }
+
+    #[test]
+    fn mac_retina_display_left_of_and_above_the_main_one() {
+        // A 2x display at (-1512, -982) pt is reported at (-3024, -1964).
+        let r = desktop_rect(PhysicalPosition::new(-3024, -1964), PhysicalSize::new(3024, 1964), 2.0, DesktopSpace::Logical);
+        assert_eq!(r, rect(-1512.0, -982.0, 1512.0, 982.0));
+    }
+
+    #[test]
+    fn invalid_scale_factor_is_treated_as_one() {
+        for sf in [0.0, -2.0, f64::NAN, f64::INFINITY] {
+            let r = desktop_rect(PhysicalPosition::new(1920, 0), PhysicalSize::new(1280, 720), sf, DesktopSpace::Logical);
+            assert_eq!(r, rect(1920.0, 0.0, 1280.0, 720.0));
+        }
+    }
+
+    #[test]
+    fn windows_physical_virtual_screen_is_unchanged() {
+        // Windows reports true virtual-screen pixels: a 150% laptop and a 100% monitor to its
+        // right already tile, so nothing may be divided by the scale factor.
+        let laptop = desktop_rect(PhysicalPosition::new(0, 0), PhysicalSize::new(2880, 1800), 1.5, DesktopSpace::Physical);
+        let external = desktop_rect(PhysicalPosition::new(2880, 0), PhysicalSize::new(1920, 1080), 1.0, DesktopSpace::Physical);
+        assert_eq!(laptop, rect(0.0, 0.0, 2880.0, 1800.0));
+        assert_eq!(external, rect(2880.0, 0.0, 1920.0, 1080.0));
+        assert!(!overlaps(laptop, external));
+        let left = desktop_rect(PhysicalPosition::new(-1920, -200), PhysicalSize::new(1920, 1080), 1.25, DesktopSpace::Physical);
+        assert_eq!(left, rect(-1920.0, -200.0, 1920.0, 1080.0));
+    }
+
+    #[test]
+    fn mac_windows_are_placed_in_points() {
+        let (pos, size) = window_placement(rect(1512.0, 0.0, 1920.0, 1080.0), DesktopSpace::Logical);
+        assert_eq!(pos, Position::Logical(LogicalPosition::new(1512.0, 0.0)));
+        assert_eq!(size, Size::Logical(LogicalSize::new(1920.0, 1080.0)));
+    }
+
+    #[test]
+    fn windows_windows_are_placed_in_pixels() {
+        let (pos, size) = window_placement(rect(-1920.0, -200.0, 1920.0, 1080.0), DesktopSpace::Physical);
+        assert_eq!(pos, Position::Physical(PhysicalPosition::new(-1920, -200)));
+        assert_eq!(size, Size::Physical(PhysicalSize::new(1920, 1080)));
+    }
+
+    #[test]
+    fn placement_round_trips_the_reported_monitor_on_each_platform() {
+        let (ep, es, esf) = mac_external();
+        let (pos, _) = window_placement(desktop_rect(ep, es, esf, DesktopSpace::Physical), DesktopSpace::Physical);
+        assert_eq!(pos, Position::Physical(ep));
+        let (lp, ls, lsf) = mac_laptop();
+        let (_, size) = window_placement(desktop_rect(lp, ls, lsf, DesktopSpace::Logical), DesktopSpace::Logical);
+        assert_eq!(size.to_physical::<u32>(lsf), ls);
+    }
+
+    #[test]
+    fn desktop_space_matches_the_platform() {
+        let expected = if cfg!(target_os = "macos") { DesktopSpace::Logical } else { DesktopSpace::Physical };
+        assert_eq!(DESKTOP_SPACE, expected);
+    }
 }

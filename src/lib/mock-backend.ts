@@ -343,8 +343,10 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
       throw "Not available in browser preview";
     case "monitors_list":
       return [
-        { key: "Built-in@0,0", index: 0, name: "Built-in Display", width: 2560, height: 1600, x: 0, y: 0, scaleFactor: 2, isPrimary: true, isControl: true },
-        { key: "Projector@2560,0", index: 1, name: "Projector (simulated)", width: 1920, height: 1080, x: 2560, y: 0, scaleFactor: 1, isPrimary: false, isControl: false },
+        // Shaped like macOS reports a Retina laptop with a 1x projector to its right: x/y/width/height
+        // overlap (each display's points times its own scale); bounds are the real arrangement.
+        { key: "Built-in@0,0", index: 0, name: "Built-in Display", width: 2560, height: 1600, x: 0, y: 0, scaleFactor: 2, isPrimary: true, isControl: true, bounds: { x: 0, y: 0, width: 1280, height: 800 } },
+        { key: "Projector@1280,0", index: 1, name: "Projector (simulated)", width: 1920, height: 1080, x: 1280, y: 0, scaleFactor: 1, isPrimary: false, isControl: false, bounds: { x: 1280, y: 0, width: 1920, height: 1080 } },
       ];
     case "output_open":
       live[a.role as "audience" | "confidence"] = { role: a.role, session: "mock", monitor: a.monitorKey, monitorName: "Simulated", ackRevision: live.revision, ackAt: now() };
