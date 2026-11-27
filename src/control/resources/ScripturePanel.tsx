@@ -406,7 +406,7 @@ function ReferenceField({
         {parts.map((p) => (
           <span
             key={p.label}
-            className={cn("rounded px-1.5 py-px", p.active ? "bg-primary/20 text-[#a9bfff]" : "bg-panel-raised text-muted-foreground", !p.value && "opacity-60")}
+            className={cn("rounded px-1.5 py-px", p.active ? "bg-primary/20 text-brand" : "bg-panel-raised text-muted-foreground", !p.value && "opacity-60")}
           >
             {p.label}: <span className="font-semibold text-foreground">{p.value || "—"}</span>
           </span>

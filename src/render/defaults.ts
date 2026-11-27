@@ -25,9 +25,20 @@ export function defaultLowerThirdBand(p: Partial<LowerThirdBand> = {}): LowerThi
   };
 }
 
-export const AUDIENCE_FONTS = [
+/** Google Fonts bundled with the app (work offline and on every output). */
+export const BUNDLED_FONTS = [
   "Outfit Variable",
   "Inter Variable",
+  "Montserrat Variable", // clean modern sans
+  "Merriweather Variable", // very readable serif for scripture
+  "Playfair Display Variable", // elegant serif for titles
+  "Cinzel Variable", // classical capitals
+  "Bebas Neue", // tall block capitals
+  "Caveat Variable", // clear handwriting
+];
+
+export const AUDIENCE_FONTS = [
+  ...BUNDLED_FONTS,
   "Arial",
   "Segoe UI",
   "Helvetica Neue",
@@ -37,6 +48,16 @@ export const AUDIENCE_FONTS = [
   "Trebuchet MS",
   "Tahoma",
   "Palatino Linotype",
+  "Book Antiqua",
+  "Garamond",
+  "Cambria",
+  "Calibri",
+  "Candara",
+  "Century Gothic",
+  "Franklin Gothic Medium",
+  "Lucida Sans Unicode",
+  "Corbel",
+  "Constantia",
   "Impact",
 ];
 

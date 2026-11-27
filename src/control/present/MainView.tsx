@@ -191,6 +191,7 @@ function EntryBlock({
             <Thumb
               key={slide.id}
               slide={slide}
+              entryId={entry.item.id}
               index={i}
               selected={selection?.itemId === entry.item.id && selection.index === i}
               isLive={liveItemId === entry.item.id && liveIndex === i}
@@ -206,6 +207,7 @@ function EntryBlock({
 
 function Thumb({
   slide,
+  entryId,
   index,
   selected,
   isLive,
@@ -213,6 +215,8 @@ function Thumb({
   onSelect,
 }: {
   slide: RenderSlide;
+  /** Staged entry the slide belongs to (a group shown as one item holds slides of several items). */
+  entryId: string;
   index: number;
   selected: boolean;
   isLive: boolean;
@@ -223,7 +227,7 @@ function Thumb({
   const quickLive = !useUI((s) => s.liveDetailsOpen);
   return (
     <button
-      data-slide={`${slide.itemId}:${index}`}
+      data-slide={`${entryId}:${index}`}
       data-enter-gesture="true"
       onClick={() => {
         onSelect();
@@ -248,7 +252,7 @@ function Thumb({
         <span className="font-mono text-muted-foreground">{index + 1}</span>
         <span className="min-w-0 flex-1 truncate font-semibold">{slide.label}</span>
         {slide.background.type === "video" && <Play className="size-3 text-muted-foreground" aria-label="Video background" />}
-        {slide.media && <Play className="size-3 text-[#8fadff]" aria-label="Video" />}
+        {slide.media && <Play className="size-3 text-brand" aria-label="Video" />}
         {(slide.layout === "split" || slide.layout === "camera") && <Video className="size-3 text-muted-foreground" aria-label="Camera" />}
         {!slide.ready ? (
           <AlertTriangle className="size-3 text-destructive" aria-label="Not ready" />
@@ -365,7 +369,7 @@ function AudioCue({ item }: { item: ScheduleItem }) {
   }, [asset?.path]);
   return (
     <div className="flex items-center gap-3 rounded-lg border border-hairline bg-panel-sunken p-3 text-xs">
-      <Volume2 className="size-4 text-[#8fadff]" />
+      <Volume2 className="size-4 text-brand" />
       <div className="min-w-0 flex-1">
         <div className="font-semibold">Audio cue — {snap.name}</div>
         <div className="text-muted-foreground">Separate from visual items. Plays from this computer’s audio output.</div>
@@ -408,7 +412,11 @@ function LayoutSelector({ entry, source }: { entry: StagedEntry; source: string 
   const apply = (patch: Partial<SplitLayout>) => {
     const next = { ...layout, ...patch };
     if (next.mode !== "full" && !next.feedId) next.feedId = feedList[0]?.id;
-    if (source === "item") {
+    if (entry.members) {
+      // A verse range shown as one item: every verse takes the layout.
+      for (const m of entry.members) useService.getState().updateItem(m.id, { layout: next });
+      usePresent.getState().restageCurrent();
+    } else if (source === "item") {
       useService.getState().updateItem(item.id, { layout: next });
       usePresent.getState().restageCurrent();
     } else {

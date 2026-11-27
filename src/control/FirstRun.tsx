@@ -108,7 +108,7 @@ export function FirstRun({ info, onDone }: { info: WorkspaceInfo; onDone: () => 
                   <Checkbox checked={sample} onCheckedChange={(v) => setSample(v === true)} className="mt-0.5" />
                   <div>
                     <div className="flex items-center gap-2 text-sm font-medium">
-                      <Sparkles className="size-4 text-[#8fadff]" /> Sample service and library
+                      <Sparkles className="size-4 text-brand" /> Sample service and library
                     </div>
                     <div className="text-xs text-muted-foreground">Public-domain hymns, an original song, prayers, a sermon outline, themes, breakers and lower thirds.</div>
                   </div>
@@ -117,7 +117,7 @@ export function FirstRun({ info, onDone }: { info: WorkspaceInfo; onDone: () => 
                   <Checkbox checked={bible} onCheckedChange={(v) => setBible(v === true)} className="mt-0.5" />
                   <div>
                     <div className="flex items-center gap-2 text-sm font-medium">
-                      <BookOpen className="size-4 text-[#e9c46a]" /> King James Version (complete)
+                      <BookOpen className="size-4 text-gold" /> King James Version (complete)
                     </div>
                     <div className="text-xs text-muted-foreground">
                       The full public-domain KJV (66 books, 31,102 verses), stored on this computer. Add other approved packs later in Settings → Bibles.

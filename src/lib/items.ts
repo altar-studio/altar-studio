@@ -1,5 +1,5 @@
 /* Schedule item factories and helpers. Adding a library resource captures a versioned snapshot (FR11). */
-import { formatReference } from "./bible";
+import { formatReference, mergeRanges } from "./bible";
 import type {
   Asset,
   BreakerData,
@@ -44,6 +44,26 @@ export function itemFromResource(r: Resource): ScheduleItem | null {
 export function scriptureItem(snap: ScriptureSnapshot): ScheduleItem {
   const ref = formatReference(snap.bookName, snap.chapter, snap.start, snap.end, snap.ranges);
   return { type: "item", id: uid(), kind: "scripture", title: `${ref} (${snap.attribution ?? snap.translation.toUpperCase()})`, snapshot: snap };
+}
+
+/** One passage from several scripture snapshots of the same chapter (a dragged range split into
+ *  one item per verse); null when they span translations, books or chapters. */
+export function mergeScriptureSnapshots(snaps: ScriptureSnapshot[]): ScriptureSnapshot | null {
+  if (!snaps.length) return null;
+  const a = snaps[0];
+  if (!snaps.every((s) => s.translation === a.translation && s.book === a.book && s.chapter === a.chapter)) return null;
+  const byVerse = new Map<number, { verse: number; text: string }>();
+  for (const s of snaps) for (const v of s.verses) byVerse.set(v.verse, v);
+  const verses = [...byVerse.values()].sort((x, y) => x.verse - y.verse);
+  if (!verses.length) return null;
+  const ranges = mergeRanges(verses.map((v) => [v.verse, v.verse] as [number, number]));
+  return {
+    ...a,
+    start: ranges[0][0],
+    end: ranges[ranges.length - 1][1],
+    ranges: ranges.length > 1 ? ranges : undefined,
+    verses,
+  };
 }
 
 export function mediaItem(a: Asset): ScheduleItem {
