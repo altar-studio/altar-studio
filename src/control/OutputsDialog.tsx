@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Badge, Field, Separator } from "@/components/ui/misc";
 import { SimpleSelect } from "@/components/ui/menu";
 import { api, errorMessage } from "@/lib/api";
+import { layoutDisplays } from "@/lib/displays";
 import type { MonitorInfo } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { usePresent } from "@/state/present";
@@ -75,42 +76,43 @@ export function OutputsPanel() {
     }
   };
 
-  const minX = Math.min(0, ...monitors.map((m) => m.x));
-  const minY = Math.min(0, ...monitors.map((m) => m.y));
-  const maxX = Math.max(1, ...monitors.map((m) => m.x + m.width));
-  const maxY = Math.max(1, ...monitors.map((m) => m.y + m.height));
-  const scale = Math.min(560 / (maxX - minX), 150 / (maxY - minY));
+  // Drawn from `bounds` (the OS's desktop arrangement), not the pixel sizes: on macOS a Retina
+  // display's pixel rectangle would overlap its neighbours.
+  const map = layoutDisplays(monitors, 560, 140);
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="relative flex h-[170px] items-center justify-center rounded-lg border border-hairline bg-panel-sunken">
-        <div className="relative" style={{ width: (maxX - minX) * scale, height: (maxY - minY) * scale }}>
-          {monitors.map((m) => {
-            const role = settings.displays.audience === m.key ? "Audience" : settings.displays.confidence === m.key ? "Stage" : null;
-            return (
-              <div
-                key={m.key}
-                className={cn(
-                  "absolute flex flex-col items-center justify-center rounded-md border-2 text-center text-[11px]",
-                  role === "Audience" ? "border-live bg-live/10" : role === "Stage" ? "border-primary bg-primary/10" : "border-hairline-strong bg-panel",
-                )}
-                style={{ left: (m.x - minX) * scale, top: (m.y - minY) * scale, width: m.width * scale - 4, height: m.height * scale - 4 }}
-              >
-                <span className="font-display text-lg font-bold">{m.index + 1}</span>
-                <span className="max-w-full truncate px-1">{displayLabel(m)}</span>
-                {m.isControl && <span className="text-[10px] text-muted-foreground">Control</span>}
-                {role && <span className="text-[10px] font-semibold">{role}</span>}
-              </div>
-            );
-          })}
-        </div>
-        <div className="absolute top-2 right-2 flex gap-1">
+      <div className="flex flex-col gap-1 rounded-lg border border-hairline bg-panel-sunken p-2">
+        <div className="flex justify-end gap-1">
           <Button size="xs" variant="secondary" onClick={() => void refresh()}>
             <RefreshCw /> Refresh
           </Button>
           <Button size="xs" variant="secondary" onClick={() => void api.outputIdentify(4)}>
             <ScanEye /> Identify displays
           </Button>
+        </div>
+        <div className="flex h-[150px] items-center justify-center">
+          <div className="relative" style={{ width: map.width, height: map.height }}>
+            {monitors.map((m, i) => {
+              const role = settings.displays.audience === m.key ? "Audience" : settings.displays.confidence === m.key ? "Stage" : null;
+              const box = map.boxes[i];
+              return (
+                <div
+                  key={m.key}
+                  className={cn(
+                    "absolute flex flex-col items-center justify-center rounded-md border-2 text-center text-[11px]",
+                    role === "Audience" ? "border-live bg-live/10" : role === "Stage" ? "border-primary bg-primary/10" : "border-hairline-strong bg-panel",
+                  )}
+                  style={{ left: box.left, top: box.top, width: Math.max(0, box.width - 4), height: Math.max(0, box.height - 4) }}
+                >
+                  <span className="font-display text-lg font-bold">{m.index + 1}</span>
+                  <span className="max-w-full truncate px-1">{displayLabel(m)}</span>
+                  {m.isControl && <span className="text-[10px] text-muted-foreground">Control</span>}
+                  {role && <span className="text-[10px] font-semibold">{role}</span>}
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
 

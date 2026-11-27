@@ -38,6 +38,8 @@ version = "0.2.2"
 dependencies = [
  "chrono",
  "hex",
+ "objc2",
+ "objc2-app-kit",
  "quick-xml 0.37.5",
  "rusqlite",
  "serde",
