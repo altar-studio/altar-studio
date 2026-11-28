@@ -1,18 +1,20 @@
 /* Main View: staged slides of the selected group, item or typed scripture range, with item
  * separators, readiness and clear Staged/Preview/Live markers (SCH02–SCH04, FR18). */
 import * as React from "react";
-import { AlertTriangle, ArrowLeft, Columns2, Eye, History, LayoutGrid, Pencil, Play, Send, SkipBack, StickyNote, Trash2, Video, Volume2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Columns2, Eye, History, LayoutGrid, Pause, Pencil, Play, Repeat, Send, SkipBack, Square, StickyNote, Timer, Trash2, Video, Volume2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Badge, EmptyState, ScrollArea, Slider } from "@/components/ui/misc";
 import { Tip } from "@/components/ui/overlay";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, SimpleSelect } from "@/components/ui/menu";
 import { api } from "@/lib/api";
-import { KIND_LABEL } from "@/lib/items";
-import type { RenderSlide, ScheduleItem, SplitLayout } from "@/lib/types";
+import { findNode, KIND_LABEL } from "@/lib/items";
+import type { RenderSlide, ScheduleGroup, ScheduleItem, SplitLayout } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { SlideView } from "@/render/SlideRenderer";
 import { usePresent, type StagedEntry } from "@/state/present";
 import { useService } from "@/state/service";
+import { slideshowOf, useSlideshow } from "@/state/slideshow";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
 import { PanelShell } from "./PresentPage";
@@ -64,6 +66,7 @@ export function MainView() {
       actions={
         <>
           <LiveHistoryButtons />
+          {staged?.source === "group" && staged.nodeId && <SlideshowControls groupId={staged.nodeId} />}
           {previousStaged && (
             <Tip label={`Back to ${previousStaged.title}`}>
               <Button variant="ghost" size="xs" onClick={() => usePresent.getState().goBack()}>
@@ -281,6 +284,81 @@ function Thumb({
 
 /** Previous live (send the item that was live before this one Live again) and a dropdown of
  *  everything sent Live this session. */
+/** Play a staged group as a timed slideshow: Live moves to the next slide every few seconds. */
+function SlideshowControls({ groupId }: { groupId: string }) {
+  const group = useService((s) => {
+    const f = s.current ? findNode(s.current.data.items, groupId) : null;
+    return f?.node.type === "group" ? (f.node as ScheduleGroup) : null;
+  });
+  const playing = useSlideshow((s) => s.groupId === groupId);
+  const paused = useSlideshow((s) => s.paused);
+  const nextAt = useSlideshow((s) => s.nextAt);
+  const [, tick] = React.useReducer((x: number) => x + 1, 0);
+  React.useEffect(() => {
+    if (!playing) return;
+    const t = setInterval(tick, 250);
+    return () => clearInterval(t);
+  }, [playing]);
+  if (!group) return null;
+  const show = slideshowOf(group);
+  const seconds = Math.round(show.intervalMs / 100) / 10;
+  const setShow = (patch: Partial<typeof show>) => useService.getState().updateGroup(groupId, { slideshow: { ...show, ...patch } });
+  const left = playing && !paused ? Math.max(0, Math.ceil((nextAt - Date.now()) / 1000)) : null;
+  return (
+    <div className={cn("flex items-center gap-1 rounded-md px-1", playing && "bg-live/10")}>
+      {playing ? (
+        <>
+          <Tip label="Stop the slideshow">
+            <Button variant="ghost" size="xs" onClick={() => useSlideshow.getState().stop()}>
+              <Square /> Stop
+            </Button>
+          </Tip>
+          <Tip label={paused ? "Resume" : "Pause"}>
+            <Button variant="ghost" size="icon-xs" onClick={() => useSlideshow.getState().togglePause()} aria-label={paused ? "Resume slideshow" : "Pause slideshow"}>
+              {paused ? <Play /> : <Pause />}
+            </Button>
+          </Tip>
+          <span className="w-10 text-[11px] text-muted-foreground tabular-nums">{paused ? "Paused" : `${left}s`}</span>
+        </>
+      ) : (
+        <Tip label="Send the group Live and move to the next slide automatically">
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={() => {
+              if (!group.slideshow?.enabled) setShow({ enabled: true });
+              const sel = usePresent.getState().selection;
+              void useSlideshow.getState().start(groupId, sel);
+            }}
+          >
+            <Timer /> Slideshow
+          </Button>
+        </Tip>
+      )}
+      <Tip label="Seconds per slide">
+        <Input
+          type="number"
+          min={1}
+          max={600}
+          step={0.5}
+          value={seconds}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            if (v > 0) setShow({ intervalMs: Math.round(Math.min(600, Math.max(1, v)) * 1000) });
+          }}
+          className="h-6 w-14 px-1.5 text-[11.5px]"
+          aria-label="Seconds per slide"
+        />
+      </Tip>
+      <Tip label={show.loop ? "Starts over after the last slide (click to stop at the end)" : "Stops at the last slide (click to loop)"}>
+        <Button variant="ghost" size="icon-xs" onClick={() => setShow({ loop: !show.loop })} aria-label="Loop slideshow" className={show.loop ? "text-foreground" : "text-muted-foreground/50"}>
+          <Repeat />
+        </Button>
+      </Tip>
+    </div>
+  );
+}
+
 function LiveHistoryButtons() {
   const history = usePresent((s) => s.history);
   const cursor = usePresent((s) => s.historyCursor);

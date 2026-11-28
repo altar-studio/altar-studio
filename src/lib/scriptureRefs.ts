@@ -112,7 +112,7 @@ export function documentReferences(docs: PresentationData[], pack: BiblePack | n
   for (const d of docs) {
     for (const s of d.slides ?? []) {
       if (s.reference?.trim()) raw.push(s.reference.trim());
-      for (const t of [s.heading, s.body, s.response, ...(s.objects ?? []).map((o) => (o.type === "text" ? o.text : undefined))]) {
+      for (const t of [s.heading, s.body, s.response, s.scripture, ...(s.objects ?? []).map((o) => (o.type === "text" ? o.text : undefined))]) {
         if (t) raw.push(...findReferences(t));
       }
     }

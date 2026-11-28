@@ -369,7 +369,10 @@ function regionBox(r: SlideRegion, canvas: { w: number; h: number }, area?: { x:
 function presentationParagraphs(es: EditableSlide) {
   const paragraphs: string[] = [];
   if (es.body?.trim()) paragraphs.push(...es.body.split(/\r?\n/));
-  if (es.response?.trim()) paragraphs.push("", ...es.response.split(/\r?\n/).map((l) => `» ${l}`));
+  // Older prayers kept a congregational response: it reads on as plain lines.
+  if (es.response?.trim()) paragraphs.push(...es.response.split(/\r?\n/));
+  // A slide ends with its scripture.
+  if (es.scripture?.trim()) paragraphs.push(...(paragraphs.length ? [""] : []), ...es.scripture.split(/\r?\n/));
   return paragraphs;
 }
 
@@ -441,7 +444,7 @@ function layoutLowerThird(s: RenderSlide, es: EditableSlide, theme: ThemeData, b
     if (text) s.heading = makeText([text], { ...theme.heading, fontSize: Math.round(band.fontSize * 1.15), align: band.align, valign: "middle", lineHeight: 1.15 } as TextStyle, { ...inner, h: inner.h - footerH }, floor);
   } else {
     let top = inner.y;
-    if (band.showHeading && es.heading?.trim() && es.kind !== "prayer") {
+    if (band.showHeading && es.heading?.trim()) {
       const hs = { ...theme.heading, fontSize: band.headingSize, align: band.align, valign: "top", lineHeight: 1.15, uppercase: theme.heading.uppercase } as TextStyle;
       s.heading = makeText([es.heading.replace(/\n/g, " ")], hs, { x: inner.x, y: top, w: inner.w, h: band.headingSize * 1.3 }, Math.min(floor, band.headingSize));
       top += blockHeight(s.heading) + Math.max(6, band.headingSize * 0.2);
@@ -475,7 +478,7 @@ function presentationSlides(item: ScheduleItem, pres: PresentationData, lc: Layo
       }
     }
     s.section = es.kind === "title" ? es.heading : undefined;
-    s.plain = [es.heading, es.body, es.response].filter(Boolean).join("\n");
+    s.plain = [es.heading, es.body, es.response, es.scripture].filter(Boolean).join("\n");
     return s;
   });
 }

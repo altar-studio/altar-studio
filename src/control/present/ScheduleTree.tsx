@@ -23,6 +23,7 @@ import {
   Image as ImageIcon,
   ListTree,
   Mic2,
+  MonitorPlay,
   Music,
   Pencil,
   Plus,
@@ -64,6 +65,7 @@ import { cn } from "@/lib/utils";
 import { FX_OPTIONS } from "@/render/fx";
 import { useWorkspace } from "@/state/workspace";
 import { usePresent } from "@/state/present";
+import { slideshowOf, useSlideshow } from "@/state/slideshow";
 import { useService } from "@/state/service";
 import { useUI } from "@/state/ui";
 import { isRangeDrag, isScriptureDrag, loadPassage, passageNode, readScriptureDrag } from "@/lib/scriptureRefs";
@@ -467,6 +469,7 @@ function Row({
   const Icon = isGroup ? ListTree : KIND_ICON[(n as ScheduleItem).kind];
   const item = !isGroup ? (n as ScheduleItem) : null;
   const transitionOn = isGroup ? (n as ScheduleGroup).transition?.enabled : item?.transition?.enabled;
+  const slideshowPlaying = useSlideshow((s) => s.groupId === n.id);
 
   return (
     <ContextMenu>
@@ -570,6 +573,11 @@ function Row({
           )}
           <div className="flex shrink-0 items-center gap-1">
             {transitionOn && <Timer className="size-3.5 text-brand" aria-label="Timed transition" />}
+            {isGroup && (n as ScheduleGroup).slideshow?.enabled && (
+              <Tip label={`Slideshow · ${slideshowOf(n as ScheduleGroup).intervalMs / 1000}s per slide`}>
+                <MonitorPlay className={cn("size-3.5", slideshowPlaying ? "text-live" : "text-brand")} aria-label="Slideshow" />
+              </Tip>
+            )}
             <Readiness node={n} />
             {isPreview && <Badge variant="preview">Prev</Badge>}
             {(isLive || childLive) && <Badge variant="live">Live</Badge>}
@@ -638,6 +646,49 @@ function Row({
             })}
           </ContextMenuSubContent>
         </ContextMenuSub>
+        {isGroup && (
+          <ContextMenuSub>
+            <ContextMenuSubTrigger>
+              <MonitorPlay /> Slideshow
+            </ContextMenuSubTrigger>
+            <ContextMenuSubContent>
+              {(() => {
+                const g = n as ScheduleGroup;
+                const show = slideshowOf(g);
+                const set = (patch: Partial<typeof show>) => useService.getState().updateGroup(row.id, { slideshow: { ...show, ...(g.slideshow ? {} : { enabled: false }), ...patch } });
+                return (
+                  <>
+                    {slideshowPlaying ? (
+                      <ContextMenuItem onSelect={() => useSlideshow.getState().stop()}>Stop slideshow</ContextMenuItem>
+                    ) : (
+                      <ContextMenuItem
+                        onSelect={() => {
+                          if (!g.slideshow?.enabled) set({ enabled: true });
+                          usePresent.getState().stageNode(row.id);
+                          void useSlideshow.getState().start(row.id);
+                        }}
+                      >
+                        Start slideshow now
+                      </ContextMenuItem>
+                    )}
+                    <ContextMenuItem onSelect={() => set({ enabled: !g.slideshow?.enabled })}>
+                      <span className="w-3.5">{g.slideshow?.enabled ? "✓" : ""}</span> Play as slideshow
+                    </ContextMenuItem>
+                    <ContextMenuItem onSelect={() => set({ loop: !show.loop })}>
+                      <span className="w-3.5">{show.loop ? "✓" : ""}</span> Loop
+                    </ContextMenuItem>
+                    <ContextMenuSeparator />
+                    {[3, 5, 8, 10, 15, 30].map((sec) => (
+                      <ContextMenuItem key={sec} onSelect={() => set({ intervalMs: sec * 1000 })}>
+                        <span className="w-3.5">{show.intervalMs === sec * 1000 ? "✓" : ""}</span> {sec} seconds per slide
+                      </ContextMenuItem>
+                    ))}
+                  </>
+                );
+              })()}
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+        )}
         <ContextMenuSeparator />
         <ContextMenuItem variant="destructive" onSelect={() => useService.getState().removeNode(row.id)} shortcut="Del">
           <Trash2 /> Remove

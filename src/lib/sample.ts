@@ -161,11 +161,10 @@ export async function installSampleContent(opts: { bible: boolean }) {
 
   const prayer: PresentationData = {
     subtype: "prayer",
-    leader: "Worship leader",
     slides: [
       { id: uid(), kind: "title", heading: "Call to Worship" },
-      { id: uid(), kind: "prayer", heading: "Leader", body: "This is the day that the Lord has made.", response: "Let us rejoice and be glad in it." },
-      { id: uid(), kind: "prayer", heading: "Leader", body: "Come, let us worship and bow down.", response: "Let us kneel before the Lord our Maker." },
+      { id: uid(), kind: "prayer", heading: "Prayer 1", body: "Father, this is the day You have made; we rejoice and are glad in it.", scripture: "Psalm 118:24" },
+      { id: uid(), kind: "prayer", heading: "Prayer 2", body: "We bow down and worship You, the Lord our Maker.", scripture: "Psalm 95:6" },
     ],
     references: ["Psalm 118:24", "Psalm 95:6"],
   };

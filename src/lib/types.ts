@@ -169,10 +169,13 @@ export interface SlideObject {
 
 export interface EditableSlide {
   id: string;
-  kind: "title" | "point" | "prayer" | "response" | "scripture" | "free";
+  kind: "title" | "point" | "prayer" | "scripture" | "free";
   heading?: string;
   body?: string;
-  response?: string; // congregational response (prayers)
+  /** Scripture shown after the body: references, and the passage text when the source quotes it. */
+  scripture?: string;
+  /** @deprecated Congregational response from older prayers; shown as plain lines after the body. */
+  response?: string;
   reference?: string;
   notes?: string; // private, never projected
   background?: BackgroundRef;
@@ -225,6 +228,7 @@ export interface PresentationData {
   /** Fonts for this presentation, over the theme and the app's font settings. */
   font?: FontChoice;
   slides: EditableSlide[];
+  /** @deprecated No longer edited or shown. */
   leader?: string;
   references?: string[];
   notes?: string;
@@ -437,6 +441,15 @@ export interface ScheduleGroup {
   transition?: TransitionAssignment;
   /** Visual transition into items of this group; undefined = app default. */
   fx?: FxSettings;
+  /** Play the group as a timed slideshow: Live advances by itself every `intervalMs`. */
+  slideshow?: GroupSlideshow;
+}
+
+export interface GroupSlideshow {
+  enabled: boolean;
+  intervalMs: number;
+  /** Start again from the first slide after the last. */
+  loop: boolean;
 }
 
 export type ScheduleNode = ScheduleItem | ScheduleGroup;
@@ -664,4 +677,6 @@ export interface AppSettings {
   hiddenSections: string[];
   /** Slide fonts per content type, over the theme's fonts. */
   fonts?: { song?: FontChoice; scripture?: FontChoice; presentation?: FontChoice };
+  /** Document import: the parser used for each target, and each parser's options by parser ID. */
+  parsers?: { defaults?: { word?: string; prayer?: string }; options?: Record<string, Record<string, boolean | number | string>> };
 }

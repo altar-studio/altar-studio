@@ -19,7 +19,7 @@ export function buildSearchText(kind: ResourceKind, title: string, data: unknown
   }
   if (kind === "presentation") {
     const d = data as PresentationData;
-    return [title, d.subtype, ...(d.references ?? []), ...d.slides.map((s) => [s.heading, s.body, s.response, s.reference].filter(Boolean).join(" "))].join("\n");
+    return [title, d.subtype, ...(d.references ?? []), ...d.slides.map((s) => [s.heading, s.body, s.response, s.scripture, s.reference].filter(Boolean).join(" "))].join("\n");
   }
   return title;
 }

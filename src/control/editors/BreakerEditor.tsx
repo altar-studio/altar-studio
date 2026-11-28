@@ -97,10 +97,12 @@ export function BreakerEditor({ id, onClose }: { id?: string; onClose: () => voi
                 )}
               </div>
             </div>
-            <p className="-mt-1 text-[11px] text-muted-foreground/80">An image, or a video that plays as a silent loop.</p>
-            <Field label={`Logo size ${d.logoScale}% of height`}>
-              <Slider min={10} max={90} value={[d.logoScale]} onValueChange={([v]) => setData({ logoScale: v }, true)} />
-            </Field>
+            <p className="-mt-1 text-[11px] text-muted-foreground/80">An image, or a video that fills the whole screen as a silent loop.</p>
+            {logo?.kind !== "video" && (
+              <Field label={`Logo size ${d.logoScale}% of height`}>
+                <Slider min={10} max={90} value={[d.logoScale]} onValueChange={([v]) => setData({ logoScale: v }, true)} />
+              </Field>
+            )}
           </Section>
           <Section title="Text">
             <Field label="Title">

@@ -1,4 +1,4 @@
-/* Slide, prayer and sermon editor: headings, teaching points, responses, references, private notes,
+/* Slide, prayer and sermon editor: headings, teaching points, prayers with their scripture, references, private notes,
  * images and text boxes over any background, with object order, duplication and undo (FR12). */
 import * as React from "react";
 import { ArrowDown, ArrowUp, BringToFront, Copy, Image as ImageIcon, Plus, SendToBack, Trash2, Type } from "lucide-react";
@@ -28,7 +28,7 @@ export interface Draft {
 const KIND_OPTIONS: Record<PresentationSubtype, { value: EditableSlide["kind"]; label: string }[]> = {
   prayer: [
     { value: "title", label: "Title" },
-    { value: "prayer", label: "Leader & response" },
+    { value: "prayer", label: "Prayer" },
     { value: "scripture", label: "Scripture quote" },
     { value: "free", label: "Free slide" },
   ],
@@ -80,7 +80,7 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
   const activeIndex = Math.max(0, d.slides.findIndex((s) => s.id === active?.id));
 
   const addSlide = (kind: EditableSlide["kind"]) => {
-    const s: EditableSlide = { id: uid(), kind, heading: kind === "prayer" ? "Leader" : "" };
+    const s: EditableSlide = { id: uid(), kind, heading: kind === "prayer" ? `Prayer ${d.slides.filter((x) => x.kind === "prayer").length + 1}` : "" };
     const i = activeIndex + 1;
     const slidesNext = [...d.slides];
     slidesNext.splice(i, 0, s);
@@ -232,11 +232,6 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
             <Field label="Title">
               <Input value={draft.title} onChange={(e) => set((x) => ({ ...x, title: e.target.value }), { merge: true })} autoFocus={!id} />
             </Field>
-            {d.subtype === "prayer" && (
-              <Field label="Leader">
-                <Input value={d.leader ?? ""} onChange={(e) => setData({ leader: e.target.value }, true)} />
-              </Field>
-            )}
             <ThemeSelect value={d.themeId} onChange={(v) => setData({ themeId: v })} kind="presentation" />
             <Field label="Background (all slides)" hint="Overrides the theme. Slides can still set their own.">
               <BackgroundPicker value={d.background} onChange={(b) => setData({ background: b })} allowNone allowCamera />
@@ -266,17 +261,22 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
               <Field label="Slide type">
                 <SimpleSelect size="sm" value={active.kind} onChange={(v) => setSlide(active.id, { kind: v }, false)} options={KIND_OPTIONS[d.subtype]} />
               </Field>
-              <Field label={active.kind === "prayer" ? "Speaker label" : "Heading"}>
+              <Field label={active.kind === "prayer" ? "Header" : "Heading"} hint={active.kind === "prayer" ? "e.g. Prayer 1 or Intercession 1" : undefined}>
                 <Input value={active.heading ?? ""} onChange={(e) => setSlide(active.id, { heading: e.target.value })} />
               </Field>
               {active.kind !== "title" && (
-                <Field label={active.kind === "prayer" ? "Leader text" : active.kind === "scripture" ? "Quoted text" : "Body"}>
-                  <Textarea value={active.body ?? ""} onChange={(e) => setSlide(active.id, { body: e.target.value })} className="min-h-24" />
+                <Field label={active.kind === "prayer" ? "Prayer" : active.kind === "scripture" ? "Quoted text" : "Body"}>
+                  <Textarea
+                    // Older prayers kept a separate congregational response; editing folds it into the text.
+                    value={[active.body, active.response].filter(Boolean).join("\n")}
+                    onChange={(e) => setSlide(active.id, { body: e.target.value, response: undefined })}
+                    className="min-h-24"
+                  />
                 </Field>
               )}
-              {active.kind === "prayer" && (
-                <Field label="Congregation response">
-                  <Textarea value={active.response ?? ""} onChange={(e) => setSlide(active.id, { response: e.target.value })} className="min-h-16" />
+              {(active.kind === "prayer" || active.kind === "point" || active.scripture) && (
+                <Field label="Scripture" hint="Shown after the text: references, and the passage if you want it on the slide.">
+                  <Textarea value={active.scripture ?? ""} onChange={(e) => setSlide(active.id, { scripture: e.target.value || undefined })} className="min-h-16" placeholder="e.g. Phil. 4:6 / Matt. 6:9-13" />
                 </Field>
               )}
               <Field label="Reference" hint={active.kind === "scripture" ? "Quoted text is shown as written; it is not replaced from a Bible pack." : undefined}>

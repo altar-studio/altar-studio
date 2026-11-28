@@ -348,25 +348,20 @@ function BreakerLogo({ logo, mode, still }: { logo: NonNullable<RenderSlide["bre
   if (!logo.logoSrc) return null;
   if (logo.logoKind !== "video")
     return <img src={logo.logoSrc} draggable={false} style={{ maxHeight: `${logo.logoScale}%`, maxWidth: "80%", objectFit: "contain" }} />;
-  // A fixed height keeps the logo from jumping while the video loads; like an image, it never grows
-  // past its own size.
-  const size: React.CSSProperties = {
-    height: logo.logoHeight ? `min(${logo.logoScale}%, ${logo.logoHeight}px)` : `${logo.logoScale}%`,
-    maxWidth: "80%",
-    objectFit: "contain",
-  };
+  // A video logo fills the whole screen, cropped to it, with no border around it.
+  const size: React.CSSProperties = { position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" };
   if (mode === "thumb" || still)
     return logo.logoPoster ? (
       <img src={logo.logoPoster} draggable={false} style={size} />
     ) : (
-      <div className="flex items-center justify-center rounded-3xl bg-white/5 text-white/30" style={{ ...size, aspectRatio: "16 / 9" }}>
+      <div className="flex items-center justify-center bg-white/5 text-white/30" style={size}>
         <Film style={{ width: 120, height: 120 }} strokeWidth={1} />
       </div>
     );
   return (
     <ForegroundVideo
       key={logo.logoSrc}
-      media={{ src: logo.logoSrc, kind: "video", loop: true, fit: "fit", key: logo.logoSrc }}
+      media={{ src: logo.logoSrc, kind: "video", loop: true, fit: "fill", key: logo.logoSrc }}
       mode={mode}
       playing
       restartNonce={0}
@@ -438,12 +433,12 @@ export function SlideContent({
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-8">
           {slide.breaker.logoSrc && <BreakerLogo logo={slide.breaker} mode={mode} still={still} />}
           {!clearText && slide.breaker.title && (
-            <div style={{ fontFamily: '"Outfit Variable"', fontSize: 96, fontWeight: 700, color: slide.breaker.titleColor ?? "#fff", textAlign: "center", textShadow: "0 4px 18px rgba(0,0,0,0.5)" }}>
+            <div className="relative" style={{ fontFamily: '"Outfit Variable"', fontSize: 96, fontWeight: 700, color: slide.breaker.titleColor ?? "#fff", textAlign: "center", textShadow: "0 4px 18px rgba(0,0,0,0.5)" }}>
               {slide.breaker.title}
             </div>
           )}
           {!clearText && slide.breaker.subtitle && (
-            <div style={{ fontFamily: '"Inter Variable"', fontSize: 48, fontWeight: 500, color: slide.breaker.titleColor ?? "#fff", opacity: 0.8, textAlign: "center" }}>
+            <div className="relative" style={{ fontFamily: '"Inter Variable"', fontSize: 48, fontWeight: 500, color: slide.breaker.titleColor ?? "#fff", opacity: 0.8, textAlign: "center" }}>
               {slide.breaker.subtitle}
             </div>
           )}

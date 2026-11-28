@@ -48,7 +48,7 @@ export const BOOKS: BookDef[] = [
   { id: "ZEC", name: "Zechariah", aliases: ["zech", "zec", "zc"] },
   { id: "MAL", name: "Malachi", aliases: ["mal", "ml"] },
   { id: "MAT", name: "Matthew", aliases: ["matt", "mat", "mt"] },
-  { id: "MRK", name: "Mark", aliases: ["mrk", "mar", "mk", "mr"] },
+  { id: "MRK", name: "Mark", aliases: ["mrk", "mar", "mk", "mr", "mak"] },
   { id: "LUK", name: "Luke", aliases: ["luk", "lk"] },
   { id: "JHN", name: "John", aliases: ["jhn", "jn", "joh"] },
   { id: "ACT", name: "Acts", aliases: ["act", "ac"] },
@@ -295,4 +295,65 @@ export function findReferences(text: string): string[] {
   const found = new Set<string>();
   for (const m of text.matchAll(re)) found.add(m[0].replace(/\s+/g, " ").trim());
   return [...found];
+}
+
+/* ---------------- Reference spans (document parsers) ---------------- */
+
+/** A run of adjacent references in a text ("Gal. 3:29/ Isa. 51:1-3", "Phil.4:6; Matt.6:9-13"), with
+ *  its position and one reference per passage ("Isa. 38:1-5/ 19-20" → "Isa 38:1-5", "Isa 38:19-20"). */
+export interface ReferenceRun {
+  start: number;
+  end: number;
+  text: string;
+  refs: string[];
+}
+
+let spanRe: RegExp | null = null;
+function spanRegex() {
+  if (spanRe) return spanRe;
+  // Unlike findReferences, two-letter abbreviations count ("Jn 3:8", "Ps 65:11"): a chapter:verse
+  // must follow, and a match must start with a capital (see below), so prose rarely matches.
+  const names = [...new Set(BOOKS.flatMap((b) => [b.name, ...b.aliases]))]
+    .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s?"))
+    .sort((a, b) => b.length - a.length);
+  const numbered = "(?:Samuel|Sam|Sa|Kings|Kgs|Ki|Chronicles|Chron|Chr|Ch|Corinthians|Cor|Co|Thessalonians|Thess|Thes|Th|Timothy|Tim|Ti|Peter|Pet|Pe|Pt|John|Jhn|Jn|Jo)\\b";
+  const verse = "\\d{1,3}(?:\\s*[-–]\\s*\\d{1,3})?";
+  // "Isa. 38:1-5/ 19-20", "Jer. 32:17, 27", "Gen 1:1, 2:3" — but "…, 2 Peter 1:3" starts a new reference.
+  const more = `(?:\\s*[,/]\\s*(?!\\d{1,3}\\s*\\.?\\s*${numbered})(?:\\d{1,3}\\s*:\\s*)?${verse}(?![\\d:]))*`;
+  spanRe = new RegExp(`\\b(${names.join("|")})\\.?\\s*,?\\s*(\\d{1,3})\\s*:\\s*(${verse}${more})`, "gi");
+  return spanRe;
+}
+
+/** Every reference run in `text`, in order. */
+export function referenceRuns(text: string): ReferenceRun[] {
+  const re = spanRegex();
+  const spans: ReferenceRun[] = [];
+  for (const m of text.matchAll(re)) {
+    // "is 5:00" is prose, "Is 5:1" is Isaiah: the book must be capitalised (digits may lead).
+    const first = m[1].match(/[a-z]/i)?.[0];
+    if (first && first !== first.toUpperCase()) continue;
+    const book = m[1].replace(/\s+/g, " ").trim();
+    const chapter = m[2];
+    const refs: string[] = [];
+    let ch = chapter;
+    for (const part of m[3].split("/")) {
+      const p = part.trim().replace(/\s+/g, " ");
+      if (!p) continue;
+      const cm = p.match(/^(\d{1,3})\s*:\s*(.+)$/);
+      if (cm) ch = cm[1];
+      refs.push(`${book} ${ch}:${(cm ? cm[2] : p).replace(/\s*([-–,])\s*/g, (_x, s) => (s === "," ? ", " : "-"))}`);
+    }
+    spans.push({ start: m.index!, end: m.index! + m[0].length, text: m[0], refs });
+  }
+  // Join references separated only by ";", ",", "/", "&" or "and".
+  const runs: ReferenceRun[] = [];
+  for (const s of spans) {
+    const last = runs[runs.length - 1];
+    if (last && /^[\s,;/&]*(?:and)?[\s,;/&]*$/i.test(text.slice(last.end, s.start))) {
+      last.end = s.end;
+      last.text = text.slice(last.start, s.end);
+      last.refs.push(...s.refs);
+    } else runs.push({ ...s, refs: [...s.refs] });
+  }
+  return runs;
 }

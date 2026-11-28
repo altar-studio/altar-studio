@@ -147,6 +147,9 @@ function groupEntries(g: ScheduleGroup): StagedEntry[] {
   return kind ? [mergedEntry(g, kind)] : g.children.map((c) => stagedEntry(c, g.id));
 }
 
+/** A group's entries exactly as Main View stages them (used by the timed slideshow). */
+export const groupEntriesFor = groupEntries;
+
 let enterDownAt = 0;
 let enterHeld = false;
 let suppressUntil = 0;
