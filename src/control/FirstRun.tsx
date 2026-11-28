@@ -79,7 +79,8 @@ export function FirstRun({ info, onDone }: { info: WorkspaceInfo; onDone: () => 
             </ol>
             <p className="mt-auto text-[11px] text-muted-foreground">Free and open source. Works offline. No account required.</p>
           </aside>
-          <div className="flex min-h-[420px] flex-1 flex-col gap-4 p-6">
+          {/* min-w-0: a long workspace path must truncate, not widen this column past the dialog. */}
+          <div className="flex min-h-[420px] min-w-0 flex-1 flex-col gap-4 p-6">
             {step === 0 && (
               <>
                 <h2 className="font-display text-xl font-semibold">Welcome to Altar Studio</h2>
@@ -88,7 +89,9 @@ export function FirstRun({ info, onDone }: { info: WorkspaceInfo; onDone: () => 
                   <FolderOpen className="size-5 text-muted-foreground" />
                   <div className="min-w-0 flex-1">
                     <div className="text-xs text-muted-foreground">Workspace folder</div>
-                    <div className="truncate font-mono text-[12px]">{path}</div>
+                    <div className="truncate font-mono text-[12px]" title={path}>
+                      {path}
+                    </div>
                   </div>
                   {inTauri && (
                     <Button variant="secondary" size="sm" onClick={() => void chooseFolder()}>
