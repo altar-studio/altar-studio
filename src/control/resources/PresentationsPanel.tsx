@@ -17,7 +17,7 @@ import { ScriptureHistory } from "./ScriptureHistory";
 import { notifyLibraryChanged, useLibraryList, useLibraryRefresh } from "./SongsPanel";
 
 const META: Record<PresentationSubtype, { icon: typeof HandHeart; empty: string; section: SectionId }> = {
-  prayer: { icon: HandHeart, empty: "Create prayers with leader text and congregational responses, or import them from a document.", section: "prayers" },
+  prayer: { icon: HandHeart, empty: "Create prayers — a header, the prayer and its scripture — or import them from a document.", section: "prayers" },
   sermon: { icon: Mic2, empty: "Import sermon notes from DOCX, PDF or TXT, or build an outline with headings and teaching points.", section: "word" },
   slides: { icon: Presentation, empty: "Announcement and general slides. Import PowerPoint decks here too.", section: "presentations" },
 };

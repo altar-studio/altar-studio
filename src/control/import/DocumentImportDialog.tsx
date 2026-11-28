@@ -12,6 +12,7 @@ import { api, errorMessage, inTauri, pickFiles } from "@/lib/api";
 import { validateReference } from "@/lib/bible";
 import { extractDocument, generate, proposeRoles, type BlockRole, type Extracted, type Generated, type ImportTarget, type ReviewBlock } from "@/lib/docparse";
 import { itemFromResource, newGroup, scriptureItem } from "@/lib/items";
+import { defaultParserFor, PARSERS, parserById, parserOptions } from "@/lib/parsers";
 import { loadPassage } from "@/lib/scriptureRefs";
 import { buildSearchText, songSubtitle } from "@/lib/search";
 import type { PresentationData, Resource, ScheduleItem, SongData } from "@/lib/types";
@@ -24,8 +25,8 @@ import { useWorkspace } from "@/state/workspace";
 import { notifyLibraryChanged } from "../resources/SongsPanel";
 
 const TARGETS: { value: ImportTarget; label: string; icon: React.ComponentType<{ className?: string }>; hint: string }[] = [
-  { value: "word", label: "The Word", icon: Mic2, hint: "Sermon or teaching notes → title, sections, teaching points" },
-  { value: "prayer", label: "Prayer", icon: HandHeart, hint: "Leader lines and congregational responses" },
+  { value: "word", label: "The Word", icon: Mic2, hint: "Teaching outline → theme and series, sections, one slide per point ending with its scriptures" },
+  { value: "prayer", label: "Prayer", icon: HandHeart, hint: "Prayer lines → Prayer 1, 2… each with its scripture" },
   { value: "song", label: "Song", icon: Music, hint: "Verses, choruses and bridges" },
   { value: "hymn", label: "Hymn", icon: BookOpen, hint: "Numbered verses and refrain, hymn number" },
   { value: "mixed", label: "Mixed service", icon: Shuffle, hint: "Several prayers, hymns and sermon sections" },
@@ -34,12 +35,11 @@ const TARGETS: { value: ImportTarget; label: string; icon: React.ComponentType<{
 const ROLE_OPTIONS: { value: BlockRole; label: string }[] = [
   { value: "title", label: "Title" },
   { value: "heading", label: "Heading / section" },
-  { value: "point", label: "Teaching point" },
+  { value: "point", label: "Point / prayer" },
   { value: "body", label: "Body text" },
-  { value: "leader", label: "Leader line" },
-  { value: "response", label: "Response" },
   { value: "lyrics", label: "Lyrics" },
-  { value: "scripture", label: "Scripture quote" },
+  { value: "scripture", label: "Scripture reference" },
+  { value: "verse", label: "Scripture text" },
   { value: "note", label: "Private note" },
   { value: "ignore", label: "Exclude" },
 ];
@@ -58,19 +58,43 @@ export function DocumentImportDialog() {
   const translation = useWorkspace((s) => s.settings.defaultTranslation);
   const pack = bibles.find((b) => b.id === translation) ?? bibles[0] ?? null;
   const lc = useWorkspace((s) => s.layout)();
+  const settings = useWorkspace((s) => s.settings);
+  // Sermons and prayers use the parser chosen in Settings → Document import; it can be switched here.
+  const parserTarget = target === "prayer" ? "prayer" : "word";
+  const usesParser = target === "word" || target === "prayer" || target === "mixed";
+  const [parserId, setParserId] = React.useState<string | null>(null);
+  const parser = parserId ? parserById(parserId) : defaultParserFor(settings, parserTarget);
+  const choice = React.useMemo(() => ({ parser, options: parserOptions(settings, parser) }), [parser, settings]);
+  const parserChoices = PARSERS.filter((p) => p.targets.includes(parserTarget));
+  const choiceFor = (t: ImportTarget, id: string | null = parserId) => {
+    const pt = t === "prayer" ? "prayer" : "word";
+    const picked = id ? parserById(id) : null;
+    const p = picked && picked.targets.includes(pt) ? picked : defaultParserFor(settings, pt);
+    return { parser: p, options: parserOptions(settings, p) };
+  };
 
   React.useEffect(() => {
     if (!open) {
       setDoc(null);
       setBlocks([]);
       setBusy(null);
+      setParserId(null);
     }
   }, [open]);
 
-  const generated = React.useMemo(() => (doc ? generate(blocks, target, { filename: doc.filename, hash: doc.hash }) : []), [blocks, target, doc]);
+  const generated = React.useMemo(() => (doc ? generate(blocks, target, { filename: doc.filename, hash: doc.hash }, choice) : []), [blocks, target, doc, choice]);
   const refs = React.useMemo(() => {
-    const all = [...new Set(generated.flatMap((g) => g.pendingRefs))];
-    return all.map((r) => ({ ref: r, status: validateReference(r, pack) }));
+    // One entry per passage: "1Jhn.5:14-15" in a line and "1 John 5:14-15" above its text are the same.
+    const seen = new Set<string>();
+    const out: { ref: string; status: ReturnType<typeof validateReference> }[] = [];
+    for (const r of new Set(generated.flatMap((g) => g.pendingRefs))) {
+      const status = validateReference(r, pack);
+      const key = status.state === "complete" ? status.canonical : r.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ ref: r, status });
+    }
+    return out;
   }, [generated, pack]);
 
   const choose = async () => {
@@ -82,7 +106,7 @@ export function DocumentImportDialog() {
     try {
       const ex = await extractDocument(path, cancel.current, (p) => setBusy(`Reading PDF… ${p}%`), { lyrics: target === "song" || target === "hymn" });
       setDoc(ex);
-      setBlocks(proposeRoles(ex.blocks, target));
+      setBlocks(proposeRoles(ex.blocks, target, choiceFor(target)));
     } catch (e) {
       toast.error("Could not import this document", { description: errorMessage(e) });
     } finally {
@@ -185,7 +209,7 @@ export function DocumentImportDialog() {
               key={t.value}
               onClick={() => {
                 setTarget(t.value);
-                if (doc) setBlocks(proposeRoles(doc.blocks, t.value));
+                if (doc) setBlocks(proposeRoles(doc.blocks, t.value, choiceFor(t.value)));
               }}
               title={t.hint}
               className={cn("flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12.5px] font-medium", target === t.value ? "border-primary bg-primary/15 text-foreground" : "border-hairline text-muted-foreground hover:text-foreground")}
@@ -193,6 +217,21 @@ export function DocumentImportDialog() {
               <t.icon className="size-3.5" /> {t.label}
             </button>
           ))}
+          {usesParser && (
+            <div className="ml-2 flex items-center gap-1.5" title={parser.description}>
+              <span className="text-[11px] text-muted-foreground">Parser</span>
+              <SimpleSelect
+                size="sm"
+                className="h-7 w-[150px] text-[12px]"
+                value={parser.id}
+                options={parserChoices.map((p) => ({ value: p.id, label: p.name }))}
+                onChange={(v) => {
+                  setParserId(v);
+                  if (doc) setBlocks(proposeRoles(doc.blocks, target, choiceFor(target, v)));
+                }}
+              />
+            </div>
+          )}
           <div className="ml-auto flex items-center gap-2">
             {doc && (
               <span className="flex items-center gap-1.5 text-xs text-muted-foreground">

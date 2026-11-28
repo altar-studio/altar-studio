@@ -1,7 +1,7 @@
 /* Settings: church profile, displays, presentation behaviour, confidence, Bibles, workspace storage
  * and backups, shortcuts and about (spec "Navigation and first run"). */
 import * as React from "react";
-import { Archive, BookOpen, Building2, Download, FolderOpen, Info, Keyboard, Monitor, Moon, Paintbrush, Presentation, RotateCcw, ScreenShare, Sun, Trash2, Upload } from "lucide-react";
+import { Archive, BookOpen, Building2, Download, FileInput, FolderOpen, Info, Keyboard, Monitor, Moon, Paintbrush, Presentation, RotateCcw, ScreenShare, Sun, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,6 +18,7 @@ import { SHORTCUTS } from "../keyboard";
 import { AssetPicker, AssetThumb, FontChoiceFields } from "../editors/shared";
 import { canZoomInterface, DEFAULT_INTERFACE, UI_FONTS, UI_HEADING_FONTS, UI_SCALES, useAppearance, type UiFontId, type UiHeadingFontId } from "@/state/appearance";
 import type { AppSettings, FontChoice } from "@/lib/types";
+import { DEFAULT_PARSER_ID, PARSERS, parserOptions, type ParserDef, type ParserOption } from "@/lib/parsers";
 import { Logo, Wordmark } from "../ControlApp";
 
 const TABS = [
@@ -27,6 +28,7 @@ const TABS = [
   { id: "presentation", label: "Presentation", icon: Presentation },
   { id: "confidence", label: "Stage display", icon: ScreenShare },
   { id: "bibles", label: "Bibles", icon: BookOpen },
+  { id: "import", label: "Document import", icon: FileInput },
   { id: "workspace", label: "Workspace & backups", icon: Archive },
   { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
   { id: "about", label: "About", icon: Info },
@@ -60,6 +62,7 @@ export function SettingsPage() {
           {tab === "presentation" && <PresentationSettings />}
           {tab === "confidence" && <ConfidenceSettings />}
           {tab === "bibles" && <BibleSettings />}
+          {tab === "import" && <ImportSettings />}
           {tab === "workspace" && <WorkspaceSettings />}
           {tab === "shortcuts" && <ShortcutSettings />}
           {tab === "about" && <About />}
@@ -330,6 +333,86 @@ function PresentationSettings() {
         </div>
       </Card>
     </Page>
+  );
+}
+
+/** Every document parser, its options, and which one The Word and Prayer imports use. New parsers
+ *  registered in lib/parsers appear here automatically. */
+function ImportSettings() {
+  const s = useWorkspace((x) => x.settings);
+  const update = useWorkspace((x) => x.updateSettings);
+  const parsers = s.parsers ?? {};
+  const defaults = { word: parsers.defaults?.word ?? DEFAULT_PARSER_ID, prayer: parsers.defaults?.prayer ?? DEFAULT_PARSER_ID };
+  const setDefault = (target: "word" | "prayer", id: string) => void update({ parsers: { ...parsers, defaults: { ...defaults, [target]: id } } });
+  const setOptions = (p: ParserDef, values: Record<string, boolean | number | string> | undefined) => {
+    const options = { ...(parsers.options ?? {}) };
+    if (values) options[p.id] = values;
+    else delete options[p.id];
+    void update({ parsers: { ...parsers, options } });
+  };
+  return (
+    <Page title="Document import" description="How Word documents, PDFs and text files become slides. Pick the parser for each kind of import and adjust how it reads documents.">
+      <Card>
+        <div className="text-sm font-medium">Default parser</div>
+        <div className="grid grid-cols-2 gap-4">
+          {(["word", "prayer"] as const).map((t) => (
+            <Field key={t} label={t === "word" ? "The Word" : "Prayer"}>
+              <SimpleSelect size="default" value={defaults[t]} onChange={(v) => setDefault(t, v)} options={PARSERS.filter((p) => p.targets.includes(t)).map((p) => ({ value: p.id, label: p.name }))} />
+            </Field>
+          ))}
+        </div>
+        <p className="-mt-2 text-xs text-muted-foreground">You can still switch parser for a single document in the import window.</p>
+      </Card>
+      {PARSERS.map((p) => {
+        const values = parserOptions(s, p);
+        const set = (key: string, v: boolean | number | string) => setOptions(p, { ...(parsers.options?.[p.id] ?? {}), [key]: v });
+        return (
+          <Card key={p.id}>
+            <div className="flex items-start gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 text-sm font-medium">
+                  {p.name}
+                  {defaults.word === p.id && <Badge variant="secondary">The Word</Badge>}
+                  {defaults.prayer === p.id && <Badge variant="secondary">Prayer</Badge>}
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground">{p.description}</p>
+              </div>
+              {parsers.options?.[p.id] && (
+                <Button size="xs" variant="ghost" onClick={() => setOptions(p, undefined)}>
+                  <RotateCcw /> Reset
+                </Button>
+              )}
+            </div>
+            {p.options.map((o) => (
+              <ParserOptionField key={o.key} option={o} value={values[o.key]} onChange={(v) => set(o.key, v)} />
+            ))}
+          </Card>
+        );
+      })}
+    </Page>
+  );
+}
+
+function ParserOptionField({ option: o, value, onChange }: { option: ParserOption; value: boolean | number | string; onChange: (v: boolean | number | string) => void }) {
+  if (o.type === "boolean")
+    return (
+      <div>
+        <Label className="gap-2">
+          <Switch checked={!!value} onCheckedChange={(v) => onChange(v)} /> {o.label}
+        </Label>
+        {o.hint && <p className="mt-1 ml-11 text-[11px] text-muted-foreground">{o.hint}</p>}
+      </div>
+    );
+  if (o.type === "number")
+    return (
+      <Field label={`${o.label}: ${value}`} hint={o.hint}>
+        <Slider min={o.min} max={o.max} value={[Number(value)]} onValueChange={([v]) => onChange(v)} />
+      </Field>
+    );
+  return (
+    <Field label={o.label} hint={o.hint}>
+      <SimpleSelect size="default" value={String(value)} onChange={(v) => onChange(v)} options={o.options} />
+    </Field>
   );
 }
 

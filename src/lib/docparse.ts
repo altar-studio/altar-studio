@@ -2,23 +2,12 @@
  * No upload, no model subscription; human review is mandatory before anything is created. */
 import { api, type DocBlock } from "./api";
 import { findReferences } from "./bible";
+import { parserById } from "./parsers";
+import type { Generated, ImportTarget, ParserDef, ParserOptionValues, Provenance, ReviewBlock } from "./parsers/types";
 import { parseSongText } from "./songtext";
-import type { EditableSlide, PresentationData, SongData } from "./types";
 import { uid } from "./utils";
 
-export type ImportTarget = "word" | "prayer" | "song" | "hymn" | "mixed";
-
-export type BlockRole = "title" | "heading" | "point" | "body" | "leader" | "response" | "lyrics" | "scripture" | "note" | "ignore";
-
-export interface ReviewBlock {
-  id: string;
-  text: string;
-  role: BlockRole;
-  level: number;
-  locator: string;
-  kind: DocBlock["kind"];
-  refs: string[];
-}
+export type { BlockRole, Generated, ImportTarget, ReviewBlock } from "./parsers/types";
 
 export interface Extracted {
   filename: string;
@@ -176,53 +165,40 @@ function median(a: number[]) {
 
 /* ---------------- Role proposal ---------------- */
 
-const PRAYER_LEADER = /^(leader|minister|pastor|reader|l)\s*[:.-]\s*/i;
-const PRAYER_RESPONSE = /^(people|all|congregation|response|r|c)\s*[:.-]\s*/i;
+/** The parser and its options for sermons and prayers (Winner's Style with defaults when omitted). */
+export interface ParserChoice {
+  parser?: ParserDef;
+  options?: ParserOptionValues;
+}
 
-export function proposeRoles(blocks: ReviewBlock[], target: ImportTarget): ReviewBlock[] {
-  let seenTitle = false;
-  return blocks.map((b) => {
-    let role: BlockRole = "body";
-    if (target === "song" || target === "hymn") role = "lyrics";
-    else if (b.kind === "heading") {
-      role = !seenTitle ? "title" : "heading";
-      seenTitle = true;
-    } else if (target === "prayer" || target === "mixed") {
-      if (PRAYER_RESPONSE.test(b.text)) role = "response";
-      else if (PRAYER_LEADER.test(b.text)) role = "leader";
-      else role = target === "prayer" ? "leader" : "body";
-    } else if (target === "word") {
-      role = b.kind === "list" ? "point" : b.refs.length && b.text.length < 60 ? "scripture" : "body";
-    }
-    if (!seenTitle && b.kind !== "heading" && b === blocks[0] && b.text.length < 80 && target !== "song" && target !== "hymn") {
-      role = "title";
-      seenTitle = true;
-    }
-    return { ...b, role };
-  });
+const choose = (c?: ParserChoice) => {
+  const parser = c?.parser ?? parserById(undefined);
+  const options: ParserOptionValues = {};
+  for (const o of parser.options) options[o.key] = o.default;
+  return { parser, options: { ...options, ...(c?.options ?? {}) } };
+};
+
+export function proposeRoles(blocks: ReviewBlock[], target: ImportTarget, choice?: ParserChoice): ReviewBlock[] {
+  if (target === "song" || target === "hymn") return blocks.map((b) => ({ ...b, role: b.kind === "heading" && b === blocks[0] ? "title" : "lyrics" }));
+  const { parser, options } = choose(choice);
+  if (target === "mixed") {
+    // Each document heading starts a resource; the parser classifies the lines inside it.
+    return parser.proposeRoles(blocks, "word", options).map((b) => (b.kind === "heading" ? { ...b, role: "heading" } : b));
+  }
+  return parser.proposeRoles(blocks, target, options);
 }
 
 /* ---------------- Generation ---------------- */
 
-export interface Generated {
-  key: string;
-  kind: "song" | "presentation";
-  title: string;
-  data: SongData | PresentationData;
-  blockIds: string[];
-  warnings: string[];
-  pendingRefs: string[];
-}
-
-export function generate(blocks: ReviewBlock[], target: ImportTarget, provenance: { filename: string; hash: string }): Generated[] {
+export function generate(blocks: ReviewBlock[], target: ImportTarget, provenance: Provenance, choice?: ParserChoice): Generated[] {
   const active = blocks.filter((b) => b.role !== "ignore");
   if (target === "song" || target === "hymn") return [genSong(active, target, provenance)];
-  if (target === "word") return [genPresentation(active, "sermon", provenance)];
-  if (target === "prayer") return [genPresentation(active, "prayer", provenance)];
-  // Mixed service: each title/heading starts a resource; type guessed from its words.
+  const { parser, options } = choose(choice);
+  if (target === "word" || target === "prayer") return [parser.generate(blocks, target, provenance, options)];
+  // Mixed service: each document heading starts a resource; type guessed from its words.
   const groups: ReviewBlock[][] = [];
   for (const b of active) {
-    if (b.role === "title" || b.role === "heading" || !groups.length) groups.push([]);
+    if ((b.kind === "heading" && (b.role === "title" || b.role === "heading")) || !groups.length) groups.push([]);
     groups[groups.length - 1].push(b);
   }
   return groups
@@ -230,12 +206,13 @@ export function generate(blocks: ReviewBlock[], target: ImportTarget, provenance
     .map((g) => {
       const head = (g[0].role === "title" || g[0].role === "heading" ? g[0].text : "").toLowerCase();
       if (/\b(hymn|song|chorus|worship)\b/.test(head)) return genSong(g, /hymn/.test(head) ? "hymn" : "song", provenance);
-      if (/\b(prayer|call to worship|confession|benediction|litany|responsive)\b/.test(head) || g.some((b) => b.role === "response")) return genPresentation(g, "prayer", provenance);
-      return genPresentation(g, "sermon", provenance);
+      const prayer = /\b(prayer|intercession|exhortation|call to worship|confession|benediction|litany)\b/.test(head);
+      const out = parser.generate(g, prayer ? "prayer" : "word", provenance, options);
+      return g[0].role === "heading" || g[0].role === "title" ? { ...out, title: g[0].text.trim() || out.title } : out;
     });
 }
 
-function genSong(blocks: ReviewBlock[], target: "song" | "hymn", prov: { filename: string; hash: string }): Generated {
+function genSong(blocks: ReviewBlock[], target: "song" | "hymn", prov: Provenance): Generated {
   const head = blocks[0]?.role === "title" || blocks[0]?.role === "heading" ? blocks[0] : null;
   const body = blocks.filter((b) => b !== head);
   const hymnNo = head?.text.match(/(?:hymn|no\.?|#)\s*(\d{1,4})/i)?.[1];
@@ -245,66 +222,4 @@ function genSong(blocks: ReviewBlock[], target: "song" | "hymn", prov: { filenam
   parsed.data.source = { filename: prov.filename, hash: prov.hash, locator: blocks.map((b) => b.locator).join(", "), importedAt: Date.now() };
   if (target === "hymn") parsed.data.contentType = "hymn";
   return { key: uid(), kind: "song", title: parsed.title || "Imported song", data: parsed.data, blockIds: blocks.map((b) => b.id), warnings: [...parsed.errors, ...parsed.warnings], pendingRefs: [] };
-}
-
-function genPresentation(blocks: ReviewBlock[], subtype: "sermon" | "prayer", prov: { filename: string; hash: string }): Generated {
-  const slides: EditableSlide[] = [];
-  let title = "";
-  const pendingRefs: string[] = [];
-  let cur: EditableSlide | null = null;
-  for (const b of blocks) {
-    pendingRefs.push(...b.refs);
-    switch (b.role) {
-      case "title":
-        title ||= b.text;
-        slides.push({ id: uid(), kind: "title", heading: b.text });
-        cur = null;
-        break;
-      case "heading":
-      case "point":
-        cur = { id: uid(), kind: subtype === "prayer" ? "prayer" : "point", heading: b.text.replace(/\n/g, " ") };
-        slides.push(cur);
-        break;
-      case "leader":
-        cur = { id: uid(), kind: "prayer", heading: "Leader", body: b.text.replace(PRAYER_LEADER, "") };
-        slides.push(cur);
-        break;
-      case "response":
-        if (cur && cur.kind === "prayer" && !cur.response) cur.response = b.text.replace(PRAYER_RESPONSE, "");
-        else slides.push((cur = { id: uid(), kind: "prayer", heading: "All", response: b.text.replace(PRAYER_RESPONSE, "") }));
-        break;
-      case "scripture":
-        // A quoted reference stays quoted text; scripture items require validation against a pack (DOC03).
-        slides.push({ id: uid(), kind: "scripture", heading: b.refs[0] ?? "", body: b.text, reference: b.refs[0] });
-        cur = null;
-        break;
-      case "note":
-        if (cur) cur.notes = [cur.notes, b.text].filter(Boolean).join("\n");
-        break;
-      case "body":
-      default:
-        if (cur && (cur.body ?? "").length + b.text.length < 420) {
-          cur.body = [cur.body, b.text].filter(Boolean).join("\n");
-          if (!cur.reference && b.refs[0]) cur.reference = b.refs[0];
-        } else {
-          cur = { id: uid(), kind: subtype === "prayer" ? "prayer" : "point", body: b.text, reference: b.refs[0] };
-          slides.push(cur);
-        }
-    }
-  }
-  const data: PresentationData = {
-    subtype,
-    slides: slides.length ? slides : [{ id: uid(), kind: "title", heading: title || prov.filename }],
-    references: [...new Set(pendingRefs)],
-    source: { filename: prov.filename, hash: prov.hash, locator: blocks.map((b) => b.locator).join(", "), importedAt: Date.now() },
-  };
-  return {
-    key: uid(),
-    kind: "presentation",
-    title: title || prov.filename.replace(/\.[^.]+$/, ""),
-    data,
-    blockIds: blocks.map((b) => b.id),
-    warnings: [],
-    pendingRefs: [...new Set(pendingRefs)],
-  };
 }
