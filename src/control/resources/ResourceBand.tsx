@@ -1,6 +1,6 @@
 /* Lower resource band with searchable content sections in the workspace cycle order. Panels stay
  * mounted so each keeps its search, scroll and selection when switching (SCH06). */
-import { BookOpen, HandHeart, Image as ImageIcon, Layers, Mic2, Music, Palette, Presentation, Video, Zap } from "lucide-react";
+import { BookOpen, HandHeart, Image as ImageIcon, Layers, Megaphone, Mic2, Music, Palette, Presentation, Video, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SECTIONS, useUI, type SectionId } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
@@ -21,6 +21,7 @@ const ICONS: Record<Exclude<SectionId, "schedule">, React.ComponentType<{ classN
   media: ImageIcon,
   feeds: Video,
   presentations: Presentation,
+  announcements: Megaphone,
   themes: Palette,
   lowerthirds: Layers,
   breakers: Zap,
@@ -83,6 +84,9 @@ export function ResourceBand() {
         </Pane>
         <Pane id="presentations" current={current}>
           <PresentationsPanel subtype="slides" />
+        </Pane>
+        <Pane id="announcements" current={current}>
+          <PresentationsPanel subtype="announcement" />
         </Pane>
         <Pane id="themes" current={current}>
           <ThemesPanel />

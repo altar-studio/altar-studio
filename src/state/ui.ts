@@ -13,6 +13,7 @@ export const SECTIONS = [
   { id: "media", label: "Media" },
   { id: "feeds", label: "Feeds" },
   { id: "presentations", label: "Presentations" },
+  { id: "announcements", label: "Announcements" },
   { id: "themes", label: "Themes" },
   { id: "lowerthirds", label: "Lower Thirds" },
   { id: "breakers", label: "Breakers" },
@@ -41,6 +42,9 @@ interface UIStore {
    *  slide Live on one click or one Enter instead of click-to-stage and Enter twice. */
   liveDetailsOpen: boolean;
   setLiveDetailsOpen: (v: boolean) => void;
+  /** Bumped to ask the Live panel to open the live item slides. */
+  liveDetailsRequest: number;
+  openLiveDetails: () => void;
   setPage: (p: Page) => void;
   setSection: (s: SectionId) => void;
   cycleSection: (dir: 1 | -1, hidden: string[]) => void;
@@ -61,6 +65,8 @@ export const useUI = create<UIStore>((set, get) => ({
   searchFocusNonce: 0,
   liveDetailsOpen: true,
   setLiveDetailsOpen: (liveDetailsOpen) => set({ liveDetailsOpen }),
+  liveDetailsRequest: 0,
+  openLiveDetails: () => set((s) => ({ liveDetailsRequest: s.liveDetailsRequest + 1 })),
   setPage: (page) => set({ page }),
   setSection: (section) =>
     set((s) => ({

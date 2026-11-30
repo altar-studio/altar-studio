@@ -4,6 +4,7 @@ import * as React from "react";
 import {
   ChevronLeft,
   ChevronRight,
+  Columns2,
   Eye,
   Layers,
   MessageSquareText,
@@ -49,6 +50,10 @@ export function LivePanel() {
   const detailsOpen = useUI((s) => s.liveDetailsOpen);
   const setDetailsOpen = useUI((s) => s.setLiveDetailsOpen);
   const defaultLayout = React.useMemo(loadLiveLayout, []);
+  const detailsRequest = useUI((s) => s.liveDetailsRequest);
+  React.useEffect(() => {
+    if (detailsRequest && details.current?.isCollapsed()) details.current.expand();
+  }, [detailsRequest, details]);
   const detailsLabel = detailsOpen ? "Hide live item slides and stage display" : "Show live item slides and stage display";
 
   const toggleDetails = () => {
@@ -117,6 +122,7 @@ export function LivePanel() {
                 Next <ChevronRight />
               </Button>
             </Tip>
+            <ScriptureSplitToggle />
             <Tip label={detailsLabel}>
               <Button variant={detailsOpen ? "ghost" : "secondary"} size="icon-sm" onClick={toggleDetails} aria-label={detailsLabel} aria-expanded={detailsOpen}>
                 {detailsOpen ? <PanelBottomClose /> : <PanelBottomOpen />}
@@ -139,6 +145,26 @@ export function LivePanel() {
         </section>
       </ResizablePanel>
     </ResizableGroup>
+  );
+}
+
+/** Quick on/off for sharing the Live output between scripture and the slide on screen. */
+function ScriptureSplitToggle() {
+  const on = useWorkspace((s) => !!s.settings.scriptureSplitView);
+  const label = on ? "Scripture split on: scripture shares the screen with the live slide (click to turn off)" : "Scripture split off: scripture fills the screen (click to turn on)";
+  return (
+    <Tip label={label}>
+      <Button
+        variant={on ? "secondary" : "ghost"}
+        size="icon-sm"
+        aria-pressed={on}
+        aria-label="Scripture split on the Live output"
+        className={on ? "text-brand" : "text-muted-foreground"}
+        onClick={() => void useWorkspace.getState().updateSettings({ scriptureSplitView: !on })}
+      >
+        <Columns2 />
+      </Button>
+    </Tip>
   );
 }
 

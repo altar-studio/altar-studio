@@ -392,7 +392,8 @@ export function SlideContent({
 }) {
   return (
     <>
-      {slide.layout === "split" && slide.split && (
+      {slide.layout === "split" && slide.split?.companion && <CompanionPane split={slide.split} companion={slide.split.companion} mode={mode} clearText={clearText} />}
+      {slide.layout === "split" && slide.split && !slide.split.companion && (
         <>
           <div
             className="absolute top-0 bottom-0 overflow-hidden"
@@ -444,6 +445,7 @@ export function SlideContent({
           )}
         </div>
       )}
+      {slide.marquee && <Marquee marquee={slide.marquee} animate={mode !== "thumb" && !still} hideText={clearText} />}
       {!clearText && slide.heading && <TextBlock text={slide.heading} showOverflow={showOverflow} />}
       {!clearText && slide.text && <TextBlock text={slide.text} showOverflow={showOverflow} />}
       {!clearText && slide.footer && (
@@ -468,6 +470,99 @@ export function SlideContent({
         </div>
       )}
     </>
+  );
+}
+
+/* ---------------- Scripture split companion ---------------- */
+
+/** The slide that was live, kept in its part of the screen while scripture takes the other part:
+ *  its background fills the pane and the whole slide is scaled to fit the pane's width. A camera
+ *  fills the pane like a camera split. */
+function CompanionPane({
+  split,
+  companion: c,
+  mode,
+  clearText,
+}: {
+  split: NonNullable<RenderSlide["split"]>;
+  companion: RenderSlide;
+  mode: RenderMode;
+  clearText?: boolean;
+}) {
+  const paneW = c.canvas.w * split.ratio;
+  const left = split.cameraSide === "left" ? 0 : c.canvas.w - paneW;
+  const camera = c.layout === "camera";
+  const scale = Math.min(paneW / c.canvas.w, 1);
+  return (
+    <div className="absolute top-0 bottom-0 overflow-hidden" style={{ left, width: paneW }}>
+      <BackgroundLayer bg={c.background} mode={mode} />
+      {!camera && (
+        <div
+          className="absolute overflow-hidden"
+          style={{
+            left: (paneW - c.canvas.w * scale) / 2,
+            top: (c.canvas.h - c.canvas.h * scale) / 2,
+            width: c.canvas.w * scale,
+            height: c.canvas.h * scale,
+            boxShadow: "0 0 40px rgba(0,0,0,0.35)",
+          }}
+        >
+          <div className="absolute top-0 left-0 origin-top-left" style={{ width: c.canvas.w, height: c.canvas.h, transform: `scale(${scale})` }}>
+            <BackgroundLayer bg={c.background} mode={mode} />
+            {c.media && c.background.poster && <img src={c.background.poster} className="absolute inset-0 h-full w-full object-cover" />}
+            <SlideContent slide={c} mode={mode} clearText={clearText} still />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- Marquee ---------------- */
+
+/** A ticker band: the text repeats end to end and scrolls at a steady speed, in either direction. */
+function Marquee({ marquee: m, animate, hideText }: { marquee: NonNullable<RenderSlide["marquee"]>; animate: boolean; hideText?: boolean }) {
+  const unitRef = React.useRef<HTMLSpanElement>(null);
+  const trackRef = React.useRef<HTMLDivElement>(null);
+  const [unit, setUnit] = React.useState(0);
+  React.useLayoutEffect(() => {
+    // offsetWidth is in canvas pixels: the scaled canvas transform does not affect it.
+    const measure = () => setUnit(unitRef.current?.offsetWidth ?? 0);
+    measure();
+    void document.fonts?.ready.then(measure);
+  }, [m.text, m.fontSize, m.fontFamily, m.fontWeight]);
+  React.useEffect(() => {
+    const el = trackRef.current;
+    if (!el || !animate || !unit) return;
+    const from = m.direction === "rtl" ? 0 : -unit;
+    const to = m.direction === "rtl" ? -unit : 0;
+    const anim = el.animate([{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }], {
+      duration: (unit / m.speed) * 1000,
+      iterations: Infinity,
+      easing: "linear",
+    });
+    return () => anim.cancel();
+  }, [animate, unit, m.direction, m.speed]);
+  // Enough copies to cover the band plus one unit of travel.
+  const copies = unit ? Math.max(2, Math.ceil(m.box.w / unit) + 1) : 2;
+  const item = (key: number, ref?: React.Ref<HTMLSpanElement>) => (
+    <span key={key} ref={ref} className="inline-block shrink-0" style={{ paddingRight: m.fontSize * 2 }}>
+      {m.text}
+    </span>
+  );
+  return (
+    <div className="absolute overflow-hidden" style={{ left: m.box.x, top: m.box.y, width: m.box.w, height: m.box.h }}>
+      <div className="absolute inset-0" style={{ background: m.fill, opacity: m.opacity }} />
+      {!hideText && (
+        <div
+          ref={trackRef}
+          className="absolute top-0 left-0 flex h-full items-center whitespace-nowrap"
+          style={{ fontFamily: `"${m.fontFamily}", sans-serif`, fontSize: m.fontSize, fontWeight: m.fontWeight, color: m.color, textShadow: "0 2px 8px rgba(0,0,0,0.45)", willChange: "transform" }}
+        >
+          {Array.from({ length: copies }, (_, i) => item(i, i === 0 ? unitRef : undefined))}
+        </div>
+      )}
+    </div>
   );
 }
 

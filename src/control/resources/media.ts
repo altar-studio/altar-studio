@@ -1,7 +1,10 @@
 /* Media import with asynchronous thumbnails and probing (FR26, BKG01, ALP01). */
 import { toast } from "sonner";
 import { api, assetUrl, errorMessage, pickFiles } from "@/lib/api";
-import type { Asset } from "@/lib/types";
+import { flattenItems } from "@/lib/items";
+import type { Asset, MediaSnapshot } from "@/lib/types";
+import { usePresent } from "@/state/present";
+import { useService } from "@/state/service";
 import { useWorkspace } from "@/state/workspace";
 
 export const MEDIA_FILTERS = [
@@ -19,11 +22,15 @@ export async function importMedia(filters = MEDIA_FILTERS): Promise<Asset[]> {
     const results = await api.assetImport(paths);
     const ok = results.filter((r) => r.ok && r.asset).map((r) => r.asset!);
     const failed = results.filter((r) => !r.ok);
-    ok.forEach((a) => useWorkspace.getState().upsertAsset(a));
-    toast.success(`Imported ${ok.length} of ${results.length}`, {
-      id: t,
-      description: failed.length ? failed.map((f) => `${f.path.split(/[\\/]/).pop()}: ${f.error}`).join("\n") : undefined,
-    });
+    // Snapshot the library before adding, so a file only replaces copies that were already there.
+    const before = Object.values(useWorkspace.getState().assets);
+    ok.forEach((a) => useWorkspace.getState().upsertAsset({ ...a, archived: false }));
+    const replaced = await replaceSameName(ok, before);
+    const lines = [
+      ...(replaced ? [`Replaced ${replaced} existing file${replaced > 1 ? "s" : ""} with the same name`] : []),
+      ...failed.map((f) => `${f.path.split(/[\\/]/).pop()}: ${f.error}`),
+    ];
+    toast.success(`Imported ${ok.length} of ${results.length}`, { id: t, description: lines.length ? lines.join("\n") : undefined });
     // Thumbnails and probing happen in the background, outside the live command path.
     void Promise.all(ok.map((a) => probeAndThumb(a)));
     return ok;
@@ -31,6 +38,40 @@ export async function importMedia(filters = MEDIA_FILTERS): Promise<Asset[]> {
     toast.error("Import failed", { id: t, description: errorMessage(e) });
     return [];
   }
+}
+
+const sameName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "accent" }) === 0;
+
+/** A newly imported file replaces library media with the same file name: the older copies are
+ *  archived and media cues in the open service switch to the new file. Returns how many were replaced. */
+async function replaceSameName(imported: Asset[], before: Asset[]): Promise<number> {
+  const swap = new Map<string, Asset>(); // old hash -> new asset
+  for (const a of imported) {
+    for (const old of before) {
+      if (old.archived || old.hash === a.hash || old.kind !== a.kind || !sameName(old.name, a.name)) continue;
+      swap.set(old.hash, a);
+    }
+  }
+  if (!swap.size) return 0;
+  const ws = useWorkspace.getState();
+  for (const [hash] of swap) {
+    await api.assetArchive(hash, true).catch(() => {});
+    const old = ws.assets[hash];
+    if (old) ws.upsertAsset({ ...old, archived: true });
+  }
+  const svc = useService.getState();
+  const uses = svc.current ? flattenItems(svc.current.data.items).filter(({ item }) => (item.kind === "media" || item.kind === "audio") && swap.has((item.snapshot as MediaSnapshot)?.assetHash)) : [];
+  if (uses.length) {
+    svc.mutate((d) => {
+      for (const { item } of flattenItems(d.items)) {
+        const snap = item.snapshot as MediaSnapshot | undefined;
+        const next = snap && (item.kind === "media" || item.kind === "audio") ? swap.get(snap.assetHash) : undefined;
+        if (next) item.snapshot = { ...snap, assetHash: next.hash, name: next.name };
+      }
+    });
+    usePresent.getState().restageCurrent();
+  }
+  return swap.size;
 }
 
 export async function probeAndThumb(a: Asset): Promise<void> {

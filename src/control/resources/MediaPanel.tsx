@@ -1,12 +1,25 @@
 /* Local media library: images, looping background videos, audio and transparent overlays (FR26, BKG01). */
 import * as React from "react";
-import { AlertTriangle, Archive, Film, Image as ImageIcon, ListPlus, MoreHorizontal, Music2, Palette, Plus, Wallpaper } from "lucide-react";
+import { AlertTriangle, Archive, Film, FolderPlus, Image as ImageIcon, ListPlus, MoreHorizontal, Music2, Palette, Plus, Wallpaper } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge, EmptyState, ScrollArea } from "@/components/ui/misc";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/menu";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuLabel,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/menu";
 import { api, assetUrl } from "@/lib/api";
-import { mediaItem, findNode } from "@/lib/items";
+import { mediaItem, findNode, newGroup } from "@/lib/items";
 import type { Asset, BackgroundRef, ThemeData } from "@/lib/types";
 import { cn, formatBytes, formatDuration, uid } from "@/lib/utils";
 import { background, defaultTheme } from "@/render/defaults";
@@ -14,8 +27,9 @@ import { usePresent } from "@/state/present";
 import { useService } from "@/state/service";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
-import { addToSchedule, SearchBox, stageLibraryItem } from "./common";
+import { addToSchedule, pinThemes, SearchBox, stageLibraryItem } from "./common";
 import { importMedia } from "./media";
+import { gridColumns, useMultiSelect } from "./multiselect";
 import { notifyLibraryChanged } from "./SongsPanel";
 
 type Filter = "all" | "image" | "video" | "audio";
@@ -24,13 +38,22 @@ export function MediaPanel() {
   const assets = useWorkspace((s) => s.assets);
   const [filter, setFilter] = React.useState<Filter>("all");
   const [q, setQ] = React.useState("");
-  const [selected, setSelected] = React.useState<string | null>(null);
   const thumbs = React.useMemo(() => new Set(Object.values(assets).map((a) => a.meta?.thumb).filter(Boolean) as string[]), [assets]);
   const list = Object.values(assets)
     .filter((a) => !a.archived && ["image", "video", "audio"].includes(a.kind) && !thumbs.has(a.hash) && !a.name.startsWith("thumb-"))
     .filter((a) => filter === "all" || a.kind === filter)
     .filter((a) => !q || a.name.toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => b.createdAt - a.createdAt);
+  const gridRef = React.useRef<HTMLDivElement>(null);
+  const ms = useMultiSelect(
+    list.map((a) => a.hash),
+    () => gridColumns(gridRef.current),
+  );
+  const [menu, setMenu] = React.useState<Asset[]>([]);
+  const stage = (asset: Asset) => {
+    if (asset.kind !== "audio") stageLibraryItem({ ...mediaItem(asset), id: `library:${asset.hash}` });
+  };
+  const byHash = (hashes: string[]) => hashes.map((h) => assets[h]).filter(Boolean);
 
   return (
     <div className="flex h-full flex-col">
@@ -64,32 +87,70 @@ export function MediaPanel() {
             }
           />
         ) : (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2 px-2 pb-2">
-            {list.map((a) => (
-              <MediaCard key={a.hash} asset={a} selected={selected === a.hash} onSelect={() => setSelected(a.hash)} />
-            ))}
-          </div>
+          <ContextMenu>
+            <ContextMenuTrigger asChild>
+              <div
+                ref={gridRef}
+                tabIndex={0}
+                role="listbox"
+                aria-label="Media"
+                aria-multiselectable
+                onKeyDown={(e) => {
+                  if (e.key === "Insert" && ms.selected.length) {
+                    e.preventDefault();
+                    addToSchedule(byHash(ms.selected).map(mediaItem));
+                    return;
+                  }
+                  ms.onKeyDown(e, (h) => assets[h] && stage(assets[h]));
+                }}
+                onContextMenuCapture={() => setMenu([])}
+                className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2 px-2 pb-2 outline-none"
+              >
+                {list.map((a) => (
+                  <MediaCard
+                    key={a.hash}
+                    asset={a}
+                    selected={ms.has(a.hash)}
+                    onClick={(e) => {
+                      if (ms.click(a.hash, e)) stage(a);
+                    }}
+                    onContextMenu={() => setMenu(byHash(ms.contextOn(a.hash)))}
+                  />
+                ))}
+              </div>
+            </ContextMenuTrigger>
+            {menu.length > 0 && <MediaMenu assets={menu} />}
+          </ContextMenu>
         )}
       </ScrollArea>
     </div>
   );
 }
 
-function MediaCard({ asset, selected, onSelect }: { asset: Asset; selected: boolean; onSelect: () => void }) {
+function MediaCard({
+  asset,
+  selected,
+  onClick,
+  onContextMenu,
+}: {
+  asset: Asset;
+  selected: boolean;
+  onClick: (e: React.MouseEvent) => void;
+  onContextMenu: () => void;
+}) {
   const thumbAsset = useWorkspace((s) => (asset.meta?.thumb ? s.assets[asset.meta.thumb as string] : undefined));
   const src = asset.kind === "image" ? assetUrl(thumbAsset?.path ?? asset.path) : assetUrl(thumbAsset?.path);
   const Icon = asset.kind === "video" ? Film : asset.kind === "audio" ? Music2 : ImageIcon;
-  const stage = () => {
-    onSelect();
-    if (asset.kind !== "audio") stageLibraryItem({ ...mediaItem(asset), id: `library:${asset.hash}` });
-  };
   return (
     <div
-      onClick={stage}
+      role="option"
+      aria-selected={selected}
+      onClick={onClick}
+      onContextMenu={onContextMenu}
       onDoubleClick={() => addToSchedule([mediaItem(asset)])}
       draggable
       onDragStart={(e) => e.dataTransfer.setData("application/x-altar-asset", asset.hash)}
-      className={cn("group relative flex flex-col overflow-hidden rounded-lg border-2 bg-panel-sunken", selected ? "border-primary" : "border-transparent hover:border-hairline-strong")}
+      className={cn("group relative flex flex-col overflow-hidden rounded-lg border-2 bg-panel-sunken select-none", selected ? "border-primary bg-primary/10" : "border-transparent hover:border-hairline-strong")}
     >
       <div className={cn("relative flex aspect-video items-center justify-center overflow-hidden", asset.meta?.hasAlpha ? "checkerboard" : "bg-black")}>
         {src ? <img src={src} className="h-full w-full object-cover" draggable={false} /> : <Icon className="size-8 text-muted-foreground/50" />}
@@ -135,14 +196,7 @@ function MediaCard({ asset, selected, onSelect }: { asset: Asset; selected: bool
               </>
             )}
             <DropdownMenuSeparator />
-            <DropdownMenuItem
-              variant="destructive"
-              onSelect={async () => {
-                await api.assetArchive(asset.hash, true);
-                useWorkspace.getState().upsertAsset({ ...asset, archived: true });
-                toast.success("Archived — files are kept while services reference them");
-              }}
-            >
+            <DropdownMenuItem variant="destructive" onSelect={() => void archiveAssets([asset])}>
               <Archive /> Archive
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -150,6 +204,71 @@ function MediaCard({ asset, selected, onSelect }: { asset: Asset; selected: bool
       </div>
     </div>
   );
+}
+
+/** Right-click menu for one or several selected media files. */
+function MediaMenu({ assets }: { assets: Asset[] }) {
+  const n = assets.length;
+  const one = n === 1 ? assets[0] : null;
+  const visual = assets.filter((a) => a.kind !== "audio");
+  return (
+    <ContextMenuContent className="w-64">
+      <ContextMenuLabel className="truncate normal-case">{one ? one.name : `${n} files selected`}</ContextMenuLabel>
+      <ContextMenuItem onSelect={() => addToSchedule(assets.map(mediaItem))} shortcut="Insert">
+        <ListPlus /> {n > 1 ? `Add ${n} to schedule` : `Add to schedule${one?.kind === "audio" ? " (audio cue)" : ""}`}
+      </ContextMenuItem>
+      {visual.length > 1 && (
+        <ContextMenuItem onSelect={() => addAsGroup(visual)}>
+          <FolderPlus /> Add {visual.length} as one group
+        </ContextMenuItem>
+      )}
+      {one && (one.kind === "image" || one.kind === "video") && (
+        <>
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelect={() => applyItemBackground(one)}>
+            <Wallpaper /> Background for the selected schedule item
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => void newThemeFrom(one)}>
+            <Palette /> Background in a new theme…
+          </ContextMenuItem>
+        </>
+      )}
+      <ContextMenuSeparator />
+      <ContextMenuItem variant="destructive" onSelect={() => void archiveAssets(assets)}>
+        <Archive /> {n > 1 ? `Archive ${n} files` : "Archive"}
+      </ContextMenuItem>
+    </ContextMenuContent>
+  );
+}
+
+/** Several pictures or videos as one schedule group (it plays as one item with a slide each). */
+function addAsGroup(list: Asset[]) {
+  const svc = useService.getState();
+  if (!svc.current) {
+    toast.error("Open a service first", { description: "Create or open a service in Services." });
+    return;
+  }
+  const g = newGroup("Media", pinThemes(list.map(mediaItem)));
+  svc.addNodes([g]);
+  svc.select(g.id);
+  usePresent.getState().stageNode(g.id);
+  toast.success(`Added a group of ${list.length} files`, { duration: 1800 });
+}
+
+async function archiveAssets(list: Asset[]) {
+  for (const a of list) {
+    await api.assetArchive(a.hash, true);
+    useWorkspace.getState().upsertAsset({ ...a, archived: true });
+  }
+  const restore = async () => {
+    for (const a of list) {
+      await api.assetArchive(a.hash, false);
+      useWorkspace.getState().upsertAsset({ ...a, archived: false });
+    }
+  };
+  toast.success(list.length > 1 ? `Archived ${list.length} files` : "Archived — files are kept while services reference them", {
+    action: { label: "Undo", onClick: () => void restore() },
+  });
 }
 
 export function bgFromAsset(asset: Asset): BackgroundRef {

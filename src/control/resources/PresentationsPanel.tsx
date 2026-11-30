@@ -1,6 +1,6 @@
 /* Prayers, The Word (sermons) and announcement slides; PowerPoint decks under Presentations. */
 import * as React from "react";
-import { Copy, FileText, FileUp, HandHeart, ListPlus, Mic2, MoreHorizontal, Pencil, Plus, Presentation, Trash2 } from "lucide-react";
+import { Copy, FileText, FileUp, HandHeart, ListPlus, Megaphone, Mic2, MoreHorizontal, Pencil, Plus, Presentation, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge, EmptyState, ScrollArea } from "@/components/ui/misc";
@@ -19,8 +19,15 @@ import { notifyLibraryChanged, useLibraryList, useLibraryRefresh } from "./Songs
 const META: Record<PresentationSubtype, { icon: typeof HandHeart; empty: string; section: SectionId }> = {
   prayer: { icon: HandHeart, empty: "Create prayers — a header, the prayer and its scripture — or import them from a document.", section: "prayers" },
   sermon: { icon: Mic2, empty: "Import sermon notes from DOCX, PDF or TXT, or build an outline with headings and teaching points.", section: "word" },
-  slides: { icon: Presentation, empty: "Announcement and general slides. Import PowerPoint decks here too.", section: "presentations" },
+  slides: { icon: Presentation, empty: "General slides. Import PowerPoint decks here too.", section: "presentations" },
+  announcement: {
+    icon: Megaphone,
+    empty: "Create announcement slides — a heading, the details and a picture — to show before or after the service, or loop as a slideshow.",
+    section: "announcements",
+  },
 };
+
+const SEARCH_LABEL: Record<PresentationSubtype, string> = { sermon: "The Word", prayer: "prayers", slides: "presentations", announcement: "announcements" };
 
 export function PresentationsPanel({ subtype }: { subtype: PresentationSubtype }) {
   const [q, setQ] = React.useState("");
@@ -80,7 +87,8 @@ export function PresentationsPanel({ subtype }: { subtype: PresentationSubtype }
                   <div className="flex min-w-0 flex-1 flex-col leading-tight">
                     <span className="truncate text-[12.5px] font-medium">{r.title}</span>
                     <span className="truncate text-[11px] text-muted-foreground">
-                      {n} slides{(r.data as PresentationData).source ? ` · from ${(r.data as PresentationData).source!.filename}` : ""}
+                      {(r.data as PresentationData).format === "marquee" ? `Marquee · ${n} announcements` : `${n} slides`}
+                      {(r.data as PresentationData).source ? ` · from ${(r.data as PresentationData).source!.filename}` : ""}
                     </span>
                   </div>
                   {isDeck && <Badge variant="outline">PPTX</Badge>}
@@ -135,11 +143,11 @@ export function PresentationsPanel({ subtype }: { subtype: PresentationSubtype }
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-2 p-2">
-        <SearchBox value={q} onChange={setQ} placeholder={`Search ${subtype === "sermon" ? "The Word" : subtype === "prayer" ? "prayers" : "presentations"}…`} section={meta.section} className="flex-1" />
+        <SearchBox value={q} onChange={setQ} placeholder={`Search ${SEARCH_LABEL[subtype]}…`} section={meta.section} className="flex-1" />
         <Button size="sm" onClick={() => useUI.getState().openEditor({ kind: "presentation", subtype })}>
           <Plus /> New
         </Button>
-        {subtype !== "slides" ? (
+        {subtype === "announcement" ? null : subtype !== "slides" ? (
           <Button size="sm" variant="secondary" onClick={() => useUI.getState().setImportDocOpen(true)}>
             <FileUp /> Import document
           </Button>

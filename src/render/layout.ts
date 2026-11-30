@@ -30,7 +30,7 @@ import type {
   TextStyle,
   ThemeData,
 } from "@/lib/types";
-import { defaultLowerThirdBand, defaultTheme, textStyle } from "./defaults";
+import { defaultLowerThirdBand, defaultTheme, textStyle, defaultMarquee } from "./defaults";
 
 export interface LayoutContext {
   canvas: { w: number; h: number };
@@ -457,8 +457,50 @@ function layoutLowerThird(s: RenderSlide, es: EditableSlide, theme: ThemeData, b
   }
 }
 
+/** Announcements as a marquee: one slide whose band scrolls every slide's heading and details. */
+function marqueeSlide(item: ScheduleItem, pres: PresentationData, theme: ThemeData, lc: LayoutContext): RenderSlide {
+  const m = defaultMarquee(pres.marquee);
+  const bg = resolveBackground(item.background ?? pres.background ?? theme.background, lc);
+  const s = baseSlide(item, lc, `${item.id}:marquee`, "Marquee", bg);
+  const area = applySplit(s, item.layout, bg, lc);
+  const parts = pres.slides
+    .map((es) => {
+      const head = es.heading?.trim();
+      const body = [es.body, es.response]
+        .filter(Boolean)
+        .join("\n")
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .join(" · ");
+      return [head, body].filter(Boolean).join(" — ");
+    })
+    .filter(Boolean);
+  const h = Math.round((lc.canvas.h * Math.max(4, Math.min(40, m.height))) / 100);
+  const y = m.position === "top" ? 0 : m.position === "middle" ? Math.round((lc.canvas.h - h) / 2) : lc.canvas.h - h;
+  s.marquee = {
+    text: parts.join("     •     "),
+    direction: m.direction,
+    speed: Math.max(20, m.speed),
+    box: { x: area?.x ?? 0, y, w: area?.w ?? lc.canvas.w, h },
+    fontSize: Math.min(m.fontSize, Math.round(h * 0.8)),
+    fontFamily: theme.text.fontFamily,
+    fontWeight: Math.max(500, theme.text.fontWeight),
+    color: m.color,
+    fill: m.fill,
+    opacity: m.opacity,
+  };
+  if (!parts.length) {
+    s.ready = false;
+    s.notReadyReason = "The marquee has no text — add a heading or details";
+  }
+  s.plain = parts.join("\n");
+  return s;
+}
+
 function presentationSlides(item: ScheduleItem, pres: PresentationData, lc: LayoutContext): RenderSlide[] {
   const theme = withFont(themeFor("presentation", item.themeId ?? pres.themeId, lc), pres.font);
+  if (pres.subtype === "announcement" && pres.format === "marquee") return [marqueeSlide(item, pres, theme, lc)];
   const pl = pres.layout;
   return pres.slides.map((es: EditableSlide, i) => {
     const bg = resolveBackground(es.background ?? item.background ?? pres.background ?? theme.background, lc);

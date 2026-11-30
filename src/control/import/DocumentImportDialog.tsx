@@ -47,7 +47,7 @@ const ROLE_OPTIONS: { value: BlockRole; label: string }[] = [
 export function DocumentImportDialog() {
   const open = useUI((s) => s.importDocOpen);
   const setOpen = useUI((s) => s.setImportDocOpen);
-  const [target, setTarget] = React.useState<ImportTarget>("word");
+  const [target, setTarget] = React.useState<ImportTarget>("prayer");
   const [busy, setBusy] = React.useState<string | null>(null);
   const [doc, setDoc] = React.useState<Extracted | null>(null);
   const [blocks, setBlocks] = React.useState<ReviewBlock[]>([]);
@@ -74,7 +74,8 @@ export function DocumentImportDialog() {
   };
 
   React.useEffect(() => {
-    if (!open) {
+    if (open) setTarget("prayer"); // every import starts on Prayer
+    else {
       setDoc(null);
       setBlocks([]);
       setBusy(null);

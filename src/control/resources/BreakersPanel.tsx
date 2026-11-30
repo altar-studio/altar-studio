@@ -1,24 +1,69 @@
 /* Service breakers (held) and transition breakers (timed) (BRK01–BRK06). */
+import * as React from "react";
 import { Copy, ListPlus, MoreHorizontal, Pencil, Plus, Send, Star, Timer, Trash2, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge, EmptyState, ScrollArea } from "@/components/ui/misc";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/menu";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuLabel,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/menu";
 import { api } from "@/lib/api";
 import { itemFromResource } from "@/lib/items";
-import type { BreakerData, Resource } from "@/lib/types";
-import { uid } from "@/lib/utils";
+import type { BreakerData, Resource, ScheduleItem } from "@/lib/types";
+import { cn, uid } from "@/lib/utils";
 import { breakerSlide } from "@/render/layout";
 import { SlideView } from "@/render/SlideRenderer";
 import { usePresent } from "@/state/present";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
 import { addToSchedule, stageLibraryItem } from "./common";
+import { gridColumns, useMultiSelect } from "./multiselect";
+
+const scheduleItems = (list: Resource<BreakerData>[]) => list.map((b) => itemFromResource(b)).filter((x): x is ScheduleItem => !!x);
+
+async function archiveBreakers(list: Resource<BreakerData>[]) {
+  const ids = list.map((b) => b.id);
+  await api.libraryDelete(ids);
+  await useWorkspace.getState().reloadKind("breaker");
+  toast.success(list.length > 1 ? `Archived ${list.length} breakers` : "Breaker archived", {
+    action: {
+      label: "Undo",
+      onClick: () => void Promise.all(ids.map((id) => api.libraryRestore(id))).then(() => useWorkspace.getState().reloadKind("breaker")),
+    },
+  });
+}
+
+async function duplicateBreakers(list: Resource<BreakerData>[]) {
+  for (const b of list) await api.librarySave({ ...b, id: uid(), title: `${b.title} (copy)` });
+  await useWorkspace.getState().reloadKind("breaker");
+}
 
 export function BreakersPanel() {
   const breakers = useWorkspace((s) => s.breakers);
   const church = useWorkspace((s) => s.settings.church);
   const list = Object.values(breakers).sort((a, b) => a.title.localeCompare(b.title));
+  const gridRef = React.useRef<HTMLDivElement>(null);
+  const ms = useMultiSelect(
+    list.map((b) => b.id),
+    () => gridColumns(gridRef.current),
+  );
+  const [menu, setMenu] = React.useState<Resource<BreakerData>[]>([]);
+  const byId = (ids: string[]) => ids.map((id) => breakers[id]).filter(Boolean) as Resource<BreakerData>[];
+  const stage = (b: Resource<BreakerData>) => {
+    const item = itemFromResource(b);
+    if (item) stageLibraryItem({ ...item, id: `library:${b.id}` });
+  };
+  const n = menu.length;
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-2 p-2">
@@ -33,18 +78,82 @@ export function BreakersPanel() {
         {list.length === 0 ? (
           <EmptyState icon={<Zap />} title="No breakers" description="Create a church logo screen, a welcome slide or a timed logo transition." />
         ) : (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-2 px-2 pb-2">
-            {list.map((b) => (
-              <BreakerCard key={b.id} breaker={b} isLogo={church.logoBreakerId === b.id} isTransition={church.transitionBreakerId === b.id} />
-            ))}
-          </div>
+          <ContextMenu>
+            <ContextMenuTrigger asChild>
+              <div
+                ref={gridRef}
+                tabIndex={0}
+                role="listbox"
+                aria-label="Breakers"
+                aria-multiselectable
+                onKeyDown={(e) => {
+                  if (e.key === "Insert" && ms.selected.length) {
+                    e.preventDefault();
+                    addToSchedule(scheduleItems(byId(ms.selected)));
+                    return;
+                  }
+                  ms.onKeyDown(e, (id) => breakers[id] && stage(breakers[id] as Resource<BreakerData>));
+                }}
+                onContextMenuCapture={() => setMenu([])}
+                className="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-2 px-2 pb-2 outline-none"
+              >
+                {list.map((b) => (
+                  <BreakerCard
+                    key={b.id}
+                    breaker={b}
+                    isLogo={church.logoBreakerId === b.id}
+                    isTransition={church.transitionBreakerId === b.id}
+                    selected={ms.has(b.id)}
+                    onClick={(e) => {
+                      if (ms.click(b.id, e)) stage(b);
+                    }}
+                    onContextMenu={() => setMenu(byId(ms.contextOn(b.id)))}
+                  />
+                ))}
+              </div>
+            </ContextMenuTrigger>
+            {n > 0 && (
+              <ContextMenuContent className="w-60">
+                {n > 1 && <ContextMenuLabel>{n} breakers selected</ContextMenuLabel>}
+                <ContextMenuItem onSelect={() => addToSchedule(scheduleItems(menu))} shortcut="Insert">
+                  <ListPlus /> {n > 1 ? `Add ${n} to schedule` : "Add to schedule"}
+                </ContextMenuItem>
+                {n === 1 && (
+                  <ContextMenuItem onSelect={() => useUI.getState().openEditor({ kind: "breaker", id: menu[0].id })}>
+                    <Pencil /> Edit
+                  </ContextMenuItem>
+                )}
+                <ContextMenuItem onSelect={() => void duplicateBreakers(menu)}>
+                  <Copy /> {n > 1 ? `Duplicate ${n}` : "Duplicate"}
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+                <ContextMenuItem variant="destructive" onSelect={() => void archiveBreakers(menu)}>
+                  <Trash2 /> {n > 1 ? `Archive ${n} breakers` : "Archive"}
+                </ContextMenuItem>
+              </ContextMenuContent>
+            )}
+          </ContextMenu>
         )}
       </ScrollArea>
     </div>
   );
 }
 
-function BreakerCard({ breaker, isLogo, isTransition }: { breaker: Resource<BreakerData>; isLogo: boolean; isTransition: boolean }) {
+function BreakerCard({
+  breaker,
+  isLogo,
+  isTransition,
+  selected,
+  onClick,
+  onContextMenu,
+}: {
+  breaker: Resource<BreakerData>;
+  isLogo: boolean;
+  isTransition: boolean;
+  selected: boolean;
+  onClick: (e: React.MouseEvent) => void;
+  onContextMenu: () => void;
+}) {
   useWorkspace((s) => s.renderVersion);
   const slide = breakerSlide(`breaker-${breaker.id}`, breaker.title, breaker.data, useWorkspace.getState().layout());
   const goLive = () =>
@@ -55,11 +164,14 @@ function BreakerCard({ breaker, isLogo, isTransition }: { breaker: Resource<Brea
   };
   return (
     <div
-      className="group flex flex-col overflow-hidden rounded-lg border-2 border-transparent bg-panel-sunken hover:border-hairline-strong"
-      onClick={() => {
-        const item = itemFromResource(breaker);
-        if (item) stageLibraryItem({ ...item, id: `library:${breaker.id}` });
-      }}
+      role="option"
+      aria-selected={selected}
+      className={cn(
+        "group flex flex-col overflow-hidden rounded-lg border-2 bg-panel-sunken select-none",
+        selected ? "border-primary bg-primary/10" : "border-transparent hover:border-hairline-strong",
+      )}
+      onClick={onClick}
+      onContextMenu={onContextMenu}
       onDoubleClick={() => {
         const item = itemFromResource(breaker);
         if (item) addToSchedule([item]);
@@ -103,12 +215,7 @@ function BreakerCard({ breaker, isLogo, isTransition }: { breaker: Resource<Brea
             <DropdownMenuItem onSelect={() => useUI.getState().openEditor({ kind: "breaker", id: breaker.id })}>
               <Pencil /> Edit
             </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={async () => {
-                await api.librarySave({ ...breaker, id: uid(), title: `${breaker.title} (copy)` });
-                await useWorkspace.getState().reloadKind("breaker");
-              }}
-            >
+            <DropdownMenuItem onSelect={() => void duplicateBreakers([breaker])}>
               <Copy /> Duplicate
             </DropdownMenuItem>
             <DropdownMenuSeparator />
@@ -129,13 +236,7 @@ function BreakerCard({ breaker, isLogo, isTransition }: { breaker: Resource<Brea
               <Timer /> Use as default transition
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem
-              variant="destructive"
-              onSelect={async () => {
-                await api.libraryDelete([breaker.id]);
-                await useWorkspace.getState().reloadKind("breaker");
-              }}
-            >
+            <DropdownMenuItem variant="destructive" onSelect={() => void archiveBreakers([breaker])}>
               <Trash2 /> Archive
             </DropdownMenuItem>
           </DropdownMenuContent>
