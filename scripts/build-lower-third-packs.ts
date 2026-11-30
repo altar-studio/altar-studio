@@ -33,7 +33,7 @@ for (const p of lowerThirdPackDesigns()) {
     assets: {},
   });
   writeFileSync(resolve(outDir, file), bytes);
-  catalog.push({ id: p.id, name: p.name, version: p.version, description: p.description, file, size: bytes.length, templates: p.templates.map((t) => t.title) });
+  catalog.push({ id: p.id, name: p.name, version: p.version, description: p.description, palette: p.palette, file, size: bytes.length, templates: p.templates.map((t) => t.title) });
   console.log(`${file.padEnd(24)} ${String(p.templates.length).padStart(2)} templates  ${(bytes.length / 1024).toFixed(1)} KB`);
 }
 writeFileSync(resolve(outDir, "index.json"), JSON.stringify({ format: "altar-lowerthird-catalog/1", packs: catalog }, null, 2) + "\n");

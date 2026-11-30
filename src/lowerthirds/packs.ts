@@ -10,6 +10,8 @@ export interface PackDesign {
   name: string;
   version: string;
   description: string;
+  /** A few representative colours, used by the website's pack listing. */
+  palette: string[];
   templates: { key: string; title: string; data: LowerThirdData }[];
 }
 
@@ -117,6 +119,7 @@ function slantBlue(): PackDesign {
     name: "Slant Blue",
     version: "1.0.0",
     description: "Crisp blue and white slanted bars with a label tab and a sub-headline strip.",
+    palette: ["#1a3fa6", "#2f63d8", "#ffffff", "#cfd4dc"],
     templates: [
       { key: "name", title: "Slant Blue · Name", data: lt(a, [f("label", "Label", "Speaker"), f("headline", "Name", "John Mensah"), f("subtext", "Role", "Senior Pastor")]) },
       { key: "title", title: "Slant Blue · Title", data: lt(b, [f("label", "Label", "Series"), f("headline", "Title", "Walking in Faith"), f("subtext", "Top line", "Sunday Service")]) },
@@ -183,6 +186,7 @@ function citrusPill(): PackDesign {
     name: "Citrus Pill",
     version: "1.0.0",
     description: "Friendly orange pills with a round logo badge, teal and brown tabs and dot accents.",
+    palette: ["#ff7f0a", "#b4541a", "#1497bd", "#3fd3f4"],
     templates: [
       { key: "badge-name", title: "Citrus Pill · Name", data: lt(a, fields("Welcome", "Sarah Owusu", "Worship Leader")) },
       { key: "badge-wide", title: "Citrus Pill · Wide", data: lt(b, fields("This Sunday", "Family Service", "Everyone is welcome")) },
@@ -255,6 +259,7 @@ function facetedBadge(): PackDesign {
     name: "Faceted Badge",
     version: "1.0.0",
     description: "A round logo badge on an angled banner with a low-poly texture. Red, blue and silver.",
+    palette: ["#d61f2b", "#1b4ea8", "#bdbdbd", "#ffffff"],
     templates: [
       { key: "red", title: "Faceted Badge · Red", data: lt(red, fields("Pastor Daniel Ade", "Lead Pastor", "Sunday Service · Live")) },
       { key: "blue", title: "Faceted Badge · Blue", data: lt(blue, fields("Mid-week Bible Study", "Wednesdays · 7 PM", "Join us")) },
@@ -290,6 +295,7 @@ function newsRibbon(): PackDesign {
     name: "News Ribbon",
     version: "1.0.0",
     description: "Broadcast-style white bar with a folded colour ribbon, live clock and a sub line. Blue, orange and red.",
+    palette: ["#0c4e8c", "#f6a01a", "#c9282b", "#ffffff"],
     templates: [
       { key: "blue", title: "News Ribbon · Blue", data: lt(make("#0c4e8c", "#073562"), fields("Sunday Service", "Welcome Home", "Worship · Word · Fellowship")) },
       { key: "orange", title: "News Ribbon · Orange", data: lt(make("#f6a01a", "#b06d06"), fields("Church News", "Harvest Thanksgiving", "Next Sunday after the second service")) },
@@ -346,6 +352,7 @@ function breakingRed(): PackDesign {
     name: "Breaking Red",
     version: "1.0.0",
     description: "Glossy red news banners with a white tab, ticker line, stripes and an optional live clock.",
+    palette: ["#a80b10", "#ef3a3a", "#ffffff", "#8e0a0f"],
     templates: [
       { key: "tab", title: "Breaking Red · Tab", data: lt(a, [f("headline", "Headline", "Sunday Celebration Service"), f("subtext", "Ticker", "Thank you for worshipping with us today."), f("label", "Tab (big)", "Live"), f("label2", "Tab (small)", "Worship")]) },
       { key: "channel", title: "Breaking Red · Channel", data: lt(b, [f("headline", "Headline", "Missions Week Begins"), f("subtext", "Ticker", "Outreach teams leave on Saturday at 8 AM from the church car park."), f("label", "Tab (big)", "Church"), f("label2", "Tab (small)", "News")]) },
@@ -400,6 +407,7 @@ function carbonRed(): PackDesign {
     name: "Carbon Red",
     version: "1.0.0",
     description: "Bold black, red and white angled bars with a framed label, light flare and triple-stripe accent.",
+    palette: ["#1f1f1f", "#e61d10", "#ffffff", "#8d8d8d"],
     templates: [
       { key: "label", title: "Carbon Red · Label", data: lt(a, [f("label", "Label", "Guest Speaker"), f("headline", "Headline", "Rev. Grace Boateng"), f("subtext", "Red tab", "Kingdom Life Ministries")]) },
       { key: "highlight", title: "Carbon Red · Highlight", data: lt(b, [f("headline", "Headline (red)", "Thank you for joining us"), f("subtext", "Dark bar text", "Welcome"), f("label", "Label", "Online family")]) },
@@ -443,6 +451,7 @@ function magentaWave(): PackDesign {
     name: "Magenta Wave",
     version: "1.0.0",
     description: "Glowing magenta-to-purple curved banners with letter-spaced top line and an optional LIVE label.",
+    palette: ["#6d1a9c", "#ff3d9a", "#e02a8f", "#ffc2e4"],
     templates: [
       { key: "banner", title: "Magenta Wave · Banner", data: lt(a, fields("Night of Worship", "Friday · 7 PM · Main Hall"), { in: "fade", out: "fade", durationMs: 500 }) },
       { key: "live", title: "Magenta Wave · Live", data: lt(b, fields("Youth Sunday", "Streaming now", "Live"), { in: "fade", out: "fade", durationMs: 500 }) },
