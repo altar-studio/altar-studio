@@ -23,7 +23,7 @@
       html.light, html.light body { background: #eef0f5; }
       html.output, html.output body { background: #000; cursor: none; }
 
-      /* Splash screen: the stacked lockup assembles itself (one slide splits into four, light comes
+      /* In-window splash (after the small launch window, splash.html): the stacked lockup assembles itself (one slide splits into four, light comes
        * through the cross, the bottom-right slide goes live, the wordmark comes in) while the
        * workspace loads. Pixel sizes on purpose: it must not change when the interface size loads. */
       #splash { display: none; }
@@ -65,11 +65,11 @@
       #splash .s-mark {
         transform-box: fill-box;
         transform-origin: center;
-        animation: s-in 500ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+        animation: s-in 400ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
       }
       #splash .s-slide {
         fill: var(--s-ink);
-        animation: s-split 700ms cubic-bezier(0.2, 0.8, 0.2, 1) 450ms both;
+        animation: s-split 550ms cubic-bezier(0.2, 0.8, 0.2, 1) 300ms both;
       }
       /* Each slide starts half a gutter toward the centre, so the four read as one. */
       #splash .s-tl { --dx: 9px; --dy: 9px; }
@@ -78,14 +78,14 @@
       #splash .s-br {
         --dx: -9px;
         --dy: -9px;
-        animation: s-split 700ms cubic-bezier(0.2, 0.8, 0.2, 1) 450ms both, s-live 420ms ease-out 1150ms both;
+        animation: s-split 550ms cubic-bezier(0.2, 0.8, 0.2, 1) 300ms both, s-live 350ms ease-out 800ms both;
       }
       #splash .s-glow {
         fill: var(--s-blue);
-        animation: s-glow 1300ms ease-out 550ms both;
+        animation: s-glow 1000ms ease-out 350ms both;
       }
       #splash .s-word {
-        animation: s-rise 600ms cubic-bezier(0.2, 0.8, 0.2, 1) 1350ms both;
+        animation: s-rise 500ms cubic-bezier(0.2, 0.8, 0.2, 1) 950ms both;
       }
       #splash .s-ink { fill: var(--s-ink); }
       #splash .s-muted { fill: var(--s-muted); }
@@ -103,7 +103,7 @@
         height: 100%;
         background: var(--s-blue);
         transform-origin: left center;
-        animation: s-load 2600ms cubic-bezier(0.4, 0, 0.2, 1) 300ms both, s-wait 900ms ease-in-out 3000ms infinite alternate;
+        animation: s-load 1650ms cubic-bezier(0.4, 0, 0.2, 1) 200ms both, s-wait 900ms ease-in-out 2000ms infinite alternate;
       }
       #splash .s-ver {
         position: absolute;
@@ -111,7 +111,7 @@
         font: 400 11px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
         letter-spacing: 0.02em;
         color: var(--s-muted);
-        animation: s-fade 600ms ease 300ms both;
+        animation: s-fade 500ms ease 200ms both;
       }
       @keyframes s-in { from { opacity: 0; transform: scale(0.94); } }
       @keyframes s-split { from { transform: translate(var(--dx), var(--dy)); } }

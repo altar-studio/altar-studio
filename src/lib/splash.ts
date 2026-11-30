@@ -1,7 +1,8 @@
-/* Startup splash screen (#splash in index.html). The control window shows it from the first paint;
- * it stays up for at least SPLASH_MIN_MS and until the workspace has loaded, then fades out. */
+/* In-window splash screen (#splash in index.html). The control window opens after the small launch
+ * window (splash.html) and shows this from its first paint; it stays up for at least SPLASH_MIN_MS
+ * and until the workspace has loaded, then fades out. */
 
-const SPLASH_MIN_MS = 3000;
+const SPLASH_MIN_MS = 2000;
 /** Whatever happens during startup, never leave the operator stuck behind the splash. */
 const SPLASH_MAX_MS = 15000;
 const FADE_MS = 450;

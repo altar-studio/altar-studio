@@ -16,6 +16,7 @@ mod outputs;
 mod permissions;
 mod package;
 mod pptx;
+mod splash;
 mod workspace;
 
 use std::sync::{Arc, RwLock};
@@ -40,6 +41,7 @@ impl AppState {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let launched = std::time::Instant::now();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             use tauri::Manager;
@@ -52,14 +54,13 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .manage(coordinator::Coordinator::default())
-        .setup(|app| {
+        .setup(move |app| {
             if let Err(e) = workspace::open_initial(app.handle()) {
                 eprintln!("Failed to open workspace: {e}");
             }
             outputs::spawn_display_watch(app.handle().clone());
-            if let Some(ctl) = tauri::Manager::get_webview_window(app, "control") {
-                permissions::grant_camera(&ctl);
-            }
+            // Splash window first; it opens the control window after two seconds.
+            splash::start(app.handle(), launched);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

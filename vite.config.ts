@@ -13,7 +13,7 @@ export default defineConfig(() => ({
   plugins: [
     react(),
     tailwindcss(),
-    // The splash screen in index.html shows the app version.
+    // Both splash screens (index.html, splash.html) show the app version.
     { name: "app-version", transformIndexHtml: (html: string) => html.replaceAll("%APP_VERSION%", version) },
   ],
   resolve: {
@@ -45,5 +45,12 @@ export default defineConfig(() => ({
   build: {
     target: "es2022",
     chunkSizeWarningLimit: 2000,
+    rolldownOptions: {
+      // splash.html is the small launch window that shows before the control window opens.
+      input: {
+        main: path.resolve(import.meta.dirname, "index.html"),
+        splash: path.resolve(import.meta.dirname, "splash.html"),
+      },
+    },
   },
 }));
