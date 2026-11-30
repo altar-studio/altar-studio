@@ -101,3 +101,65 @@ describe("lower-third shapes", () => {
     expect(gradientCss({ type: "radial", stops: [{ color: "red", at: 0 }, { color: "blue", at: 100 }] })).toMatch(/^radial-gradient/);
   });
 });
+
+describe("presentations in a library lower third", () => {
+  const blue = lowerThirdPackDesigns()[0].templates[0].data; // Slant Blue · Name
+
+  it("puts the body in the largest text box and skips the clock and badge", async () => {
+    const { designTextSlots } = await import("@/render/layout");
+    const slots = designTextSlots(blue);
+    expect(slots.body?.text).toBe("{{headline}}");
+    expect(slots.heading).toBeDefined();
+    expect(slots.reference).toBeDefined();
+    const news = lowerThirdPackDesigns()[3].templates[0].data;
+    expect(designTextSlots(news).candidates.some((e) => e.text === "{{time}}")).toBe(false);
+    const pill = lowerThirdPackDesigns()[1].templates[0].data;
+    expect(designTextSlots(pill).candidates.some((e) => e.text === "{{badge}}")).toBe(false);
+  });
+
+  it("honours chosen boxes and 'not shown'", async () => {
+    const { designTextSlots } = await import("@/render/layout");
+    const sub = blue.elements.find((e) => e.text === "{{subtext}}")!;
+    const slots = designTextSlots(blue, { body: sub.id, heading: "" });
+    expect(slots.body).toBe(sub);
+    expect(slots.heading).toBeUndefined();
+  });
+
+  it("grows the design around the body box and keeps its bottom on screen", async () => {
+    const { growDesign } = await import("@/render/layout");
+    const body = blue.elements.find((e) => e.text === "{{headline}}")!;
+    const out = growDesign(blue.elements, body, 200);
+    const get = (name: string) => out.find((e) => e.name === name)!;
+    const orig = (name: string) => blue.elements.find((e) => e.name === name)!;
+    expect(get("Headline").h).toBe(orig("Headline").h + 200);
+    expect(get("Headline bar").h).toBe(orig("Headline bar").h + 200); // spans the body: stretches
+    expect(get("Sub tab").y - get("Headline").y).toBe(orig("Sub tab").y - orig("Headline").y + 200); // below: moves down
+    expect(get("Sub tab").h).toBe(orig("Sub tab").h);
+    expect(get("Top strip").y - get("Headline").y).toBe(orig("Top strip").y - orig("Headline").y); // above: unchanged relative
+    expect(Math.max(...out.map((e) => e.y + e.h))).toBeLessThanOrEqual(1080);
+    expect(Math.min(...out.map((e) => e.y))).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("lower third width follows the text", () => {
+  const blue = lowerThirdPackDesigns()[0].templates[0].data; // Slant Blue · Name
+  const get = (els: typeof blue.elements, name: string) => els.find((e) => e.name === name)!;
+
+  it("stretches bars, moves right-end tabs and leaves left labels", async () => {
+    const { widenDesign } = await import("@/render/layout");
+    const body = get(blue.elements, "Headline");
+    const out = widenDesign(blue.elements, body, -300);
+    expect(get(out, "Headline").w).toBe(body.w - 300);
+    expect(get(out, "Headline bar").w).toBe(get(blue.elements, "Headline bar").w - 300);
+    expect(get(out, "Sub tab").w).toBe(get(blue.elements, "Sub tab").w);
+    expect(get(out, "Sub tab").x).toBe(get(blue.elements, "Sub tab").x - 300);
+    expect(get(out, "Label block").x).toBe(get(blue.elements, "Label block").x);
+  });
+
+  it("stays inside the safe area when widened a lot", async () => {
+    const { widenDesign } = await import("@/render/layout");
+    const out = widenDesign(blue.elements, get(blue.elements, "Headline"), 420); // about the room the layout allows
+    expect(Math.max(...out.map((e) => e.x + e.w))).toBeLessThanOrEqual(1920 * 0.96 + 1);
+    expect(Math.min(...out.map((e) => e.x))).toBeGreaterThanOrEqual(0);
+  });
+});

@@ -407,6 +407,11 @@ export function SlideContent({
           </div>
         </>
       )}
+      {slide.ltDesign && (
+        <div className="absolute" style={{ left: slide.ltDesign.box.x, top: slide.ltDesign.box.y, width: slide.ltDesign.box.w, height: slide.ltDesign.box.h }}>
+          <LowerThirdLayer cue={{ id: "slide-lt", data: slide.ltDesign.data }} mode="thumb" canvas={{ w: slide.ltDesign.box.w, h: slide.ltDesign.box.h }} clearText={clearText} />
+        </div>
+      )}
       {slide.objects?.map((o) => (
         <div
           key={o.id}
@@ -458,10 +463,13 @@ export function SlideContent({
             width: slide.footer.box.w,
             height: slide.footer.box.h,
             justifyContent: slide.footer.align === "left" ? "flex-start" : slide.footer.align === "right" ? "flex-end" : "center",
-            fontFamily: '"Inter Variable", sans-serif',
+            fontFamily: slide.footer.font ? `"${slide.footer.font.family}", "Inter Variable", sans-serif` : '"Inter Variable", sans-serif',
             fontSize: slide.footer.fontSize,
             color: slide.footer.color,
-            fontWeight: 500,
+            fontWeight: slide.footer.font?.weight ?? 500,
+            fontStyle: slide.footer.font?.italic ? "italic" : undefined,
+            textTransform: slide.footer.font?.uppercase ? "uppercase" : undefined,
+            letterSpacing: slide.footer.font?.letterSpacing ? `${slide.footer.font.letterSpacing}em` : undefined,
             textShadow: "0 2px 8px rgba(0,0,0,0.6)",
             whiteSpace: "nowrap",
             overflow: "hidden",

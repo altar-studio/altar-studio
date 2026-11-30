@@ -12,7 +12,7 @@ import { api, errorMessage } from "@/lib/api";
 import { buildSearchText } from "@/lib/search";
 import type { EditableSlide, MarqueeSettings, PresentationData, PresentationSubtype, Resource, ScheduleItem, SlideObject, SlideRegion } from "@/lib/types";
 import { cn, uid } from "@/lib/utils";
-import { buildItemSlides } from "@/render/layout";
+import { buildItemSlides, DEFAULT_LT_MAX_CHARS } from "@/render/layout";
 import { defaultMarquee } from "@/render/defaults";
 import { SlideView } from "@/render/SlideRenderer";
 import { useWorkspace } from "@/state/workspace";
@@ -126,6 +126,8 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
 
   const obj = active?.objects?.find((o) => o.id === selObj);
   const fullLayout = (d.layout?.mode ?? "full") === "full";
+  // Body text limit when the slides are shown in a library lower third.
+  const ltLimit = d.layout?.mode === "lowerthird" && d.layout.lowerThird?.design ? (d.layout.lowerThird.design.maxChars ?? DEFAULT_LT_MAX_CHARS) : 0;
   // The dashed text-area box edits the slide's own position when it has one, else the presentation's.
   const region = fullLayout ? (active?.region ?? d.layout?.region) : undefined;
   const setRegion = (r: SlideRegion, merge: boolean) => {
@@ -378,6 +380,7 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
                     onChange={(e) => setSlide(active.id, { body: e.target.value, response: undefined })}
                     className="min-h-24"
                   />
+                  {ltLimit > 0 && <CharCount count={bodyChars(active)} max={ltLimit} />}
                 </Field>
               )}
               {(active.kind === "prayer" || active.kind === "point" || active.scripture) && (
@@ -618,3 +621,17 @@ function ObjectCanvas({
 }
 
 const round = (n: number) => Math.round(n * 10) / 10;
+
+/** Characters of body text as the lower third counts them (body, response and quoted scripture). */
+function bodyChars(es: EditableSlide) {
+  return [es.body, es.response, es.scripture].filter(Boolean).join(" ").replace(/\s+/g, " ").trim().length;
+}
+
+function CharCount({ count, max }: { count: number; max: number }) {
+  const over = count > max;
+  return (
+    <div className={cn("mt-1 text-right text-[11px] tabular-nums", over ? "font-medium text-destructive" : count > max * 0.9 ? "text-warning" : "text-muted-foreground")}>
+      {count} / {max} characters{over ? " — split this slide" : ""}
+    </div>
+  );
+}

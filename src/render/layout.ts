@@ -12,6 +12,8 @@ import type {
   FontChoice,
   FontStyle,
   LowerThirdBand,
+  LowerThirdData,
+  LowerThirdElement,
   PresentationLayout,
   SlideObject,
   SlideRegion,
@@ -414,8 +416,210 @@ function layoutFullText(s: RenderSlide, es: EditableSlide, theme: ThemeData, pl:
   }
 }
 
+/* ---------------- Presentations in a library lower third ---------------- */
+
+type Box = { x: number; y: number; w: number; h: number };
+
+const LT_TEXT: TextStyle = {
+  fontFamily: "Inter Variable",
+  fontWeight: 500,
+  color: "#ffffff",
+  align: "left",
+  valign: "top",
+  lineHeight: 1.2,
+  fontSize: 40,
+  shadow: { enabled: false, color: "", blur: 0, x: 0, y: 0 },
+  outline: { enabled: false, color: "", width: 0 },
+};
+
+const fieldKeys = (el: LowerThirdElement) => [...(el.text ?? "").matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].map((m) => m[1]);
+
+/** Text boxes that keep the template's own text (live clock, badge text) instead of slide text. */
+function keepsOwnText(el: LowerThirdElement, d: LowerThirdData) {
+  const keys = fieldKeys(el);
+  return keys.length > 0 && keys.every((k) => k === "badge" || d.fields.find((f) => f.key === k)?.binding === "clock.time");
+}
+
+/** Text elements that can take slide text, largest first, and the automatic body/heading/reference choice. */
+export function designTextSlots(d: LowerThirdData, chosen?: { body?: string; heading?: string; reference?: string }) {
+  const candidates = d.elements.filter((e) => e.type === "text" && !keepsOwnText(e, d)).sort((a, b) => b.w * b.h - a.w * a.h);
+  const byId = (id?: string) => (id ? candidates.find((e) => e.id === id) : undefined);
+  const body = byId(chosen?.body) ?? candidates[0];
+  const rest = candidates.filter((e) => e !== body);
+  const heading = chosen?.heading === "" ? undefined : (byId(chosen?.heading) ?? rest[0]);
+  const reference = chosen?.reference === "" ? undefined : (byId(chosen?.reference) ?? rest.find((e) => e !== heading));
+  return { candidates, body, heading: heading !== body ? heading : undefined, reference: reference !== body && reference !== heading ? reference : undefined };
+}
+
+/**
+ * Lower-third slide drawn with a library lower third. Slide text replaces the template's text: the
+ * largest box gets the body, others the heading and reference. Text first shrinks (to about half
+ * the template size); if it still doesn't fit, the design grows taller around the body box (bars
+ * stretch, circles and things below move) and is lifted so its bottom edge stays where it was.
+ */
+function layoutDesignedLowerThird(s: RenderSlide, es: EditableSlide, band: LowerThirdBand, lc: LayoutContext, area?: Box): boolean {
+  const design = band.design!.data;
+  const slots = designTextSlots(design, band.design!.slots);
+  if (!slots.body) return false;
+  const A = area ?? { x: 0, y: 0, w: lc.canvas.w, h: lc.canvas.h };
+  const kx = A.w / 1920;
+  const ky = A.h / 1080;
+  const toCanvas = (b: Box): Box => ({ x: A.x + b.x * kx, y: A.y + b.y * ky, w: b.w * kx, h: b.h * ky });
+  const styleOf = (el: LowerThirdElement, multiline = false): TextStyle => {
+    const st = { ...LT_TEXT, ...el.style } as TextStyle;
+    return { ...st, fontSize: (st.fontSize ?? 40) * ky, lineHeight: multiline ? Math.max(st.lineHeight, 1.18) : st.lineHeight };
+  };
+
+  const paragraphs = presentationParagraphs(es);
+  const titleOnly = es.kind === "title" || !paragraphs.length;
+  const bodyParas = titleOnly ? [es.heading?.trim() || ""].filter(Boolean) : paragraphs;
+  const headingText = !titleOnly && band.showHeading ? es.heading?.replace(/\n/g, " ").trim() : "";
+
+  // Body: shrink to a readable floor; grow the design for whatever still doesn't fit.
+  const bodyEl = slots.body;
+  const bodyStyle = styleOf(bodyEl, true);
+  const floor = Math.max(18 * ky, Math.min(bodyStyle.fontSize, Math.round(bodyStyle.fontSize * 0.5)));
+  const preferred = Math.max(floor, Math.round(bodyStyle.fontSize * 0.7));
+  let elements = design.elements;
+  const placed = (el?: LowerThirdElement) => (el ? elements.find((e) => e.id === el.id)! : undefined);
+  const maxChars = band.design!.maxChars ?? DEFAULT_LT_MAX_CHARS;
+  const chars = bodyParas.join(" ").replace(/\s+/g, " ").trim().length;
+  if (maxChars > 0 && chars > maxChars) s.warnings.push(`${chars} characters — over this lower third's limit of ${maxChars}. Split the slide.`);
+  if (bodyParas.length) {
+    // 1. Width: hug short text, widen for long text (up to the safe area) before growing taller.
+    const box = toCanvas(bodyEl);
+    const natural = Math.max(...bodyParas.map((p) => measureTextWidth(p, bodyStyle, bodyStyle.fontSize)));
+    let dx = 0;
+    if (natural <= box.w) {
+      if (natural < box.w * 0.85) dx = Math.max(box.w * 0.55, natural + bodyStyle.fontSize * 0.6) - box.w;
+    } else if (fitText(bodyParas, bodyStyle, box, preferred).overflow) {
+      const room = Math.max(0, 1920 * (1 - 2 * LT_SAFE) - designWidth(design.elements)) * kx;
+      dx = room;
+      for (let w = box.w + 40 * kx; w < box.w + room; w += 40 * kx)
+        if (!fitText(bodyParas, bodyStyle, { w, h: box.h }, preferred).overflow) {
+          dx = w - box.w;
+          break;
+        }
+    }
+    if (Math.abs(dx) >= 4) elements = widenDesign(elements, bodyEl, dx / kx);
+    // 2. Height: whatever still does not fit at the preferred size makes the design taller.
+    const wide = toCanvas(placed(bodyEl)!);
+    if (fitText(bodyParas, bodyStyle, wide, preferred).overflow) {
+      const atPreferred = fitText(bodyParas, { ...bodyStyle, fontSize: preferred }, { w: wide.w, h: 1e6 }, preferred);
+      const need = atPreferred.wrapped.length * preferred * bodyStyle.lineHeight + preferred * 0.4;
+      const maxGrow = Math.max(0, 1080 * 0.62 - designHeight(elements)) * ky;
+      const grow = Math.min(maxGrow, Math.max(0, need - wide.h)) / ky;
+      if (grow > 0) elements = growDesign(elements, placed(bodyEl)!, grow);
+    }
+  }
+
+  if (bodyParas.length) {
+    s.text = makeText(bodyParas, bodyStyle, toCanvas(placed(bodyEl)!), floor);
+    if (s.text.overflow) s.warnings.push("Text is too long for this lower third — split the slide or choose a larger design");
+  }
+  const small = (el: LowerThirdElement, text: string) => {
+    const st = styleOf(el);
+    return makeText([text], st, toCanvas(placed(el)!), Math.max(12 * ky, Math.round(st.fontSize * 0.3)));
+  };
+  if (headingText && slots.heading) s.heading = small(slots.heading, headingText);
+  const refEl = slots.reference ?? (!headingText ? slots.heading : undefined);
+  if (es.reference && refEl) {
+    // The reference is drawn on one line: size it to the box width, centred in the box height.
+    const st = styleOf(refEl);
+    const box = toCanvas(placed(refEl)!);
+    const per = measureTextWidth(es.reference, st, 100) / 100;
+    const size = Math.max(10 * ky, Math.min(st.fontSize, (box.w * 0.96) / Math.max(per, 0.01), box.h * 0.9));
+    const h = size * 1.35;
+    s.footer = {
+      text: es.reference,
+      fontSize: size,
+      color: st.color,
+      align: st.align,
+      box: { x: box.x, y: box.y + (box.h - h) / 2, w: box.w, h },
+      font: { family: st.fontFamily, weight: st.fontWeight, italic: st.italic, uppercase: st.uppercase, letterSpacing: st.letterSpacing },
+    };
+  }
+  // The artwork keeps everything except the boxes whose text the slide supplies.
+  const used = new Set(slots.candidates.map((e) => e.id));
+  s.ltDesign = { data: { ...design, elements: elements.filter((e) => !used.has(e.id)) }, box: A };
+  return true;
+}
+
+/** Default limit on body text in a lower third; longer slides get a warning to split them. */
+export const DEFAULT_LT_MAX_CHARS = 200;
+const LT_SAFE = 0.04; // keep designs this far (of the width) from the canvas edges
+
+export function measureTextWidth(text: string, style: TextStyle, size: number) {
+  const ctx = ctx2d();
+  ctx.font = fontString(style, size);
+  const t = style.uppercase ? text.toUpperCase() : text;
+  return ctx.measureText(t).width + (style.letterSpacing ?? 0) * size * t.length;
+}
+
+function designWidth(els: LowerThirdElement[]) {
+  return Math.max(...els.map((e) => e.x + e.w)) - Math.min(...els.map((e) => e.x));
+}
+
+/**
+ * Wider (dx > 0) or narrower (dx < 0) around the body box: things left of it stay, things at its
+ * right end move with the edge, bars and text that run along it stretch. Then it is kept inside the
+ * safe area.
+ */
+export function widenDesign(els: LowerThirdElement[], body: LowerThirdElement, dx: number): LowerThirdElement[] {
+  const left = body.x;
+  const right = body.x + body.w;
+  const q = body.w * 0.25;
+  const out = els.map((e) => {
+    if (e.id === body.id) return { ...e, w: Math.max(40, e.w + dx) };
+    const startsLeft = e.x <= left + q;
+    const endsRight = e.x + e.w >= right - q;
+    if (startsLeft && endsRight && e.shape !== "ellipse" && e.type !== "image") return { ...e, w: Math.max(20, e.w + dx) }; // bars along the body
+    if (startsLeft) return e; // badges and labels on the left
+    if (endsRight) return { ...e, x: e.x + dx }; // tabs, dots and edges at the right end
+    return { ...e, x: e.x + dx / 2 };
+  });
+  const minX = Math.min(...out.map((e) => e.x));
+  const maxX = Math.max(...out.map((e) => e.x + e.w));
+  const lo = 1920 * LT_SAFE;
+  const hi = 1920 * (1 - LT_SAFE);
+  const shift = maxX > hi ? -Math.min(maxX - hi, Math.max(0, minX - lo)) : 0;
+  return out.map((e) => ({ ...e, x: Math.round(e.x + shift), w: Math.round(e.w) }));
+}
+
+function designHeight(els: LowerThirdElement[]) {
+  const top = Math.min(...els.map((e) => e.y));
+  const bottom = Math.max(...els.map((e) => e.y + e.h));
+  return bottom - top;
+}
+
+/** Taller, with a slanted edge keeping its horizontal offset so the angle does not eat into the text. */
+function stretch(e: LowerThirdElement, by: number): LowerThirdElement {
+  const h = e.h + by;
+  if (!e.skew || e.shape === "polygon" || e.shape === "ellipse") return { ...e, h };
+  const skew = (Math.atan((Math.tan((e.skew * Math.PI) / 180) * e.h) / h) * 180) / Math.PI;
+  return { ...e, h, skew: Math.round(skew * 100) / 100 };
+}
+
+/** Make room under the body box: stretch what spans it, move what is below, then lift it all. */
+export function growDesign(els: LowerThirdElement[], body: LowerThirdElement, by: number): LowerThirdElement[] {
+  const top = body.y;
+  const bottom = body.y + body.h;
+  const grown = els.map((e) => {
+    if (e.id === body.id) return stretch(e, by);
+    // Tabs that hang from the bottom edge move down; strips sitting on the top edge stay.
+    if (e.y >= bottom - body.h * 0.25) return { ...e, y: e.y + by };
+    if (e.y + e.h <= top + body.h * 0.25) return e;
+    // Spans the body vertically: round shapes and images keep their proportions and stay centred.
+    if (e.shape === "ellipse" || e.type === "image" || e.type === "text") return { ...e, y: e.y + by / 2 };
+    return stretch(e, by);
+  });
+  const lift = Math.min(by, Math.max(0, Math.min(...grown.map((e) => e.y))));
+  return grown.map((e) => ({ ...e, y: Math.round(e.y - lift), h: Math.round(e.h) }));
+}
+
 /** Lower-third slide: a text band over the slide background (often a camera feed). */
 function layoutLowerThird(s: RenderSlide, es: EditableSlide, theme: ThemeData, band: LowerThirdBand, lc: LayoutContext, area?: { x: number; y: number; w: number; h: number }) {
+  if (band.design && layoutDesignedLowerThird(s, es, band, lc, area)) return;
   const cw = lc.canvas.w;
   const ch = lc.canvas.h;
   const A = area ?? { x: 0, y: 0, w: cw, h: ch };

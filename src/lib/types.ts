@@ -207,6 +207,23 @@ export interface LowerThirdBand {
   headingSize: number;
   showHeading: boolean;
   align: HAlign;
+  /**
+   * A lower third from the library used as the band's artwork (a copy, so later library edits or
+   * deletions don't change the presentation). Slide text goes into the template's text boxes and
+   * the design grows taller when the text needs more room. Unset = the plain band above.
+   */
+  design?: LowerThirdBandDesign;
+}
+
+export interface LowerThirdBandDesign {
+  id: string; // library template it was copied from
+  title: string;
+  revision: number;
+  data: LowerThirdData;
+  /** Which text element holds what; unset = chosen automatically (largest box gets the body). */
+  slots?: { body?: string; heading?: string; reference?: string };
+  /** Body text limit per slide (default 200, 0 = none); longer slides are flagged to be split. */
+  maxChars?: number;
 }
 
 /** Positioning of presentation text (The Word, prayers, slides). */
@@ -573,8 +590,18 @@ export interface RenderSlide {
   };
   heading?: RenderText;
   text?: RenderText;
-  footer?: { text: string; fontSize: number; color: string; align: HAlign; box: { x: number; y: number; w: number; h: number } };
+  footer?: {
+    text: string;
+    fontSize: number;
+    color: string;
+    align: HAlign;
+    box: { x: number; y: number; w: number; h: number };
+    /** Font of the box it sits in (lower-third designs); unset = the standard reference font. */
+    font?: { family: string; weight: number; italic?: boolean; uppercase?: boolean; letterSpacing?: number };
+  };
   objects?: (SlideObject & { src?: string })[];
+  /** Lower-third artwork drawn behind the text (presentations using a library lower third). */
+  ltDesign?: { data: LowerThirdData; box: { x: number; y: number; w: number; h: number } };
   media?: { src: string; kind: "video" | "audio" | "image"; loop: boolean; fit: "fill" | "fit"; key: string; volume?: number };
   breaker?: {
     logoSrc?: string;
