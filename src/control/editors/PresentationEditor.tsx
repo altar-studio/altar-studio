@@ -10,9 +10,10 @@ import { SimpleSelect } from "@/components/ui/menu";
 import { Tip } from "@/components/ui/overlay";
 import { api, errorMessage } from "@/lib/api";
 import { buildSearchText } from "@/lib/search";
-import type { EditableSlide, PresentationData, PresentationSubtype, Resource, ScheduleItem, SlideObject, SlideRegion } from "@/lib/types";
+import type { EditableSlide, MarqueeSettings, PresentationData, PresentationSubtype, Resource, ScheduleItem, SlideObject, SlideRegion } from "@/lib/types";
 import { cn, uid } from "@/lib/utils";
 import { buildItemSlides } from "@/render/layout";
+import { defaultMarquee } from "@/render/defaults";
 import { SlideView } from "@/render/SlideRenderer";
 import { useWorkspace } from "@/state/workspace";
 import { notifyLibraryChanged } from "../resources/SongsPanel";
@@ -43,13 +44,21 @@ const KIND_OPTIONS: Record<PresentationSubtype, { value: EditableSlide["kind"]; 
     { value: "point", label: "Heading & text" },
     { value: "free", label: "Free slide" },
   ],
+  announcement: [
+    { value: "point", label: "Announcement" },
+    { value: "title", label: "Title only" },
+    { value: "free", label: "Picture / free slide" },
+  ],
 };
+
+const SUBTYPE_TITLE: Record<PresentationSubtype, string> = { prayer: "Prayer", sermon: "The Word", slides: "Slides", announcement: "Announcement" };
+const SUBTYPE_NOUN: Record<PresentationSubtype, string> = { prayer: "prayer", sermon: "message", slides: "slides", announcement: "announcements" };
 
 export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapshot }: { id?: string; subtype?: PresentationSubtype; onClose: () => void; initial?: Draft; onSaveSnapshot?: (d: Draft) => void }) {
   const [loaded, setLoaded] = React.useState<Resource<PresentationData> | null>(null);
   const st: PresentationSubtype = (subtype as PresentationSubtype) ?? "slides";
   const { draft, set, undo, redo, canUndo, canRedo, reset, dirty } = useDraft<Draft>(
-    initial ?? { title: "", data: { subtype: st, slides: [{ id: uid(), kind: "title", heading: "" }] } },
+    initial ?? { title: "", data: { subtype: st, slides: [{ id: uid(), kind: st === "announcement" ? "point" : "title", heading: "" }] } },
   );
   const [activeId, setActiveId] = React.useState<string | null>(null);
   const [selObj, setSelObj] = React.useState<string | null>(null);
@@ -101,7 +110,7 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
           id: loaded?.id ?? uid(),
           kind: "presentation",
           title: draft.title.trim(),
-          subtitle: d.subtype === "prayer" ? "Prayer" : d.subtype === "sermon" ? "The Word" : "Slides",
+          subtitle: SUBTYPE_TITLE[d.subtype] ?? "Slides",
           searchText: buildSearchText("presentation", draft.title, d),
           data: d,
         },
@@ -124,7 +133,11 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
     if (active.region) setSlide(active.id, { region: r }, merge);
     else setData({ layout: { ...(d.layout ?? { mode: "full" }), region: r } }, merge);
   };
-  const label = d.subtype === "prayer" ? "prayer" : d.subtype === "sermon" ? "message" : "slides";
+  const label = SUBTYPE_NOUN[d.subtype] ?? "slides";
+  const announcement = d.subtype === "announcement";
+  const marquee = announcement && d.format === "marquee";
+  const mq = defaultMarquee(d.marquee);
+  const setMq = (patch: Partial<MarqueeSettings>, merge = true) => setData({ marquee: { ...mq, ...patch } }, merge);
 
   return (
     <EditorShell
@@ -146,7 +159,20 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
       <div className="grid h-full grid-cols-[200px_1fr_340px]">
         <ScrollArea className="border-r border-hairline">
           <div className="flex flex-col gap-2 p-2">
-            {slides.map((s, i) => (
+            {marquee &&
+              d.slides.map((es, i) => (
+                <button
+                  key={es.id}
+                  onClick={() => setActiveId(es.id)}
+                  className={cn("rounded-md border-2 px-2 py-1.5 text-left text-[11.5px]", i === activeIndex ? "border-primary bg-primary/10" : "border-hairline hover:border-hairline-strong")}
+                >
+                  <div className="truncate font-semibold">
+                    {i + 1}. {es.heading?.trim() || "Untitled"}
+                  </div>
+                  <div className="truncate text-[10.5px] text-muted-foreground">{es.body?.trim().split(/\r?\n/).join(" · ") || "No details"}</div>
+                </button>
+              ))}
+            {!marquee && slides.map((s, i) => (
               <button key={s.id} onClick={() => setActiveId(d.slides[i].id)} className={cn("overflow-hidden rounded-md border-2 text-left", i === activeIndex ? "border-primary" : "border-transparent hover:border-hairline-strong")}>
                 <SlideView slide={s} className="aspect-video w-full" />
                 <div className="truncate px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
@@ -159,7 +185,7 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
         </ScrollArea>
 
         <div className="flex min-h-0 flex-col bg-panel-sunken/40">
-          <div className="flex items-center gap-1 border-b border-hairline px-3 py-1.5">
+          <div className={cn("flex items-center gap-1 border-b border-hairline px-3 py-1.5", marquee && "hidden")}>
             <Tip label="Add image">
               <Button size="xs" variant="ghost" onClick={() => setPickImage(true)} disabled={!active}>
                 <ImageIcon /> Image
@@ -221,7 +247,13 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
             </Tip>
           </div>
           <div className="flex min-h-0 flex-1 items-center justify-center p-5">
-            {slides[activeIndex] && (
+            {marquee && slides[0] && (
+              <div className="flex w-full max-w-[960px] flex-col gap-2">
+                <SlideView slide={slides[0]} mode="preview" className="aspect-video w-full rounded-md" />
+                <p className="text-center text-[11px] text-muted-foreground">Every announcement scrolls in one band, one after another. Add or edit them on the left.</p>
+              </div>
+            )}
+            {!marquee && slides[activeIndex] && (
               <ObjectCanvas slide={slides[activeIndex]} objects={active?.objects ?? []} selected={selObj} onSelect={setSelObj} onChange={(oid, patch, merge) => setObj(oid, patch, merge)} region={region} onRegionChange={setRegion} />
             )}
           </div>
@@ -237,7 +269,75 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
               <BackgroundPicker value={d.background} onChange={(b) => setData({ background: b })} allowNone allowCamera />
             </Field>
           </Section>
-          <PresentationLayoutSection value={d.layout} onChange={(l, merge) => setData({ layout: l }, merge)} />
+          {announcement && (
+            <Section title="Format">
+              <div className="flex rounded-md bg-panel-sunken p-0.5" role="radiogroup" aria-label="Announcement format">
+                {(["slides", "marquee"] as const).map((f) => (
+                  <button
+                    key={f}
+                    role="radio"
+                    aria-checked={(d.format ?? "slides") === f}
+                    onClick={() => setData({ format: f, marquee: f === "marquee" ? mq : d.marquee })}
+                    className={cn(
+                      "flex-1 rounded px-2 py-1 text-[12px] font-medium",
+                      (d.format ?? "slides") === f ? "bg-panel-raised text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {f === "slides" ? "Slides" : "Marquee (scrolling)"}
+                  </button>
+                ))}
+              </div>
+              {marquee && (
+                <>
+                  <Field label="Direction">
+                    <SimpleSelect<MarqueeSettings["direction"]>
+                      size="sm"
+                      value={mq.direction}
+                      onChange={(v) => setMq({ direction: v }, false)}
+                      options={[
+                        { value: "rtl", label: "Right to left ←" },
+                        { value: "ltr", label: "Left to right →" },
+                      ]}
+                    />
+                  </Field>
+                  <Field label={`Speed ${mq.speed} px/s`}>
+                    <Slider min={40} max={600} step={10} value={[mq.speed]} onValueChange={([v]) => setMq({ speed: v })} />
+                  </Field>
+                  <Field label="Position">
+                    <SimpleSelect<MarqueeSettings["position"]>
+                      size="sm"
+                      value={mq.position}
+                      onChange={(v) => setMq({ position: v }, false)}
+                      options={[
+                        { value: "bottom", label: "Bottom" },
+                        { value: "middle", label: "Middle" },
+                        { value: "top", label: "Top" },
+                      ]}
+                    />
+                  </Field>
+                  <Field label={`Band height ${mq.height}%`}>
+                    <Slider min={5} max={30} step={1} value={[mq.height]} onValueChange={([v]) => setMq({ height: v })} />
+                  </Field>
+                  <Field label={`Text size ${mq.fontSize}px`}>
+                    <Slider min={24} max={140} step={2} value={[mq.fontSize]} onValueChange={([v]) => setMq({ fontSize: v })} />
+                  </Field>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Field label="Text colour">
+                      <ColorInput value={mq.color} onChange={(v) => setMq({ color: v })} />
+                    </Field>
+                    <Field label="Band colour">
+                      <ColorInput value={mq.fill} onChange={(v) => setMq({ fill: v })} />
+                    </Field>
+                  </div>
+                  <Field label={`Band opacity ${Math.round(mq.opacity * 100)}%`}>
+                    <Slider min={0} max={100} step={5} value={[Math.round(mq.opacity * 100)]} onValueChange={([v]) => setMq({ opacity: v / 100 })} />
+                  </Field>
+                  <p className="text-[11px] text-muted-foreground">The background above (or the theme’s) fills the rest of the screen. Choose a camera background to run the marquee over the live camera.</p>
+                </>
+              )}
+            </Section>
+          )}
+          {!marquee && <PresentationLayoutSection value={d.layout} onChange={(l, merge) => setData({ layout: l }, merge)} />}
           <Section
             title="Font style"
             action={
@@ -261,11 +361,17 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
               <Field label="Slide type">
                 <SimpleSelect size="sm" value={active.kind} onChange={(v) => setSlide(active.id, { kind: v }, false)} options={KIND_OPTIONS[d.subtype]} />
               </Field>
-              <Field label={active.kind === "prayer" ? "Header" : "Heading"} hint={active.kind === "prayer" ? "e.g. Prayer 1 or Intercession 1" : undefined}>
+              <Field
+                label={active.kind === "prayer" ? "Header" : "Heading"}
+                hint={active.kind === "prayer" ? "e.g. Prayer 1 or Intercession 1" : announcement ? "e.g. Youth Camp, Harvest Thanksgiving, Midweek Service" : undefined}
+              >
                 <Input value={active.heading ?? ""} onChange={(e) => setSlide(active.id, { heading: e.target.value })} />
               </Field>
               {active.kind !== "title" && (
-                <Field label={active.kind === "prayer" ? "Prayer" : active.kind === "scripture" ? "Quoted text" : "Body"}>
+                <Field
+                  label={active.kind === "prayer" ? "Prayer" : active.kind === "scripture" ? "Quoted text" : announcement ? "Details" : "Body"}
+                  hint={announcement ? "One detail per line, e.g. date, time, venue and who to contact." : undefined}
+                >
                   <Textarea
                     // Older prayers kept a separate congregational response; editing folds it into the text.
                     value={[active.body, active.response].filter(Boolean).join("\n")}
@@ -279,9 +385,11 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
                   <Textarea value={active.scripture ?? ""} onChange={(e) => setSlide(active.id, { scripture: e.target.value || undefined })} className="min-h-16" placeholder="e.g. Phil. 4:6 / Matt. 6:9-13" />
                 </Field>
               )}
-              <Field label="Reference" hint={active.kind === "scripture" ? "Quoted text is shown as written; it is not replaced from a Bible pack." : undefined}>
-                <Input value={active.reference ?? ""} onChange={(e) => setSlide(active.id, { reference: e.target.value })} placeholder="e.g. Psalm 95:6" />
-              </Field>
+              {!announcement && (
+                <Field label="Reference" hint={active.kind === "scripture" ? "Quoted text is shown as written; it is not replaced from a Bible pack." : undefined}>
+                  <Input value={active.reference ?? ""} onChange={(e) => setSlide(active.id, { reference: e.target.value })} placeholder="e.g. Psalm 95:6" />
+                </Field>
+              )}
               {fullLayout && (
                 <Field label="Text position">
                   <Label className="gap-2">

@@ -9,6 +9,7 @@ import { uid } from "@/lib/utils";
 import { breakerSlide, buildItemSlides, isRenderable } from "@/render/layout";
 import { useScriptureHistory } from "./scriptureHistory";
 import { useService } from "./service";
+import { useUI } from "./ui";
 import { useWorkspace } from "./workspace";
 
 export interface StagedEntry {
@@ -56,6 +57,11 @@ interface PresentStore {
   armed: Armed | null;
   ack: { message: string; kind: "preview" | "live" | "error"; at: number } | null;
   lastPreviewTarget: LiveTarget | null;
+  /** Scripture split view: the latest staged scripture and the latest other staged view. */
+  lastScripture: Staged | null;
+  lastView: Staged | null;
+  /** Work in the other pane of the split view, selecting one of its slides. */
+  activate: (pane: Staged, sel: Selection | null) => void;
   /** Staged scripture whose reference field is now incomplete/invalid: shown, but never a keyboard target. */
   stale: string | null;
   setStale: (reason: string | null) => void;
@@ -162,6 +168,8 @@ export const usePresent = create<PresentStore>((set, get) => ({
   armed: null,
   ack: null,
   lastPreviewTarget: null,
+  lastScripture: null,
+  lastView: null,
   stale: null,
   history: [],
   historyCursor: 0,
@@ -273,6 +281,18 @@ export const usePresent = create<PresentStore>((set, get) => ({
     });
   },
 
+  activate: (pane, sel) => {
+    if (get().staged === pane) {
+      if (sel) get().select(sel);
+      return;
+    }
+    get().cancelGesture("selection");
+    const first = pane.entries.find((e) => e.slides.length);
+    set({ staged: pane, selection: sel ?? (first ? { itemId: first.item.id, index: 0 } : null), stale: isScriptureStaged(pane) ? get().stale : null });
+    // The pane may have been edited while it was in the background.
+    get().restageCurrent();
+  },
+
   goBack: () => {
     const prev = get().previousStaged;
     if (!prev) return;
@@ -359,6 +379,9 @@ export const usePresent = create<PresentStore>((set, get) => ({
         const passage = scriptureById.get(t.itemId);
         if (passage) void useScriptureHistory.getState().record(passage);
       }
+      // A verse range that goes Live opens the staging view, so the operator can step through it.
+      if (t.kind === "scripture" && t.slides.length > 1 && useWorkspace.getState().settings.scriptureRangeStaging !== false && !useUI.getState().liveDetailsOpen)
+        useUI.getState().openLiveDetails();
       // Keep Preview in step with what was committed.
       void api.livePreview(pinned).catch(() => {});
       get().flash(transition ? `Live after ${transition.durationMs} ms transition` : "Live", "live");
@@ -554,6 +577,25 @@ export function targetForItem(item: ScheduleItem, sectionId?: string): LiveTarge
     index: 0,
   };
 }
+
+/** Scripture typed into the reference field, or a staged schedule passage. */
+export function isScriptureStaged(st: Staged) {
+  return st.source === "scripture" || (st.entries.length > 0 && st.entries.every((e) => e.item.kind === "scripture"));
+}
+
+// Remember the latest scripture and the latest other view for the scripture split view.
+usePresent.subscribe((s, prev) => {
+  if (s.staged === prev.staged) return;
+  const st = s.staged;
+  if (!st) {
+    const patch: Partial<PresentStore> = {};
+    if (prev.staged && s.lastView === prev.staged) patch.lastView = null;
+    if (prev.staged && s.lastScripture === prev.staged) patch.lastScripture = null;
+    if (Object.keys(patch).length) usePresent.setState(patch);
+  } else if (isScriptureStaged(st)) {
+    if (s.lastScripture !== st) usePresent.setState({ lastScripture: st });
+  } else if (s.lastView !== st) usePresent.setState({ lastView: st });
+});
 
 export function allSlides(staged: Staged | null) {
   return staged?.entries.flatMap((e) => e.slides) ?? [];

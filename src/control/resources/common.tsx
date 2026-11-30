@@ -110,12 +110,14 @@ export function ListRow({
   selected,
   onClick,
   onDoubleClick,
+  onContextMenu,
   children,
   className,
 }: {
   selected?: boolean;
-  onClick?: () => void;
+  onClick?: (e: React.MouseEvent) => void;
   onDoubleClick?: () => void;
+  onContextMenu?: (e: React.MouseEvent) => void;
   children: React.ReactNode;
   className?: string;
 }) {
@@ -126,6 +128,7 @@ export function ListRow({
       tabIndex={selected ? 0 : -1}
       onClick={onClick}
       onDoubleClick={onDoubleClick}
+      onContextMenu={onContextMenu}
       className={cn(
         "flex cursor-default items-center gap-2.5 rounded-lg px-2.5 py-1.5 outline-none select-none",
         selected ? "bg-primary/18" : "hover:bg-panel-raised",

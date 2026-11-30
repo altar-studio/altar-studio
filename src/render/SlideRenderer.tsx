@@ -444,6 +444,7 @@ export function SlideContent({
           )}
         </div>
       )}
+      {slide.marquee && <Marquee marquee={slide.marquee} animate={mode !== "thumb" && !still} hideText={clearText} />}
       {!clearText && slide.heading && <TextBlock text={slide.heading} showOverflow={showOverflow} />}
       {!clearText && slide.text && <TextBlock text={slide.text} showOverflow={showOverflow} />}
       {!clearText && slide.footer && (
@@ -468,6 +469,54 @@ export function SlideContent({
         </div>
       )}
     </>
+  );
+}
+
+/* ---------------- Marquee ---------------- */
+
+/** A ticker band: the text repeats end to end and scrolls at a steady speed, in either direction. */
+function Marquee({ marquee: m, animate, hideText }: { marquee: NonNullable<RenderSlide["marquee"]>; animate: boolean; hideText?: boolean }) {
+  const unitRef = React.useRef<HTMLSpanElement>(null);
+  const trackRef = React.useRef<HTMLDivElement>(null);
+  const [unit, setUnit] = React.useState(0);
+  React.useLayoutEffect(() => {
+    // offsetWidth is in canvas pixels: the scaled canvas transform does not affect it.
+    const measure = () => setUnit(unitRef.current?.offsetWidth ?? 0);
+    measure();
+    void document.fonts?.ready.then(measure);
+  }, [m.text, m.fontSize, m.fontFamily, m.fontWeight]);
+  React.useEffect(() => {
+    const el = trackRef.current;
+    if (!el || !animate || !unit) return;
+    const from = m.direction === "rtl" ? 0 : -unit;
+    const to = m.direction === "rtl" ? -unit : 0;
+    const anim = el.animate([{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }], {
+      duration: (unit / m.speed) * 1000,
+      iterations: Infinity,
+      easing: "linear",
+    });
+    return () => anim.cancel();
+  }, [animate, unit, m.direction, m.speed]);
+  // Enough copies to cover the band plus one unit of travel.
+  const copies = unit ? Math.max(2, Math.ceil(m.box.w / unit) + 1) : 2;
+  const item = (key: number, ref?: React.Ref<HTMLSpanElement>) => (
+    <span key={key} ref={ref} className="inline-block shrink-0" style={{ paddingRight: m.fontSize * 2 }}>
+      {m.text}
+    </span>
+  );
+  return (
+    <div className="absolute overflow-hidden" style={{ left: m.box.x, top: m.box.y, width: m.box.w, height: m.box.h }}>
+      <div className="absolute inset-0" style={{ background: m.fill, opacity: m.opacity }} />
+      {!hideText && (
+        <div
+          ref={trackRef}
+          className="absolute top-0 left-0 flex h-full items-center whitespace-nowrap"
+          style={{ fontFamily: `"${m.fontFamily}", sans-serif`, fontSize: m.fontSize, fontWeight: m.fontWeight, color: m.color, textShadow: "0 2px 8px rgba(0,0,0,0.45)", willChange: "transform" }}
+        >
+          {Array.from({ length: copies }, (_, i) => item(i, i === 0 ? unitRef : undefined))}
+        </div>
+      )}
+    </div>
   );
 }
 

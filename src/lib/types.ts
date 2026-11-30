@@ -149,7 +149,7 @@ export interface Provenance {
 
 /* ---------------- Presentations (prayers, sermons, slides) ---------------- */
 
-export type PresentationSubtype = "prayer" | "sermon" | "slides";
+export type PresentationSubtype = "prayer" | "sermon" | "slides" | "announcement";
 
 export interface SlideObject {
   id: string;
@@ -220,8 +220,24 @@ export interface PresentationLayout {
   lowerThird?: LowerThirdBand;
 }
 
+/** A scrolling ticker band (announcements shown as a marquee). */
+export interface MarqueeSettings {
+  /** "rtl": text enters at the right edge and moves left; "ltr": enters at the left and moves right. */
+  direction: "rtl" | "ltr";
+  speed: number; // px per second on the 1080-high canvas
+  position: "bottom" | "middle" | "top";
+  height: number; // band height, percent of canvas height
+  fontSize: number; // px on the 1080-high canvas
+  color: string;
+  fill: string;
+  opacity: number; // band opacity 0..1
+}
+
 export interface PresentationData {
   subtype: PresentationSubtype;
+  /** Announcements: shown as slides (default) or as one scrolling marquee of every slide's text. */
+  format?: "slides" | "marquee";
+  marquee?: MarqueeSettings;
   themeId?: string;
   background?: BackgroundRef;
   layout?: PresentationLayout;
@@ -530,6 +546,19 @@ export interface RenderSlide {
     titleColor?: string;
   };
   deck?: { slideNumber: number; total: number };
+  /** Scrolling ticker text in a band. */
+  marquee?: {
+    text: string;
+    direction: "rtl" | "ltr";
+    speed: number;
+    box: { x: number; y: number; w: number; h: number };
+    fontSize: number;
+    fontFamily: string;
+    fontWeight: number;
+    color: string;
+    fill: string;
+    opacity: number;
+  };
   /** Visual transition into this slide's item; attached when the slide goes live. */
   fx?: FxSettings;
   /** Plain text for confidence output and accessibility. */
@@ -671,6 +700,10 @@ export interface AppSettings {
   safeMargins: Margins;
   minFontSize: number;
   sectionBoundaryTransitions: boolean;
+  /** Main View shows staged scripture beside the current view instead of replacing it. */
+  scriptureSplitView?: boolean;
+  /** Open the live item slides (staging view) when a scripture range goes Live. Default on. */
+  scriptureRangeStaging?: boolean;
   /** Default visual transition when Live changes item. */
   itemTransition: FxSettings;
   shortcuts: Record<string, string>;

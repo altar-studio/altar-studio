@@ -292,6 +292,20 @@ function PresentationSettings() {
         </Label>
       </Card>
       <Card>
+        <div className="text-sm font-medium">Scripture</div>
+        <Label className="gap-2">
+          <Switch checked={!!s.scriptureSplitView} onCheckedChange={(v) => void update({ scriptureSplitView: v })} />
+          Show scripture in a split view beside the current view in Main View
+        </Label>
+        <p className="-mt-2 pl-11 text-xs text-muted-foreground">
+          Typing a reference keeps the sermon, prayer or group you were on visible on the left; click either side to work in it.
+        </p>
+        <Label className="gap-2">
+          <Switch checked={s.scriptureRangeStaging !== false} onCheckedChange={(v) => void update({ scriptureRangeStaging: v })} />
+          Open the staging view (live item slides) when a scripture range goes Live
+        </Label>
+      </Card>
+      <Card>
         <div className="text-sm font-medium">Transition effect</div>
         <p className="-mt-2 text-xs text-muted-foreground">
           Plays on the audience screen when Live switches to a different item or presentation. Schedule items and groups can override it (right-click → Transition effect).

@@ -1,4 +1,4 @@
-import type { AppSettings, BackgroundRef, BreakerData, LowerThirdBand, LowerThirdData, OverlayKey, OverlayKeyMode, TextStyle, ThemeData } from "@/lib/types";
+import type { AppSettings, BackgroundRef, BreakerData, LowerThirdBand, LowerThirdData, MarqueeSettings, OverlayKey, OverlayKeyMode, TextStyle, ThemeData } from "@/lib/types";
 
 /** Sensible starting values per keying mode for imported overlays. */
 export function defaultOverlayKey(mode: OverlayKeyMode = "none", color = "#00b140"): OverlayKey {
@@ -104,6 +104,10 @@ export function defaultTheme(kind: "song" | "scripture" | "presentation" | "anno
     base.heading = textStyle({ fontFamily: "Outfit Variable", fontSize: 92, fontWeight: 700, align: "left", valign: "top", color: "#ffffff" });
   }
   return base;
+}
+
+export function defaultMarquee(p: Partial<MarqueeSettings> = {}): MarqueeSettings {
+  return { direction: "rtl", speed: 160, position: "bottom", height: 11, fontSize: 56, color: "#ffffff", fill: "#10131f", opacity: 0.85, ...p };
 }
 
 export function defaultBreaker(p: Partial<BreakerData> = {}): BreakerData {

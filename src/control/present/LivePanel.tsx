@@ -49,6 +49,10 @@ export function LivePanel() {
   const detailsOpen = useUI((s) => s.liveDetailsOpen);
   const setDetailsOpen = useUI((s) => s.setLiveDetailsOpen);
   const defaultLayout = React.useMemo(loadLiveLayout, []);
+  const detailsRequest = useUI((s) => s.liveDetailsRequest);
+  React.useEffect(() => {
+    if (detailsRequest && details.current?.isCollapsed()) details.current.expand();
+  }, [detailsRequest, details]);
   const detailsLabel = detailsOpen ? "Hide live item slides and stage display" : "Show live item slides and stage display";
 
   const toggleDetails = () => {

@@ -4,14 +4,27 @@ import { Copy, FileUp, ListPlus, MoreHorizontal, Music, Pencil, Plus, Trash2 } f
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ScrollArea } from "@/components/ui/misc";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/menu";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuLabel,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/menu";
 import { Tip } from "@/components/ui/overlay";
 import { api, errorMessage } from "@/lib/api";
 import { itemFromResource } from "@/lib/items";
-import type { Resource, SongData } from "@/lib/types";
+import type { Resource, ScheduleItem, SongData } from "@/lib/types";
 import { uid } from "@/lib/utils";
 import { useUI } from "@/state/ui";
-import { addToSchedule, ListRow, SearchBox, stageLibraryItem, useDebounced, useListKeys } from "./common";
+import { addToSchedule, ListRow, SearchBox, stageLibraryItem, useDebounced } from "./common";
+import { useMultiSelect } from "./multiselect";
 import { SongImportDialog } from "../editors/SongImportDialog";
 
 export function useLibraryList<T>(kind: Resource["kind"], query: string, refreshKey: number, withData = false) {
@@ -52,11 +65,12 @@ export function SongsPanel() {
   const [q, setQ] = React.useState("");
   const refresh = useLibraryRefresh();
   const { items, loading } = useLibraryList<SongData>("song", q, refresh);
-  const [selected, setSelected] = React.useState<string | null>(null);
   const [importOpen, setImportOpen] = React.useState(false);
+  const ms = useMultiSelect(items.map((i) => i.id));
+  const [menuIds, setMenuIds] = React.useState<string[]>([]);
 
   const stage = async (id: string) => {
-    setSelected(id);
+    if (!ms.has(id) || ms.selected.length !== 1) ms.set([id], id);
     try {
       const r = await api.libraryGet<SongData>(id);
       const item = itemFromResource(r);
@@ -65,23 +79,40 @@ export function SongsPanel() {
       toast.error(errorMessage(e));
     }
   };
-  const add = async (id: string) => {
-    const r = await api.libraryGet(id);
-    const item = itemFromResource(r);
-    if (item) addToSchedule([item]);
+  const add = async (id: string) => addMany([id]);
+  /** Add songs to the schedule in list order. */
+  const addMany = async (ids: string[]) => {
+    try {
+      const found = await Promise.all(ids.map((id) => api.libraryGet(id)));
+      const list = found.map((r) => itemFromResource(r)).filter((x): x is ScheduleItem => !!x);
+      if (list.length) addToSchedule(list);
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
   };
   const duplicate = async (id: string) => {
     const r = await api.libraryGet<SongData>(id);
     await api.librarySave({ ...r, id: uid(), title: `${r.title} (copy)`, revision: undefined });
     notifyLibraryChanged();
   };
-  const archive = async (id: string) => {
-    await api.libraryDelete([id]);
+  const archive = async (id: string) => archiveMany([id]);
+  const archiveMany = async (ids: string[]) => {
+    await api.libraryDelete(ids);
     notifyLibraryChanged();
-    toast.success("Moved to archive", { action: { label: "Undo", onClick: () => void api.libraryRestore(id).then(notifyLibraryChanged) } });
+    toast.success(ids.length === 1 ? "Moved to archive" : `Moved ${ids.length} songs to archive`, {
+      action: { label: "Undo", onClick: () => void Promise.all(ids.map((id) => api.libraryRestore(id))).then(notifyLibraryChanged) },
+    });
   };
 
-  const onKeys = useListKeys(items.map((i) => i.id), selected, (id) => void stage(id), (id) => void add(id));
+  const onKeys = (e: React.KeyboardEvent) => {
+    if (e.key === "Insert" && ms.selected.length) {
+      e.preventDefault();
+      void addMany(ms.selected);
+      return;
+    }
+    ms.onKeyDown(e, (id) => void stage(id));
+  };
+  const n = menuIds.length;
 
   return (
     <div className="flex h-full flex-col">
@@ -113,9 +144,19 @@ export function SongsPanel() {
             description={q ? "Try a hymn number like 23 or words from a verse." : "Create a song or import lyrics from text files."}
           />
         ) : (
-          <div className="flex flex-col gap-px px-1.5 pb-2" role="listbox" aria-label="Songs and hymns" onKeyDown={onKeys}>
+          <ContextMenu>
+          <ContextMenuTrigger asChild>
+          <div className="flex flex-col gap-px px-1.5 pb-2" role="listbox" aria-label="Songs and hymns" aria-multiselectable onKeyDown={onKeys} onContextMenuCapture={() => setMenuIds([])}>
             {items.map((r) => (
-              <ListRow key={r.id} selected={selected === r.id} onClick={() => void stage(r.id)} onDoubleClick={() => void add(r.id)}>
+              <ListRow
+                key={r.id}
+                selected={ms.has(r.id)}
+                onClick={(e) => {
+                  if (ms.click(r.id, e)) void stage(r.id);
+                }}
+                onDoubleClick={() => void add(r.id)}
+                onContextMenu={() => setMenuIds(ms.contextOn(r.id))}
+              >
                 <Music className="size-3.5 shrink-0 text-muted-foreground" />
                 <div className="flex min-w-0 flex-1 flex-col leading-tight">
                   <span className="truncate text-[12.5px] font-medium">{r.title}</span>
@@ -148,6 +189,28 @@ export function SongsPanel() {
               </ListRow>
             ))}
           </div>
+          </ContextMenuTrigger>
+          {n > 0 && (
+            <ContextMenuContent className="w-56">
+              {n > 1 && <ContextMenuLabel>{n} songs selected</ContextMenuLabel>}
+              <ContextMenuItem onSelect={() => void addMany(menuIds)} shortcut="Insert">
+                <ListPlus /> {n > 1 ? `Add ${n} to schedule` : "Add to schedule"}
+              </ContextMenuItem>
+              {n === 1 && (
+                <ContextMenuItem onSelect={() => useUI.getState().openEditor({ kind: "song", id: menuIds[0] })}>
+                  <Pencil /> Edit
+                </ContextMenuItem>
+              )}
+              <ContextMenuItem onSelect={() => void Promise.all(menuIds.map(duplicate))}>
+                <Copy /> {n > 1 ? `Duplicate ${n}` : "Duplicate"}
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem variant="destructive" onSelect={() => void archiveMany(menuIds)}>
+                <Trash2 /> {n > 1 ? `Archive ${n} songs` : "Archive"}
+              </ContextMenuItem>
+            </ContextMenuContent>
+          )}
+          </ContextMenu>
         )}
       </ScrollArea>
       <SongImportDialog open={importOpen} onOpenChange={setImportOpen} />

@@ -17,6 +17,8 @@ import {
   BookOpen,
   ChevronRight,
   CopyPlus,
+  FolderInput,
+  FolderOutput,
   FolderPlus,
   GripVertical,
   HandHeart,
@@ -48,6 +50,7 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuLabel,
   ContextMenuSeparator,
   ContextMenuSub,
   ContextMenuSubContent,
@@ -59,7 +62,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/menu";
 import { api, errorMessage } from "@/lib/api";
-import { KIND_LABEL, findNode, newGroup, noteItem } from "@/lib/items";
+import { duplicateNode, findNode, itemKindLabel, newGroup, noteItem } from "@/lib/items";
 import type { FxType, ItemKind, ScheduleGroup, ScheduleItem, ScheduleNode } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { FX_OPTIONS } from "@/render/fx";
@@ -70,6 +73,7 @@ import { useService } from "@/state/service";
 import { useUI } from "@/state/ui";
 import { isRangeDrag, isScriptureDrag, loadPassage, passageNode, readScriptureDrag } from "@/lib/scriptureRefs";
 import { pinThemes } from "../resources/common";
+import { useMultiSelect } from "../resources/multiselect";
 import { PanelShell } from "./PresentPage";
 import { PreflightButton } from "./Preflight";
 
@@ -122,11 +126,14 @@ export function ScheduleTree() {
   const section = useUI((s) => s.section);
   const live = usePresent((s) => s.live);
   const stagedNodeId = usePresent((s) => s.staged?.nodeId);
-  const [multi, setMulti] = React.useState<Set<string>>(new Set());
   const [renaming, setRenaming] = React.useState<string | null>(null);
   const listRef = React.useRef<HTMLDivElement>(null);
 
   const rows = React.useMemo(() => flatten(current?.data.items ?? []), [current?.data.items]);
+  const ms = useMultiSelect(React.useMemo(() => rows.map((r) => r.id), [rows]));
+  const batch = ms.selected.length > 1 ? ms.selected : null;
+  /** Rows the open context menu acts on (several when it opened on a batch selection). */
+  const [menuIds, setMenuIds] = React.useState<string[]>([]);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -138,16 +145,9 @@ export function ScheduleTree() {
   }, [section]);
 
   const select = (id: string, e?: React.MouseEvent) => {
-    if (e && (e.ctrlKey || e.metaKey)) {
-      setMulti((m) => {
-        const n = new Set(m);
-        if (n.has(id)) n.delete(id);
-        else n.add(id);
-        return n;
-      });
-      return;
-    }
-    setMulti(new Set());
+    // Ctrl/Cmd+click toggles a row, Shift+click selects a range; neither stages anything.
+    if (e && !ms.click(id, e)) return;
+    if (!e) ms.set([id], id);
     useService.getState().select(id);
     usePresent.getState().stageNode(id);
   };
@@ -291,6 +291,21 @@ export function ScheduleTree() {
       select(r.id);
       requestAnimationFrame(() => listRef.current?.querySelector<HTMLElement>(`[data-row="${r.id}"]`)?.focus());
     };
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+      ms.onKeyDown(e);
+      return;
+    }
+    if (e.key === "Escape" && batch) {
+      ms.onKeyDown(e);
+      return;
+    }
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && e.shiftKey && !e.altKey) {
+      // Shift+arrows extend the selection without staging.
+      ms.onKeyDown(e);
+      const r = rows[i + (e.key === "ArrowDown" ? 1 : -1)];
+      if (r) requestAnimationFrame(() => listRef.current?.querySelector<HTMLElement>(`[data-row="${r.id}"]`)?.focus());
+      return;
+    }
     if (e.key === "ArrowDown") {
       e.preventDefault();
       if (e.altKey) return moveBy(row, 1);
@@ -308,7 +323,8 @@ export function ScheduleTree() {
       else if (row.parentId) focusRow(rows.findIndex((r) => r.id === row.parentId));
     } else if (e.key === "Delete") {
       e.preventDefault();
-      useService.getState().removeNode(row.id);
+      if (batch?.includes(row.id)) removeNodes(batch);
+      else useService.getState().removeNode(row.id);
     } else if (e.key === "F2" && row.node.type === "group") {
       e.preventDefault();
       setRenaming(row.id);
@@ -340,14 +356,14 @@ export function ScheduleTree() {
       actions={
         <>
           <PreflightButton />
-          {multi.size > 1 && (
-            <Tip label="Group selected items">
+          {batch && (
+            <Tip label={`Group ${batch.length} selected items`}>
               <Button
                 variant="ghost"
                 size="icon-xs"
                 onClick={() => {
-                  useService.getState().groupNodes([...multi], "New group");
-                  setMulti(new Set());
+                  useService.getState().groupNodes(batch, "New group");
+                  ms.clear();
                 }}
               >
                 <FolderPlus />
@@ -409,7 +425,10 @@ export function ScheduleTree() {
                     row={row}
                     selected={selectedNodeId === row.id}
                     staged={stagedNodeId === row.id}
-                    multi={multi.has(row.id)}
+                    multi={!!batch && ms.has(row.id)}
+                    batch={menuIds.length > 1 && menuIds.includes(row.id) ? menuIds : null}
+                    onContext={() => setMenuIds(ms.contextOn(row.id))}
+                    onBatchDone={() => ms.clear()}
                     liveItemId={liveItemId}
                     previewItemId={previewItemId}
                     renaming={renaming === row.id}
@@ -445,8 +464,14 @@ function Row({
   onSelect,
   onKeyDown,
   onRename,
+  batch,
+  onContext,
+  onBatchDone,
 }: {
   row: FlatRow;
+  batch: string[] | null;
+  onContext: () => void;
+  onBatchDone: () => void;
   dropLine?: DropLine;
   selected: boolean;
   staged: boolean;
@@ -485,6 +510,7 @@ function Row({
           aria-level={row.depth + 1}
           tabIndex={selected ? 0 : -1}
           onClick={(e) => onSelect(row.id, e)}
+          onContextMenu={onContext}
           onDoubleClick={() => item && useUI.getState().openEditor({ kind: "scheduleItem", itemId: item.id })}
           onKeyDown={(e) => onKeyDown(e, row)}
           className={cn(
@@ -560,7 +586,7 @@ function Row({
               </span>
               {item && item.kind !== "note" && (
                 <span className="truncate text-[10.5px] text-muted-foreground">
-                  {KIND_LABEL[item.kind]}
+                  {itemKindLabel(item)}
                   {item.layout && item.layout.mode !== "full" ? ` · ${item.layout.mode === "split" ? "Split camera" : "Camera"}` : ""}
                   {item.durationSec ? ` · ${Math.round(item.durationSec / 60)} min` : ""}
                 </span>
@@ -584,6 +610,9 @@ function Row({
           </div>
         </div>
       </ContextMenuTrigger>
+      {batch ? (
+        <BatchMenu ids={batch} onDone={onBatchDone} />
+      ) : (
       <ContextMenuContent>
         {item && (
           <ContextMenuItem onSelect={() => useUI.getState().openEditor({ kind: "scheduleItem", itemId: item.id })}>
@@ -694,7 +723,157 @@ function Row({
           <Trash2 /> Remove
         </ContextMenuItem>
       </ContextMenuContent>
+      )}
     </ContextMenu>
+  );
+}
+
+/** Remove several rows as one undo step. */
+function removeNodes(ids: string[]) {
+  useService.getState().mutate((d) => {
+    for (const id of ids) {
+      const f = findNode(d.items, id);
+      if (!f) continue;
+      if (f.parent) f.parent.children.splice(f.index, 1);
+      else d.items.splice(f.index, 1);
+    }
+  });
+  usePresent.getState().restageCurrent();
+}
+
+/** Context menu for a batch of selected schedule rows. */
+function BatchMenu({ ids, onDone }: { ids: string[]; onDone: () => void }) {
+  const items = useService((s) => s.current?.data.items) ?? [];
+  const found = ids.map((id) => findNode(items, id)).filter((f): f is NonNullable<typeof f> => !!f);
+  const itemIds = found.filter((f) => f.node.type === "item").map((f) => f.node.id);
+  const groups = items.filter((n): n is ScheduleGroup => n.type === "group");
+  const inGroups = found.filter((f) => f.parent).map((f) => f.node.id);
+  const svc = () => useService.getState();
+  const done = () => {
+    usePresent.getState().restageCurrent();
+    onDone();
+  };
+  const each = (fn: (d: ScheduleNode) => void) =>
+    svc().mutate((d) => {
+      for (const id of ids) {
+        const f = findNode(d.items, id);
+        if (f) fn(f.node);
+      }
+    });
+  /** Move items into a group (at its end), or out to the top level right after their group. */
+  const moveTo = (groupId: string | null) => {
+    svc().mutate((d) => {
+      for (const id of itemIds) {
+        const f = findNode(d.items, id);
+        if (!f || f.node.type !== "item" || (f.parent?.id ?? null) === groupId) continue;
+        if (groupId === null && !f.parent) continue;
+        const node = f.node as ScheduleItem;
+        (f.parent ? f.parent.children : d.items).splice(f.index, 1);
+        if (groupId) {
+          const g = d.items.find((n) => n.id === groupId) as ScheduleGroup | undefined;
+          g?.children.push(node);
+        } else {
+          const gi = d.items.findIndex((n) => n.id === f.parent!.id);
+          d.items.splice(gi + 1, 0, node);
+        }
+      }
+    });
+    done();
+  };
+  const timedOn = found.every((f) => (f.node.type === "group" ? f.node.transition?.enabled : (f.node as ScheduleItem).transition?.enabled));
+  return (
+    <ContextMenuContent className="w-60">
+      <ContextMenuLabel>{ids.length} items selected</ContextMenuLabel>
+      {itemIds.length > 0 && (
+        <ContextMenuItem
+          onSelect={() => {
+            svc().groupNodes(itemIds, "New group");
+            done();
+          }}
+        >
+          <FolderPlus /> Put {itemIds.length} in a new group
+        </ContextMenuItem>
+      )}
+      {itemIds.length > 0 && groups.length > 0 && (
+        <ContextMenuSub>
+          <ContextMenuSubTrigger>
+            <FolderInput /> Move to group
+          </ContextMenuSubTrigger>
+          <ContextMenuSubContent className="max-h-[50vh] overflow-y-auto">
+            {groups.map((g) => (
+              <ContextMenuItem key={g.id} onSelect={() => moveTo(g.id)}>
+                <ListTree /> {g.name}
+              </ContextMenuItem>
+            ))}
+          </ContextMenuSubContent>
+        </ContextMenuSub>
+      )}
+      {inGroups.length > 0 && (
+        <ContextMenuItem onSelect={() => moveTo(null)}>
+          <FolderOutput /> Move out of group
+        </ContextMenuItem>
+      )}
+      <ContextMenuItem
+        onSelect={() => {
+          svc().mutate((d) => {
+            // Duplicate bottom-up so earlier indices stay valid.
+            for (const id of [...ids].reverse()) {
+              const f = findNode(d.items, id);
+              if (!f) continue;
+              const copy = duplicateNode(f.node);
+              if (f.parent) f.parent.children.splice(f.index + 1, 0, copy as ScheduleItem);
+              else d.items.splice(f.index + 1, 0, copy);
+            }
+          });
+          done();
+        }}
+      >
+        <CopyPlus /> Duplicate {ids.length}
+      </ContextMenuItem>
+      <ContextMenuItem
+        onSelect={() => {
+          each((n) => {
+            const t = n.transition;
+            n.transition = { enabled: !timedOn, breakerId: t?.breakerId, durationMs: t?.durationMs };
+          });
+          done();
+        }}
+      >
+        <Timer /> {timedOn ? "Remove timed transitions" : "Add timed transitions"}
+      </ContextMenuItem>
+      <ContextMenuSub>
+        <ContextMenuSubTrigger>
+          <Sparkles /> Transition effect
+        </ContextMenuSubTrigger>
+        <ContextMenuSubContent>
+          {[{ value: "__default", label: "Group / app default" }, ...FX_OPTIONS].map((o) => (
+            <ContextMenuItem
+              key={o.value}
+              onSelect={() => {
+                const ms = useWorkspace.getState().settings.itemTransition?.durationMs ?? 500;
+                each((n) => {
+                  n.fx = o.value === "__default" ? undefined : { type: o.value as FxType, durationMs: n.fx?.durationMs ?? ms, betweenSlides: n.fx?.betweenSlides };
+                });
+                done();
+              }}
+            >
+              {o.label}
+            </ContextMenuItem>
+          ))}
+        </ContextMenuSubContent>
+      </ContextMenuSub>
+      <ContextMenuSeparator />
+      <ContextMenuItem
+        variant="destructive"
+        shortcut="Del"
+        onSelect={() => {
+          removeNodes(ids);
+          onDone();
+        }}
+      >
+        <Trash2 /> Remove {ids.length} items
+      </ContextMenuItem>
+    </ContextMenuContent>
   );
 }
 

@@ -46,6 +46,12 @@ export function scriptureItem(snap: ScriptureSnapshot): ScheduleItem {
   return { type: "item", id: uid(), kind: "scripture", title: `${ref} (${snap.attribution ?? snap.translation.toUpperCase()})`, snapshot: snap };
 }
 
+/** "Announcement" for announcement slides (a slides item), else the kind's label. */
+export function itemKindLabel(item: ScheduleItem): string {
+  if (item.kind === "slides" && (item.snapshot as PresentationData | null)?.subtype === "announcement") return "Announcement";
+  return KIND_LABEL[item.kind];
+}
+
 /** One passage from several scripture snapshots of the same chapter (a dragged range split into
  *  one item per verse); null when they span translations, books or chapters. */
 export function mergeScriptureSnapshots(snaps: ScriptureSnapshot[]): ScriptureSnapshot | null {
