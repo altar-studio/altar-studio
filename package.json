@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "icons": "node branding/build-icons.mjs",
+    "logo-video": "swift -O branding/logo-animation.swift",
     "test": "vitest run",
     "packs:lower-thirds": "node scripts/build-lower-third-packs.ts"
   },

@@ -74,7 +74,9 @@ async function replaceSameName(imported: Asset[], before: Asset[]): Promise<numb
   return swap.size;
 }
 
-export async function probeAndThumb(a: Asset): Promise<void> {
+/** Reads an asset's size and duration and makes its thumbnail. A video's thumbnail is its frame at
+ *  `posterAt` seconds, or a third of the way in (at most 1 s) by default. */
+export async function probeAndThumb(a: Asset, opts: { posterAt?: number } = {}): Promise<void> {
   if (a.meta?.thumb && a.meta?.width) return;
   const url = assetUrl(a.path);
   if (!url) return;
@@ -97,7 +99,7 @@ export async function probeAndThumb(a: Asset): Promise<void> {
         v.onerror = () => rej(new Error("This video cannot be decoded on this computer"));
         setTimeout(() => rej(new Error("Timed out reading video")), 15000);
       });
-      v.currentTime = Math.min(1, (v.duration || 2) / 3);
+      v.currentTime = opts.posterAt === undefined ? Math.min(1, (v.duration || 2) / 3) : Math.min(opts.posterAt, v.duration || opts.posterAt);
       await new Promise<void>((res) => {
         v.onseeked = () => res();
         setTimeout(res, 3000);
