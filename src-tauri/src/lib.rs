@@ -138,6 +138,7 @@ pub fn run() {
             speech::speech_status,
             speech::speech_start,
             speech::speech_stop,
+            speech::speech_open_privacy,
         ])
         .on_window_event(|window, event| {
             // Closing the control window ends the session: close every output window too.

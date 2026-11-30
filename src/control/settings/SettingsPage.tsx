@@ -14,7 +14,7 @@ import { FX_OPTIONS } from "@/render/fx";
 import { useWorkspace } from "@/state/workspace";
 import { SECTIONS, useUI } from "@/state/ui";
 import { DEFAULT_SPEECH_MODEL, useSpeech } from "@/state/speech";
-import { DownloadProgress, LevelMeter, downloadSpeechModel, installSpeechModelFromFile, toggleListening } from "../resources/Listening";
+import { DownloadProgress, LevelMeter, SilentWarning, downloadSpeechModel, installSpeechModelFromFile, toggleListening } from "../resources/Listening";
 import { OutputsPanel } from "../OutputsDialog";
 import { SHORTCUTS } from "../keyboard";
 import { AssetPicker, AssetThumb, FontChoiceFields } from "../editors/shared";
@@ -602,6 +602,7 @@ function ListeningSettings() {
   const status = useSpeech((s) => s.status);
   const level = useSpeech((s) => s.level);
   const lastLine = useSpeech((s) => s.lines[s.lines.length - 1]);
+  const silent = useSpeech((s) => s.silent && s.status.state === "listening");
   const on = status.state === "listening" || status.state === "loading";
   React.useEffect(() => void useSpeech.getState().refresh().catch(() => {}), []);
 
@@ -737,16 +738,19 @@ function ListeningSettings() {
             )}
           </Button>
           <LevelMeter level={status.state === "listening" ? level : 0} bars={12} className="h-4" />
-          <span className={cn("min-w-0 flex-1 truncate text-xs", status.state === "error" ? "text-warning" : "text-muted-foreground")} title={lastLine?.text}>
+          <span className={cn("min-w-0 flex-1 truncate text-xs", status.state === "error" || silent ? "text-warning" : "text-muted-foreground")} title={lastLine?.text}>
             {status.state === "loading"
               ? "Starting…"
-              : status.state === "listening"
-                ? (lastLine?.text ?? "Listening. Say “John three sixteen”.")
+              : silent
+                ? "No sound is arriving from this input."
+                : status.state === "listening"
+                  ? (lastLine?.text ?? "Listening. Say “John three sixteen”.")
                 : status.state === "error"
                   ? status.message
                   : "Speak a reference to check the input and the model."}
           </span>
         </div>
+        {silent && <SilentWarning compact />}
       </Card>
 
       <Card className="text-xs text-muted-foreground">

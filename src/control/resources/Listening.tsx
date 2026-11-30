@@ -9,7 +9,7 @@ import { AlertTriangle, BookMarked, Download, Loader2, Mic, RotateCcw, Upload, X
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/misc";
 import { Popover, PopoverAnchor, PopoverContent, Tip } from "@/components/ui/overlay";
-import { errorMessage, pickFiles } from "@/lib/api";
+import { api, errorMessage, pickFiles } from "@/lib/api";
 import { passageId, validateReference } from "@/lib/bible";
 import { loadPassage, passageItem, startScriptureDrag, type PassageRef } from "@/lib/scriptureRefs";
 import type { BiblePack, ScriptureSnapshot } from "@/lib/types";
@@ -32,6 +32,44 @@ export function useShowHeard() {
 
 function openListeningSettings() {
   useUI.getState().openSettings("listening");
+}
+
+const IS_MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent);
+const IS_WINDOWS = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
+/** Where the operator allows microphone access, on systems that ask. */
+export const PRIVACY_PATH = IS_MAC ? "System Settings → Privacy & Security → Microphone" : IS_WINDOWS ? "Settings → Privacy & security → Microphone" : null;
+export const SILENT_TITLE = "No sound from the microphone";
+export const SILENT_DETAIL = PRIVACY_PATH
+  ? `Altar Studio may not be allowed to use it (${PRIVACY_PATH}), or the input is muted or unplugged.`
+  : "Check that the audio input is connected and not muted.";
+
+export function openMicrophonePrivacy() {
+  return api.speechOpenPrivacy().catch((e) => toast.error("Could not open the privacy settings", { description: errorMessage(e) }));
+}
+
+/** Listening, but nothing at all is arriving from the input. */
+export function SilentWarning({ compact = false }: { compact?: boolean }) {
+  return (
+    <div className={cn("flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 text-[11.5px]", compact ? "px-2.5 py-2" : "m-1.5 mb-0 px-3 py-2.5")} role="alert">
+      <AlertTriangle className="mt-px size-3.5 shrink-0 text-warning" />
+      <div className="min-w-0 flex-1">
+        <div className="font-semibold text-foreground">{SILENT_TITLE}</div>
+        <div className="leading-snug text-muted-foreground">{SILENT_DETAIL}</div>
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {PRIVACY_PATH && (
+            <Button size="xs" variant="secondary" onClick={() => void openMicrophonePrivacy()}>
+              Open privacy settings
+            </Button>
+          )}
+          {!compact && (
+            <Button size="xs" variant="ghost" onClick={openListeningSettings}>
+              Choose another input
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 /** Start or stop listening (Listen button, M, the control bar). */
@@ -127,6 +165,7 @@ export function DownloadProgress({ received, total, onCancel }: { received: numb
 export function ListenButton() {
   const status = useSpeech((s) => s.status);
   const level = useSpeech((s) => s.level);
+  const silent = useSpeech((s) => s.silent && s.status.state === "listening");
   const chosen = useSpeech((s) => s.models.find((m) => m.id === s.model));
   const [setupOpen, setSetupOpen] = React.useState(false);
   const on = isOn(status.state);
@@ -141,18 +180,22 @@ export function ListenButton() {
     <Popover open={setupOpen} onOpenChange={setSetupOpen}>
       <PopoverAnchor asChild>
         <span className="inline-flex">
-          <Tip label={on ? "Stop listening" : error ? (status.message ?? "Listening stopped") : "Listen for Bible references in the sermon"} shortcut="M">
+          <Tip label={silent ? `${SILENT_TITLE}. ${SILENT_DETAIL}` : on ? "Stop listening" : error ? (status.message ?? "Listening stopped") : "Listen for Bible references in the sermon"} shortcut="M">
             <Button
               variant="secondary"
               aria-pressed={on}
               aria-label={on ? "Stop listening" : "Listen"}
               onClick={onClick}
-              className={cn("gap-1.5 px-2 @[37rem]:px-3", on && "bg-success/15 text-success hover:bg-success/25", error && "text-warning")}
+              className={cn(
+                "gap-1.5 px-2 @[37rem]:px-3",
+                on && (silent ? "bg-warning/15 text-warning hover:bg-warning/25" : "bg-success/15 text-success hover:bg-success/25"),
+                error && "text-warning",
+              )}
             >
-              {status.state === "loading" ? <Loader2 className="animate-spin" /> : error ? <AlertTriangle /> : <Mic />}
+              {status.state === "loading" ? <Loader2 className="animate-spin" /> : error || silent ? <AlertTriangle /> : <Mic />}
               {/* In a narrow toolbar (the scripture lists open beside it) only the icon and meter show. */}
-              <span className="hidden @[37rem]:inline">{status.state === "loading" ? "Starting…" : status.state === "listening" ? "Listening" : "Listen"}</span>
-              {status.state === "listening" && <LevelMeter level={level} />}
+              <span className="hidden @[37rem]:inline">{status.state === "loading" ? "Starting…" : silent ? "No sound" : status.state === "listening" ? "Listening" : "Listen"}</span>
+              {status.state === "listening" && !silent && <LevelMeter level={level} />}
             </Button>
           </Tip>
         </span>
@@ -263,6 +306,7 @@ export function HeardScriptures({ pack, header = true, onOpenChapter }: { pack: 
   const status = useSpeech((s) => s.status);
   const lines = useSpeech((s) => s.lines);
   const level = useSpeech((s) => s.level);
+  const silent = useSpeech((s) => s.silent && s.status.state === "listening");
   const live = usePresent((s) => s.live);
   const rows = React.useMemo(() => heard.map((h) => toRow(h, pack)), [heard, pack]);
   const [loaded, setLoaded] = React.useState<Loaded>({});
@@ -346,6 +390,7 @@ export function HeardScriptures({ pack, header = true, onOpenChapter }: { pack: 
           </span>
         </div>
       )}
+      {silent && <SilentWarning />}
       {rows.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-4 text-center text-[12px] text-muted-foreground">
           <BookMarked className="size-5 opacity-60" />
@@ -413,9 +458,9 @@ export function HeardScriptures({ pack, header = true, onOpenChapter }: { pack: 
         </ScrollArea>
       )}
       <div className="flex h-8 shrink-0 items-center gap-2 border-t border-hairline px-3 text-[11px] text-muted-foreground">
-        {status.state === "listening" ? <LevelMeter level={level} /> : <Mic className="size-3 opacity-60" />}
+        {silent ? <AlertTriangle className="size-3 text-warning" /> : status.state === "listening" ? <LevelMeter level={level} /> : <Mic className="size-3 opacity-60" />}
         <span className={cn("min-w-0 flex-1 truncate", latest && !latest.final && "italic")} title={latest?.text}>
-          {latest?.text ?? (on ? "Waiting for speech…" : "Not listening · press Listen or M")}
+          {silent ? SILENT_TITLE : (latest?.text ?? (on ? "Waiting for speech…" : "Not listening · press Listen or M"))}
         </span>
         {(rows.length > 0 || lines.length > 0) && (
           <Button size="xs" variant="ghost" onClick={() => useSpeech.getState().clear()}>
@@ -434,6 +479,19 @@ export function ListeningPill() {
   const status = useSpeech((s) => s.status);
   const level = useSpeech((s) => s.level);
   const latest = useSpeech((s) => s.heard[0]);
+  const silent = useSpeech((s) => s.silent && s.status.state === "listening");
+
+  // Warn once per session when nothing at all is arriving.
+  const warned = React.useRef(0);
+  React.useEffect(() => {
+    if (!silent || warned.current === status.session) return;
+    warned.current = status.session;
+    toast.warning(SILENT_TITLE, {
+      description: SILENT_DETAIL,
+      duration: 12_000,
+      action: PRIVACY_PATH ? { label: "Open settings", onClick: () => void openMicrophonePrivacy() } : { label: "Audio input", onClick: openListeningSettings },
+    });
+  }, [silent, status.session]);
 
   const reported = React.useRef(0);
   React.useEffect(() => {
@@ -452,12 +510,12 @@ export function ListeningPill() {
   };
 
   return (
-    <div className={cn("flex h-9 items-center rounded-full border bg-panel pl-1", error ? "border-warning/50" : "border-success/40")}>
-      <Tip label={error ? (status.message ?? "Listening stopped") : "Show the scriptures heard"}>
+    <div className={cn("flex h-9 items-center rounded-full border bg-panel pl-1", error || silent ? "border-warning/50" : "border-success/40")}>
+      <Tip label={error ? (status.message ?? "Listening stopped") : silent ? `${SILENT_TITLE}. ${SILENT_DETAIL}` : "Show the scriptures heard"}>
         <button className="flex h-full items-center gap-2 rounded-full px-2 text-[12px] outline-none focus-visible:ring-2 focus-visible:ring-primary/60" onClick={showHeard}>
           {status.state === "loading" ? (
             <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
-          ) : error ? (
+          ) : error || silent ? (
             <AlertTriangle className="size-3.5 text-warning" />
           ) : (
             <span className="relative flex size-2">
@@ -465,9 +523,9 @@ export function ListeningPill() {
               <span className="relative inline-flex size-2 rounded-full bg-success" />
             </span>
           )}
-          <span className="font-medium">{status.state === "loading" ? "Starting…" : error ? "Not listening" : "Listening"}</span>
-          {status.state === "listening" && <LevelMeter level={level} />}
-          {latest && !error && <span className="hidden max-w-44 truncate text-muted-foreground min-[1440px]:inline">· {latest.ref.text}</span>}
+          <span className="font-medium">{status.state === "loading" ? "Starting…" : error ? "Not listening" : silent ? "No sound" : "Listening"}</span>
+          {status.state === "listening" && !silent && <LevelMeter level={level} />}
+          {latest && !error && !silent && <span className="hidden max-w-44 truncate text-muted-foreground min-[1440px]:inline">· {latest.ref.text}</span>}
         </button>
       </Tip>
       <Tip label={error ? "Try again" : "Stop listening"} shortcut="M">

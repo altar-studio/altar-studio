@@ -627,19 +627,24 @@ function mockSpeechStart(model: string, device: string | null) {
     speechStatus = { ...speechStatus, state: "listening" };
     emit("speech:status", structuredClone(speechStatus));
   });
+  // The "sound desk" input is muted: zeros only, as when microphone access is denied.
+  if (device === "mock-desk") {
+    for (let ms = 700; ms < 120_000; ms += 100) at(ms, () => emit("speech:level", { session, level: 0, silent: ms >= 3700 }));
+    return structuredClone(speechStatus);
+  }
   let t = 1200;
   SERMON.forEach((line, i) => {
     const words = line.split(" ");
     const utterance = i + 1;
     words.forEach((_, w) => {
       at(t, () => {
-        emit("speech:level", { session, level: 0.45 + Math.random() * 0.35 });
+        emit("speech:level", { session, level: 0.45 + Math.random() * 0.35, silent: false });
         if (w % 3 === 2) emit("speech:transcript", { session, utterance, text: words.slice(0, w + 1).join(" "), final: false });
       });
       t += 280;
     });
     at(t, () => emit("speech:transcript", { session, utterance, text: line, final: true }));
-    for (let p = 0; p < 4; p++) at(t + p * 300, () => emit("speech:level", { session, level: 0.05 + Math.random() * 0.05 }));
+    for (let p = 0; p < 4; p++) at(t + p * 300, () => emit("speech:level", { session, level: 0.05 + Math.random() * 0.05, silent: false }));
     t += 1300;
   });
   return structuredClone(speechStatus);

@@ -68,6 +68,8 @@ interface SpeechStore {
   status: SpeechStatus;
   /** Input level, 0..1, while listening. */
   level: number;
+  /** Listening, but no sound at all for a few seconds: microphone access denied or the input muted. */
+  silent: boolean;
   lines: HeardLine[];
   heard: HeardReference[];
   models: SpeechModel[];
@@ -130,6 +132,7 @@ export const useSpeech = create<SpeechStore>((set, get) => {
   return {
     status: { session: 0, state: "off" },
     level: 0,
+    silent: false,
     lines: [],
     heard: [],
     models: [],
@@ -143,11 +146,11 @@ export const useSpeech = create<SpeechStore>((set, get) => {
         await listen<SpeechStatus>("speech:status", (status) => {
           if (status.session < get().status.session) return;
           if (status.session !== get().status.session) resetContext();
-          set({ status, ...(status.state === "listening" ? {} : { level: 0 }) });
+          set({ status, ...(status.state === "listening" ? {} : { level: 0, silent: false }) });
         });
         await listen<SpeechTranscript>("speech:transcript", onTranscript);
-        await listen<{ session: number; level: number }>("speech:level", (l) => {
-          if (l.session === get().status.session && get().status.state === "listening") set({ level: l.level });
+        await listen<{ session: number; level: number; silent: boolean }>("speech:level", (l) => {
+          if (l.session === get().status.session && get().status.state === "listening") set({ level: l.level, silent: !!l.silent });
         });
         await listen<SpeechDownload>("speech:download", (download) => set({ download }));
         set({ status: await api.speechStatus() });
@@ -180,7 +183,7 @@ export const useSpeech = create<SpeechStore>((set, get) => {
       try {
         const status = await api.speechStart(model, use);
         resetContext();
-        set({ status, level: 0 });
+        set({ status, level: 0, silent: false });
       } catch (e) {
         set({ status: { ...get().status, state: "error", message: errorMessage(e) } });
         throw e;

@@ -91,6 +91,7 @@
     "allow-speech-devices",
     "allow-speech-status",
     "allow-speech-start",
-    "allow-speech-stop"
+    "allow-speech-stop",
+    "allow-speech-open-privacy"
   ]
 }

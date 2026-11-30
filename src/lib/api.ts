@@ -173,6 +173,8 @@ export const api = {
   /** `device` null: the system default input. */
   speechStart: (model: string, device: string | null) => invoke<SpeechStatus>("speech_start", { model, device }),
   speechStop: () => invoke<void>("speech_stop"),
+  /** The system's microphone privacy settings (macOS, Windows). */
+  speechOpenPrivacy: () => invoke<void>("speech_open_privacy"),
 };
 
 /* ---------------- Listening ---------------- */

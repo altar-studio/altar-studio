@@ -278,6 +278,20 @@ pub fn speech_model_remove(app: AppHandle, state: State<'_, SpeechState>, id: St
     list_models(&app)
 }
 
+/// Open the system's microphone privacy settings, from the silent-input warning.
+#[tauri::command]
+pub fn speech_open_privacy(app: AppHandle) -> AppResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let url = if cfg!(target_os = "macos") {
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+    } else if cfg!(windows) {
+        "ms-settings:privacy-microphone"
+    } else {
+        return Err(AppError::invalid("Check the microphone in your system's sound settings"));
+    };
+    app.opener().open_url(url, None::<&str>).map_err(|e| AppError::invalid(format!("Could not open the privacy settings: {e}")))
+}
+
 /* ---------------- Input devices ---------------- */
 
 #[derive(Serialize)]
@@ -345,6 +359,44 @@ struct Level {
     session: u64,
     /// 0..1, from -60 dBFS to 0 dBFS.
     level: f32,
+    /// No sound at all for a few seconds: microphone access denied, or the input muted.
+    silent: bool,
+}
+
+/// How long the input must be digitally silent before the operator is warned.
+const SILENCE_WARNING: Duration = Duration::from_secs(3);
+/// Far below any real noise floor (about -120 dBFS): only exact or near-exact zeros.
+const DIGITAL_SILENCE: f32 = 1e-6;
+
+/// The input level for the meter, and whether the input has been digitally silent for a while.
+/// macOS delivers zeros when microphone access is denied, and a muted interface does the same; a
+/// quiet room still has a noise floor, so it never looks like this.
+struct InputMeter {
+    sum: f32,
+    count: usize,
+    last_sound: Instant,
+}
+
+impl InputMeter {
+    fn new(now: Instant) -> Self {
+        InputMeter { sum: 0.0, count: 0, last_sound: now }
+    }
+
+    fn add(&mut self, samples: &[f32], now: Instant) {
+        self.sum += samples.iter().map(|s| s * s).sum::<f32>();
+        self.count += samples.len();
+        if samples.iter().any(|s| s.abs() > DIGITAL_SILENCE) {
+            self.last_sound = now;
+        }
+    }
+
+    /// The level in dBFS since the last reading (-100 when nothing arrived), and whether the input
+    /// has been silent for `SILENCE_WARNING`.
+    fn read(&mut self, now: Instant) -> (f32, bool) {
+        let db = if self.count > 0 { 10.0 * (self.sum / self.count as f32).max(1e-10).log10() } else { -100.0 };
+        (self.sum, self.count) = (0.0, 0);
+        (db, now.duration_since(self.last_sound) >= SILENCE_WARNING)
+    }
 }
 
 /// Record and broadcast a status, unless a newer session has started since.
@@ -356,6 +408,9 @@ fn set_status(app: &AppHandle, status: SpeechStatus) {
     }
     *cur = status.clone();
     drop(cur);
+    // Development builds print the session's progress to the terminal running `tauri dev`.
+    #[cfg(debug_assertions)]
+    eprintln!("[speech] {} {}", status.state, status.message.as_deref().unwrap_or(""));
     let _ = app.emit("speech:status", status);
 }
 
@@ -461,6 +516,8 @@ fn open_input(device: Option<&str>, tx: mpsc::Sender<Vec<f32>>, errors: mpsc::Se
         None => host.default_input_device().ok_or("No microphone or audio input was found")?,
     };
     let supported = device.default_input_config().map_err(|e| format!("Could not open the audio input: {e}"))?;
+    #[cfg(debug_assertions)]
+    eprintln!("[speech] input: {device} · {:?}", supported);
     let config = supported.config();
     let channels = config.channels as usize;
     let rate = config.sample_rate;
@@ -571,25 +628,49 @@ fn listen(app: &AppHandle, session: u64, model: &CatalogModel, model_dir: &Path,
     set_status(app, SpeechStatus { session, state: "listening", model: Some(model.id.into()), device: device.map(str::to_string), message: None });
 
     let mut emit = |utterance: u64, text: String, is_final: bool| {
+        #[cfg(debug_assertions)]
+        if is_final {
+            eprintln!("[speech] #{utterance}: {text}");
+        }
         let _ = app.emit("speech:transcript", Transcript { session, utterance, text, is_final });
     };
-    let (mut sum, mut count, mut last_level) = (0f32, 0usize, Instant::now());
+    let mut meter = InputMeter::new(Instant::now());
+    let mut last_level = Instant::now();
+    #[cfg(debug_assertions)]
+    let (mut loudest, mut ticks, mut was_silent) = (-100f32, 0u32, false);
     while !stop.load(Ordering::SeqCst) {
         if let Ok(e) = err_rx.try_recv() {
             return Err(e);
         }
+        // A timeout still updates the meter, so an input that delivers nothing also reads as silent.
         let samples = match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(s) => s,
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Ok(s) => Some(s),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
             Err(mpsc::RecvTimeoutError::Disconnected) => return Err("The audio input stopped".into()),
         };
-        sum += samples.iter().map(|s| s * s).sum::<f32>();
-        count += samples.len();
-        if last_level.elapsed() >= Duration::from_millis(100) && count > 0 {
-            let db = 10.0 * (sum / count as f32).max(1e-10).log10();
-            let _ = app.emit("speech:level", Level { session, level: ((db + 60.0) / 60.0).clamp(0.0, 1.0) });
-            (sum, count, last_level) = (0.0, 0, Instant::now());
+        let now = Instant::now();
+        if let Some(s) = &samples {
+            meter.add(s, now);
         }
+        if now.duration_since(last_level) >= Duration::from_millis(100) {
+            last_level = now;
+            let (db, silent) = meter.read(now);
+            #[cfg(debug_assertions)]
+            {
+                loudest = loudest.max(db);
+                ticks += 1;
+                if ticks % 20 == 0 {
+                    eprintln!("[speech] loudest {loudest:.0} dBFS in the last 2 s");
+                    loudest = -100.0;
+                }
+                if silent != was_silent {
+                    eprintln!("[speech] {}", if silent { "input is silent" } else { "input has sound again" });
+                    was_silent = silent;
+                }
+            }
+            let _ = app.emit("speech:level", Level { session, level: ((db + 60.0) / 60.0).clamp(0.0, 1.0), silent });
+        }
+        let Some(samples) = samples else { continue };
         match &resampler {
             Some(r) => transcriber.push(&r.resample(&samples, false), true, &mut emit),
             None => transcriber.push(&samples, true, &mut emit),
@@ -658,6 +739,27 @@ mod tests {
         fs::write(&wav, b"not an archive").unwrap();
         assert!(archive_model(&wav).is_err());
         fs::remove_file(&wav).unwrap();
+    }
+
+    #[test]
+    fn warns_only_after_seconds_of_digital_silence() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut m = InputMeter::new(t0);
+        // Exact zeros, as macOS sends when microphone access is denied.
+        m.add(&[0.0; 1600], at(1000));
+        assert!(!m.read(at(1000)).1, "not yet");
+        m.add(&[0.0; 1600], at(3100));
+        let (db, silent) = m.read(at(3100));
+        assert!(silent);
+        assert_eq!(db, -100.0);
+        // Nothing arriving at all also counts.
+        assert!(m.read(at(5000)).1);
+        // A quiet room's noise floor (about -80 dBFS) is sound.
+        m.add(&[1e-4, -1e-4, 2e-4], at(5100));
+        assert!(!m.read(at(5100)).1);
+        assert!(!m.read(at(7000)).1);
+        assert!(m.read(at(8200)).1, "silent again 3 s after the last sound");
     }
 
     #[test]

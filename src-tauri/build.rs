@@ -75,6 +75,7 @@ const COMMANDS: &[&str] = &[
     "speech_status",
     "speech_start",
     "speech_stop",
+    "speech_open_privacy",
 ];
 
 fn main() {

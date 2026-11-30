@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-speech-open-privacy"
+description = "Enables the speech_open_privacy command without any pre-configured scope."
+commands.allow = ["speech_open_privacy"]
+
+[[permission]]
+identifier = "deny-speech-open-privacy"
+description = "Denies the speech_open_privacy command without any pre-configured scope."
+commands.deny = ["speech_open_privacy"]
