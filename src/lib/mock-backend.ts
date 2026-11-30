@@ -507,6 +507,29 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
       if (!f) throw "File not available in browser preview";
       return mockDocx(new Uint8Array(await f.arrayBuffer()), !!a.keepEmpty);
     }
+    /* ---------------- listening (scripted, for UI work in a browser) ---------------- */
+    case "speech_models":
+      return speechModels();
+    case "speech_model_download":
+      return mockSpeechDownload(a.id);
+    case "speech_model_cancel":
+      return null;
+    case "speech_model_remove":
+      speechInstalled.delete(a.id);
+      return speechModels();
+    case "speech_devices":
+      return [
+        { id: "mock-default", name: "Built-in Microphone", isDefault: true },
+        { id: "mock-desk", name: "Sound desk (USB Audio CODEC)", isDefault: false },
+      ];
+    case "speech_status":
+      return speechStatus;
+    case "speech_start":
+      return mockSpeechStart(a.model, a.device ?? null);
+    case "speech_stop":
+      mockSpeechStop();
+      return null;
+    case "speech_model_install":
     case "package_export":
     case "package_inspect":
     case "package_import":
@@ -553,4 +576,71 @@ async function mockDocx(bytes: Uint8Array, keepEmpty: boolean) {
     else out.push({ kind: "paragraph", level: 0, text, locator, style });
   }
   return out;
+}
+
+/* ---------------- Listening ---------------- */
+const SPEECH_MODELS = [
+  { id: "moonshine-base-en", name: "Standard · English", description: "Moonshine Base. Good accuracy and fast on most computers.", downloadMb: 106 },
+  { id: "parakeet-tdt-0.6b-v2-en", name: "Accurate · English", description: "NVIDIA Parakeet TDT 0.6B. Best with accents and fast speech; needs a recent computer.", downloadMb: 460 },
+  { id: "moonshine-tiny-en", name: "Light · English", description: "Moonshine Tiny. For older computers; makes more mistakes.", downloadMb: 28 },
+];
+const speechInstalled = new Set(["moonshine-base-en"]);
+let speechStatus: { session: number; state: string; model?: string | null; device?: string | null; message?: string | null } = { session: 0, state: "off" };
+let speechTimers: ReturnType<typeof setTimeout>[] = [];
+const speechModels = () => SPEECH_MODELS.map((m) => ({ ...m, installed: speechInstalled.has(m.id), url: `https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${m.id}.tar.bz2` }));
+
+/** What a preacher might say, as the model writes it. */
+const SERMON = [
+  "Good morning, church. It's good to be in the house of the Lord.",
+  "Please turn with me to John chapter 3, verse 16.",
+  "For God so loved the world that he gave his only begotten son.",
+  "Now look at verse 17.",
+  "And then over in 1 Corinthians 13, verses 4 to 7, love is patient, love is kind.",
+  "Romans 8:28 says all things work together for good to them that love God.",
+  "Let's stand and read the 23rd Psalm together.",
+];
+
+async function mockSpeechDownload(id: string) {
+  for (let i = 1; i <= 10; i++) {
+    await new Promise((r) => setTimeout(r, 150));
+    emit("speech:download", { id, received: i * 10_000_000, total: 100_000_000 });
+  }
+  speechInstalled.add(id);
+  return speechModels();
+}
+
+function mockSpeechStop() {
+  speechTimers.forEach(clearTimeout);
+  speechTimers = [];
+  speechStatus = { ...speechStatus, state: "off" };
+  emit("speech:status", structuredClone(speechStatus));
+}
+
+function mockSpeechStart(model: string, device: string | null) {
+  if (!speechInstalled.has(model)) throw "Download the speech model first";
+  speechTimers.forEach(clearTimeout);
+  speechTimers = [];
+  const session = speechStatus.session + 1;
+  speechStatus = { session, state: "loading", model, device, message: null };
+  const at = (ms: number, fn: () => void) => speechTimers.push(setTimeout(fn, ms));
+  at(600, () => {
+    speechStatus = { ...speechStatus, state: "listening" };
+    emit("speech:status", structuredClone(speechStatus));
+  });
+  let t = 1200;
+  SERMON.forEach((line, i) => {
+    const words = line.split(" ");
+    const utterance = i + 1;
+    words.forEach((_, w) => {
+      at(t, () => {
+        emit("speech:level", { session, level: 0.45 + Math.random() * 0.35 });
+        if (w % 3 === 2) emit("speech:transcript", { session, utterance, text: words.slice(0, w + 1).join(" "), final: false });
+      });
+      t += 280;
+    });
+    at(t, () => emit("speech:transcript", { session, utterance, text: line, final: true }));
+    for (let p = 0; p < 4; p++) at(t + p * 300, () => emit("speech:level", { session, level: 0.05 + Math.random() * 0.05 }));
+    t += 1300;
+  });
+  return structuredClone(speechStatus);
 }

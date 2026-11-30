@@ -16,6 +16,7 @@ mod outputs;
 mod permissions;
 mod package;
 mod pptx;
+mod speech;
 mod workspace;
 
 use std::sync::{Arc, RwLock};
@@ -52,6 +53,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .manage(coordinator::Coordinator::default())
+        .manage(speech::SpeechState::default())
         .setup(|app| {
             if let Err(e) = workspace::open_initial(app.handle()) {
                 eprintln!("Failed to open workspace: {e}");
@@ -127,6 +129,15 @@ pub fn run() {
             outputs::output_open,
             outputs::output_close,
             outputs::output_identify,
+            speech::speech_models,
+            speech::speech_model_download,
+            speech::speech_model_cancel,
+            speech::speech_model_install,
+            speech::speech_model_remove,
+            speech::speech_devices,
+            speech::speech_status,
+            speech::speech_start,
+            speech::speech_stop,
         ])
         .on_window_event(|window, event| {
             // Closing the control window ends the session: close every output window too.

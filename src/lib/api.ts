@@ -161,7 +161,59 @@ export const api = {
   outputOpen: (role: "audience" | "confidence", monitorKey: string) => invoke<void>("output_open", { role, monitorKey }),
   outputClose: (role: "audience" | "confidence") => invoke<void>("output_close", { role }),
   outputIdentify: (seconds?: number) => invoke<void>("output_identify", { seconds }),
+
+  /* Listening: offline speech-to-text for spoken scripture references */
+  speechModels: () => invoke<SpeechModel[]>("speech_models"),
+  speechModelDownload: (id: string) => invoke<SpeechModel[]>("speech_model_download", { id }),
+  speechModelCancel: () => invoke<void>("speech_model_cancel"),
+  speechModelInstall: (path: string) => invoke<SpeechModel[]>("speech_model_install", { path }),
+  speechModelRemove: (id: string) => invoke<SpeechModel[]>("speech_model_remove", { id }),
+  speechDevices: () => invoke<InputDevice[]>("speech_devices"),
+  speechStatus: () => invoke<SpeechStatus>("speech_status"),
+  /** `device` null: the system default input. */
+  speechStart: (model: string, device: string | null) => invoke<SpeechStatus>("speech_start", { model, device }),
+  speechStop: () => invoke<void>("speech_stop"),
 };
+
+/* ---------------- Listening ---------------- */
+export interface SpeechModel {
+  id: string;
+  name: string;
+  description: string;
+  downloadMb: number;
+  installed: boolean;
+  /** The release archive, for installing on a computer without internet. */
+  url: string;
+}
+
+export interface InputDevice {
+  id: string;
+  name: string;
+  isDefault: boolean;
+}
+
+export interface SpeechStatus {
+  /** Increments on every start; events from older sessions are stale. */
+  session: number;
+  state: "off" | "loading" | "listening" | "error";
+  model?: string | null;
+  device?: string | null;
+  message?: string | null;
+}
+
+/** `speech:transcript` — partial text repeats the utterance id until `final`. */
+export interface SpeechTranscript {
+  session: number;
+  utterance: number;
+  text: string;
+  final: boolean;
+}
+
+export interface SpeechDownload {
+  id: string;
+  received: number;
+  total: number;
+}
 
 export interface DocBlock {
   kind: "heading" | "paragraph" | "list" | "table" | "empty";

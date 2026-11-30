@@ -22,6 +22,7 @@ import { ShortcutsDialog } from "./ShortcutsDialog";
 import { OutputsDialog } from "./OutputsDialog";
 import { EditorHost } from "./editors/EditorHost";
 import { DocumentImportDialog } from "./import/DocumentImportDialog";
+import { useSpeech } from "@/state/speech";
 
 export function ControlApp() {
   const ready = useWorkspace((s) => s.ready);
@@ -41,6 +42,7 @@ export function ControlApp() {
       const ws = useWorkspace.getState();
       if (!ws.ready) return;
       cleanup = await usePresent.getState().init();
+      void useSpeech.getState().init().catch((e) => console.error("Listening unavailable:", errorMessage(e)));
       await useService.getState().loadList();
       if (ws.info?.firstRun) {
         setFirstRun(true);

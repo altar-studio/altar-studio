@@ -2,7 +2,7 @@
 import * as React from "react";
 import { create } from "zustand";
 import { toast } from "sonner";
-import { AlertCircle, BookOpen, CheckCircle2, ListPlus, Search } from "lucide-react";
+import { AlertCircle, BookOpen, CheckCircle2, HandHeart, ListPlus, Mic, Mic2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ResizableGroup, ResizableHandle, ResizablePanel } from "@/components/ui/resizable";
 import { Badge, EmptyState, ScrollArea } from "@/components/ui/misc";
@@ -19,6 +19,9 @@ import { useWorkspace } from "@/state/workspace";
 import { loadPassage, passageItem, startScriptureDrag } from "@/lib/scriptureRefs";
 import { addToSchedule, SearchBox, useDebounced } from "./common";
 import { DocumentScriptures, useOpenDocuments } from "./DocumentScriptures";
+import { HeardScriptures, ListenButton, useScriptureSide, useShowHeard } from "./Listening";
+import { useSpeech } from "@/state/speech";
+import type { StagedEntry } from "@/state/present";
 
 /** The last reference, translation, tab and keyword query outlive the panel, so switching
  * sections or pages never clears what the operator typed. */
@@ -46,6 +49,7 @@ export function ScripturePanel() {
   const setTranslation = (t: string) => remember({ translation: t });
   const [installing, setInstalling] = React.useState(false);
   const openDocs = useOpenDocuments();
+  const showHeard = useShowHeard();
 
   if (!bibles.length) {
     return (
@@ -93,7 +97,7 @@ export function ScripturePanel() {
     >
     <ResizablePanel id="lookup" minSize="30">
     <div className="flex h-full min-w-0 flex-col">
-      <div className="flex flex-wrap items-start gap-2 border-b border-hairline p-2">
+      <div className="@container flex flex-wrap items-start gap-2 border-b border-hairline p-2">
         <ReferenceField pack={pack} text={text} setText={setText} onPassage={setPassage} />
         <SimpleSelect
           size="default"
@@ -107,9 +111,11 @@ export function ScripturePanel() {
           disabled={!passage}
           onClick={() => passage && addToSchedule([scriptureItem(passage)])}
           title="Add this passage to the schedule"
+          aria-label="Add to schedule"
         >
-          <ListPlus /> Add
+          <ListPlus /> <span className="hidden @[37rem]:inline">Add</span>
         </Button>
+        <ListenButton />
       </div>
       <div className="flex items-center gap-1 px-2 pt-1.5">
         {(["browse", "search"] as const).map((m) => (
@@ -135,15 +141,62 @@ export function ScripturePanel() {
       </div>
     </div>
     </ResizablePanel>
-    {openDocs.length > 0 && (
+    {(openDocs.length > 0 || showHeard) && (
       <>
         <ResizableHandle className="before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-hairline" aria-label="Resize the scripture list" />
         <ResizablePanel id="docs" defaultSize={String(loadDocSplit())} minSize="22" maxSize="70">
-          <DocumentScriptures entries={openDocs} pack={pack} />
+          <ScriptureSide
+            openDocs={openDocs}
+            showHeard={showHeard}
+            pack={pack}
+            onOpenChapter={(t) => {
+              // A chapter heard without a verse: open it and let the operator type the verse.
+              setText(t);
+              requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[data-section="scripture"] input[data-scripture-ref="true"]')?.focus());
+            }}
+          />
         </ResizablePanel>
       </>
     )}
     </ResizableGroup>
+  );
+}
+
+/** Right half: the open sermon's scriptures, the scriptures heard while listening, or both as tabs. */
+function ScriptureSide({ openDocs, showHeard, pack, onOpenChapter }: { openDocs: StagedEntry[]; showHeard: boolean; pack: BiblePack | null; onOpenChapter: (text: string) => void }) {
+  const tab = useScriptureSide((s) => s.tab);
+  const seen = useScriptureSide((s) => s.seen);
+  const newest = useSpeech((s) => s.heard[0]?.key ?? null);
+  const heardCount = useSpeech((s) => s.heard.length);
+  const both = openDocs.length > 0 && showHeard;
+  const active = both ? tab : openDocs.length ? "docs" : "heard";
+  if (!both) {
+    return active === "docs" ? <DocumentScriptures entries={openDocs} pack={pack} /> : <HeardScriptures pack={pack} onOpenChapter={onOpenChapter} />;
+  }
+  const first = openDocs[0];
+  const docTitle = openDocs.length === 1 ? first.item.title : `${openDocs.length} documents`;
+  const DocIcon = openDocs.every((e) => e.item.kind === "prayer") ? HandHeart : Mic2;
+  const unseen = active === "docs" && newest !== null && newest !== seen;
+  const tabClass = (on: boolean) =>
+    cn("flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium", on ? "bg-panel-raised text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground");
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-9 shrink-0 items-center gap-0.5 border-b border-hairline px-1.5" role="tablist" aria-label="Scripture lists">
+        <button role="tab" aria-selected={active === "docs"} className={tabClass(active === "docs")} onClick={() => useScriptureSide.setState({ tab: "docs" })} title={docTitle}>
+          <DocIcon className="size-3.5 shrink-0 text-brand" />
+          <span className="truncate">{docTitle}</span>
+        </button>
+        <button role="tab" aria-selected={active === "heard"} className={tabClass(active === "heard")} onClick={() => useScriptureSide.setState({ tab: "heard" })}>
+          <Mic className="size-3.5 shrink-0" />
+          Heard
+          <span className="text-[10.5px] text-muted-foreground">{heardCount}</span>
+          {unseen && <span className="size-1.5 rounded-full bg-success" aria-label="New" />}
+        </button>
+      </div>
+      <div className="min-h-0 flex-1">
+        {active === "docs" ? <DocumentScriptures entries={openDocs} pack={pack} header={false} /> : <HeardScriptures pack={pack} header={false} onOpenChapter={onOpenChapter} />}
+      </div>
+    </div>
   );
 }
 
