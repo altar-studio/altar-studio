@@ -47,6 +47,7 @@
     "allow-read-text-file",
     "allow-read-binary-file",
     "allow-write-text-file",
+    "allow-write-pack-file",
     "allow-bible-install",
     "allow-bible-install-json",
     "allow-bible-list",

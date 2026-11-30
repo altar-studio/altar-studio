@@ -286,6 +286,48 @@ pub fn read_binary_file(path: String) -> AppResult<tauri::ipc::Response> {
     Ok(tauri::ipc::Response::new(std::fs::read(&path)?))
 }
 
+/// Write an exported lower-third pack to a path chosen in the native save dialog.
+/// Raw bytes in the body; the target path in the `x-path` header (percent-encoded UTF-8).
+#[tauri::command]
+pub fn write_pack_file(request: tauri::ipc::Request) -> AppResult<()> {
+    let raw = request
+        .headers()
+        .get("x-path")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| AppError::invalid("Missing x-path header"))?;
+    let path = percent_decode(raw).ok_or_else(|| AppError::invalid("Invalid path"))?;
+    let p = Path::new(&path);
+    let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if ext != "altarlt" {
+        return Err(AppError::invalid("Only .altarlt packs can be written"));
+    }
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(AppError::invalid("Expected raw bytes"));
+    };
+    if bytes.len() > 200 * 1024 * 1024 {
+        return Err(AppError::invalid("Pack is too large"));
+    }
+    std::fs::write(p, bytes)?;
+    Ok(())
+}
+
+fn percent_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 /// Write a user-reviewed text export (diagnostics) to a path chosen in the native save dialog.
 #[tauri::command]
 pub fn write_text_file(path: String, contents: String) -> AppResult<()> {

@@ -91,6 +91,7 @@ pub fn run() {
             assets::read_text_file,
             assets::read_binary_file,
             assets::write_text_file,
+            assets::write_pack_file,
             bible::bible_install,
             bible::bible_install_json,
             bible::bible_list,

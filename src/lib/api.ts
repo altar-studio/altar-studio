@@ -100,6 +100,8 @@ export const api = {
     if (safe !== name) await tauriInvoke("asset_update", { hash: asset.hash, name });
     return { ...asset, name };
   },
+  /** Save an exported lower-third pack (.altarlt) to a path from the save dialog (desktop only). */
+  writePackFile: (path: string, bytes: Uint8Array) => tauriInvoke<void>("write_pack_file", bytes, { headers: { "x-path": encodeURIComponent(path) } }),
   assetList: (kind?: string, includeArchived = false) => invoke<Asset[]>("asset_list", { kind, includeArchived }),
   assetGet: (hash: string) => invoke<Asset | null>("asset_get", { hash }),
   assetUpdate: (hash: string, patch: { name?: string; meta?: Record<string, unknown> }) => invoke<void>("asset_update", { hash, ...patch }),

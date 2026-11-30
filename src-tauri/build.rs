@@ -30,6 +30,7 @@ const COMMANDS: &[&str] = &[
     "read_text_file",
     "read_binary_file",
     "write_text_file",
+    "write_pack_file",
     "bible_install",
     "bible_install_json",
     "bible_list",

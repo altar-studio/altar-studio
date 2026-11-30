@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "icons": "node branding/build-icons.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "packs:lower-thirds": "node scripts/build-lower-third-packs.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
