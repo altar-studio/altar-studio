@@ -50,4 +50,4 @@ In a 100-unit box: 9-unit gutters, crossbar at 33% of the height, 8-unit radius 
 
 ## Changing the artwork
 
-Edit the SVG masters (the geometry is plain rounded rectangles), then run `npm run icons`. If you change the mark's shape, update `MARK_PATHS` in `src/lib/brand.ts` to match.
+Edit the SVG masters (the geometry is plain rounded rectangles), then run `npm run icons`. If you change the mark's shape, update `MARK_PATHS` in `src/lib/brand.ts` and the inline lockup in the splash screen (`#splash` in `index.html`) to match.
