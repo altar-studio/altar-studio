@@ -57,11 +57,6 @@ interface PresentStore {
   armed: Armed | null;
   ack: { message: string; kind: "preview" | "live" | "error"; at: number } | null;
   lastPreviewTarget: LiveTarget | null;
-  /** Scripture split view: the latest staged scripture and the latest other staged view. */
-  lastScripture: Staged | null;
-  lastView: Staged | null;
-  /** Work in the other pane of the split view, selecting one of its slides. */
-  activate: (pane: Staged, sel: Selection | null) => void;
   /** Staged scripture whose reference field is now incomplete/invalid: shown, but never a keyboard target. */
   stale: string | null;
   setStale: (reason: string | null) => void;
@@ -97,10 +92,15 @@ interface PresentStore {
 /** Scripture shown in Main View or sent Live, by item ID, so a Go Live can be logged in the
  *  scripture history with its passage. */
 const scriptureById = new Map<string, ScriptureSnapshot>();
+/** The scripture item behind a staged or live target, so it can be laid out again beside the live view. */
+const scriptureItems = new Map<string, ScheduleItem>();
 
 function stagedEntry(item: ScheduleItem, groupId: string | null): StagedEntry {
   const lc = useWorkspace.getState().layout();
-  if (item.kind === "scripture" && item.snapshot) scriptureById.set(item.id, item.snapshot as ScriptureSnapshot);
+  if (item.kind === "scripture" && item.snapshot) {
+    scriptureById.set(item.id, item.snapshot as ScriptureSnapshot);
+    scriptureItems.set(item.id, item);
+  }
   return {
     item,
     groupId,
@@ -126,6 +126,19 @@ function mergedEntry(g: ScheduleGroup, kind: "media" | "scripture"): StagedEntry
   const first = g.children[0];
   const passage = kind === "scripture" ? mergeScriptureSnapshots(g.children.map((c) => c.snapshot as ScriptureSnapshot)) : null;
   if (passage) scriptureById.set(g.id, passage);
+  const merged: ScheduleItem = {
+    type: "item",
+    id: g.id,
+    kind,
+    title: g.name,
+    snapshot: passage,
+    fx: g.fx,
+    transition: g.transition,
+    // Verses share the camera layout and theme of the first verse (the layout selector sets all).
+    layout: kind === "scripture" ? first.layout : undefined,
+    themeId: kind === "scripture" ? first.themeId : undefined,
+  };
+  if (passage) scriptureItems.set(g.id, merged);
   return {
     item: {
       type: "item",
@@ -168,8 +181,6 @@ export const usePresent = create<PresentStore>((set, get) => ({
   armed: null,
   ack: null,
   lastPreviewTarget: null,
-  lastScripture: null,
-  lastView: null,
   stale: null,
   history: [],
   historyCursor: 0,
@@ -281,18 +292,6 @@ export const usePresent = create<PresentStore>((set, get) => ({
     });
   },
 
-  activate: (pane, sel) => {
-    if (get().staged === pane) {
-      if (sel) get().select(sel);
-      return;
-    }
-    get().cancelGesture("selection");
-    const first = pane.entries.find((e) => e.slides.length);
-    set({ staged: pane, selection: sel ?? (first ? { itemId: first.item.id, index: 0 } : null), stale: isScriptureStaged(pane) ? get().stale : null });
-    // The pane may have been edited while it was in the background.
-    get().restageCurrent();
-  },
-
   goBack: () => {
     const prev = get().previousStaged;
     if (!prev) return;
@@ -340,8 +339,9 @@ export const usePresent = create<PresentStore>((set, get) => ({
   /* ---------------- Preview / Live ---------------- */
 
   sendPreview: async (target) => {
-    const t = target === undefined ? get().currentTarget() : target;
-    if (!t) return false;
+    const raw = target === undefined ? get().currentTarget() : target;
+    if (!raw) return false;
+    const t = scriptureSplit(raw, get().live);
     const slide = t.slides[t.index];
     if (!slide.ready) {
       get().flash(`Not ready: ${slide.notReadyReason ?? "content is not ready"}`, "error");
@@ -359,8 +359,10 @@ export const usePresent = create<PresentStore>((set, get) => ({
   },
 
   goLive: async (target, opts) => {
-    const t = target === undefined ? get().currentTarget() : target;
-    if (!t) return false;
+    const raw = target === undefined ? get().currentTarget() : target;
+    if (!raw) return false;
+    // Scripture can share the screen with what is live now (Settings → Presentation → Scripture).
+    const t = scriptureSplit(raw, get().live);
     get().cancelGesture("live");
     const slide = t.slides[t.index];
     if (!slide.ready) {
@@ -481,6 +483,33 @@ export const usePresent = create<PresentStore>((set, get) => ({
   flash: (message, kind) => set({ ack: { message, kind, at: Date.now() } }),
 }));
 
+/**
+ * With the scripture split on, scripture sent to Preview or Live is laid out in one part of the
+ * screen and the slide that is live now keeps the other part. Stepping through the verses keeps that
+ * slide; anything that is not scripture going Live ends the split. Items with their own camera
+ * layout keep it.
+ */
+function scriptureSplit(t: LiveTarget, live: LiveState | null): LiveTarget {
+  const ws = useWorkspace.getState();
+  const st = ws.settings;
+  if (!st.scriptureSplitView || t.kind !== "scripture") return t;
+  const item = scriptureItems.get(t.itemId);
+  if (!item || (item.layout && item.layout.mode !== "full")) return t;
+  const onAir = live?.live?.slides[live.live.index];
+  // Scripture already sharing the screen keeps the same companion; otherwise the live slide becomes it.
+  const companion = onAir?.split?.companion ?? (onAir && onAir.itemKind !== "scripture" && onAir.itemKind !== "breaker" ? onAir : null);
+  if (!companion) return t;
+  const side = st.scriptureSplitSide ?? "right";
+  const share = Math.min(0.7, Math.max(0.3, st.scriptureSplitRatio ?? 0.5));
+  const slides = buildItemSlides({ ...item, layout: { mode: "split", cameraSide: side === "right" ? "left" : "right", ratio: 1 - share } }, ws.layout()).map((s) => ({
+    ...s,
+    split: s.split && { ...s.split, companion: { ...companion, split: companion.split && { ...companion.split, companion: undefined } } },
+    warnings: s.warnings.filter((w) => !w.startsWith("Camera feed is not mapped")),
+  }));
+  if (slides.length !== t.slides.length) return t;
+  return { ...t, slides, sourceRevision: contentHash([t.sourceRevision, companion.id, side, share]) };
+}
+
 /** Record a Go Live. Going back through history only moves the cursor; anything else becomes
  *  the newest entry (or refreshes it when it is the same item as the newest). */
 function recordHistory(t: LiveTarget, historyIndex: number | undefined) {
@@ -577,25 +606,6 @@ export function targetForItem(item: ScheduleItem, sectionId?: string): LiveTarge
     index: 0,
   };
 }
-
-/** Scripture typed into the reference field, or a staged schedule passage. */
-export function isScriptureStaged(st: Staged) {
-  return st.source === "scripture" || (st.entries.length > 0 && st.entries.every((e) => e.item.kind === "scripture"));
-}
-
-// Remember the latest scripture and the latest other view for the scripture split view.
-usePresent.subscribe((s, prev) => {
-  if (s.staged === prev.staged) return;
-  const st = s.staged;
-  if (!st) {
-    const patch: Partial<PresentStore> = {};
-    if (prev.staged && s.lastView === prev.staged) patch.lastView = null;
-    if (prev.staged && s.lastScripture === prev.staged) patch.lastScripture = null;
-    if (Object.keys(patch).length) usePresent.setState(patch);
-  } else if (isScriptureStaged(st)) {
-    if (s.lastScripture !== st) usePresent.setState({ lastScripture: st });
-  } else if (s.lastView !== st) usePresent.setState({ lastView: st });
-});
 
 export function allSlides(staged: Staged | null) {
   return staged?.entries.flatMap((e) => e.slides) ?? [];

@@ -219,8 +219,7 @@ function ReferenceField({
         if (rev !== revision.current) return false;
         // Stable identity for the same passage so the Enter gesture can pin it.
         const item: ScheduleItem = passageItem(snap);
-        // Keep the camera layout of the last typed passage (in the split view it may not be the active pane).
-        const cur = usePresent.getState().lastScripture ?? usePresent.getState().staged;
+        const cur = usePresent.getState().staged;
         const keepLayout = cur?.source === "scripture" ? cur.entries[0]?.item.layout : undefined;
         usePresent.getState().stageItem({ ...item, layout: keepLayout }, "scripture", st.canonical);
         onPassage(snap);

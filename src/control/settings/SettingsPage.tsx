@@ -295,11 +295,39 @@ function PresentationSettings() {
         <div className="text-sm font-medium">Scripture</div>
         <Label className="gap-2">
           <Switch checked={!!s.scriptureSplitView} onCheckedChange={(v) => void update({ scriptureSplitView: v })} />
-          Show scripture in a split view beside the current view in Main View
+          Split the Live output when scripture goes Live
         </Label>
         <p className="-mt-2 pl-11 text-xs text-muted-foreground">
-          Typing a reference keeps the sermon, prayer or group you were on visible on the left; click either side to work in it.
+          The slide on screen (a sermon point, a prayer, the camera) stays in one part of the screen and the scripture takes the other, until something
+          that is not scripture goes Live. Items with their own camera layout keep it.
         </p>
+        {s.scriptureSplitView && (
+          <div className="grid grid-cols-2 gap-4 pl-11">
+            <Field label="Scripture side">
+              <SimpleSelect
+                size="sm"
+                value={s.scriptureSplitSide ?? "right"}
+                onChange={(v) => void update({ scriptureSplitSide: v as "left" | "right" })}
+                options={[
+                  { value: "right", label: "Right" },
+                  { value: "left", label: "Left" },
+                ]}
+              />
+            </Field>
+            <Field label="Scripture width">
+              <SimpleSelect
+                size="sm"
+                value={String(s.scriptureSplitRatio ?? 0.5)}
+                onChange={(v) => void update({ scriptureSplitRatio: Number(v) })}
+                options={[
+                  { value: "0.5", label: "Half (50:50)" },
+                  { value: "0.6", label: "Wider (60:40)" },
+                  { value: "0.4", label: "Narrower (40:60)" },
+                ]}
+              />
+            </Field>
+          </div>
+        )}
         <Label className="gap-2">
           <Switch checked={s.scriptureRangeStaging !== false} onCheckedChange={(v) => void update({ scriptureRangeStaging: v })} />
           Open the staging view (live item slides) when a scripture range goes Live

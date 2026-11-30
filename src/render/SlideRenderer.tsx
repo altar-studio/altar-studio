@@ -392,7 +392,8 @@ export function SlideContent({
 }) {
   return (
     <>
-      {slide.layout === "split" && slide.split && (
+      {slide.layout === "split" && slide.split?.companion && <CompanionPane split={slide.split} companion={slide.split.companion} mode={mode} clearText={clearText} />}
+      {slide.layout === "split" && slide.split && !slide.split.companion && (
         <>
           <div
             className="absolute top-0 bottom-0 overflow-hidden"
@@ -469,6 +470,51 @@ export function SlideContent({
         </div>
       )}
     </>
+  );
+}
+
+/* ---------------- Scripture split companion ---------------- */
+
+/** The slide that was live, kept in its part of the screen while scripture takes the other part:
+ *  its background fills the pane and the whole slide is scaled to fit the pane's width. A camera
+ *  fills the pane like a camera split. */
+function CompanionPane({
+  split,
+  companion: c,
+  mode,
+  clearText,
+}: {
+  split: NonNullable<RenderSlide["split"]>;
+  companion: RenderSlide;
+  mode: RenderMode;
+  clearText?: boolean;
+}) {
+  const paneW = c.canvas.w * split.ratio;
+  const left = split.cameraSide === "left" ? 0 : c.canvas.w - paneW;
+  const camera = c.layout === "camera";
+  const scale = Math.min(paneW / c.canvas.w, 1);
+  return (
+    <div className="absolute top-0 bottom-0 overflow-hidden" style={{ left, width: paneW }}>
+      <BackgroundLayer bg={c.background} mode={mode} />
+      {!camera && (
+        <div
+          className="absolute overflow-hidden"
+          style={{
+            left: (paneW - c.canvas.w * scale) / 2,
+            top: (c.canvas.h - c.canvas.h * scale) / 2,
+            width: c.canvas.w * scale,
+            height: c.canvas.h * scale,
+            boxShadow: "0 0 40px rgba(0,0,0,0.35)",
+          }}
+        >
+          <div className="absolute top-0 left-0 origin-top-left" style={{ width: c.canvas.w, height: c.canvas.h, transform: `scale(${scale})` }}>
+            <BackgroundLayer bg={c.background} mode={mode} />
+            {c.media && c.background.poster && <img src={c.background.poster} className="absolute inset-0 h-full w-full object-cover" />}
+            <SlideContent slide={c} mode={mode} clearText={clearText} still />
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 

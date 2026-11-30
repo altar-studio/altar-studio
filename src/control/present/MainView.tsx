@@ -1,7 +1,7 @@
 /* Main View: staged slides of the selected group, item or typed scripture range, with item
  * separators, readiness and clear Staged/Preview/Live markers (SCH02–SCH04, FR18). */
 import * as React from "react";
-import { AlertTriangle, ArrowLeft, BookOpen, Columns2, Eye, History, LayoutGrid, SquareSplitHorizontal, Pause, Pencil, Play, Repeat, Send, SkipBack, Square, StickyNote, Timer, Trash2, Video, Volume2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Columns2, Eye, History, LayoutGrid, Pause, Pencil, Play, Repeat, Send, SkipBack, Square, StickyNote, Timer, Trash2, Video, Volume2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge, EmptyState, ScrollArea, Slider } from "@/components/ui/misc";
@@ -12,8 +12,7 @@ import { findNode, KIND_LABEL } from "@/lib/items";
 import type { RenderSlide, ScheduleGroup, ScheduleItem, SplitLayout } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { SlideView } from "@/render/SlideRenderer";
-import { ResizableGroup, ResizableHandle, ResizablePanel } from "@/components/ui/resizable";
-import { isScriptureStaged, usePresent, type Staged, type StagedEntry } from "@/state/present";
+import { usePresent, type StagedEntry } from "@/state/present";
 import { useService } from "@/state/service";
 import { slideshowOf, useSlideshow } from "@/state/slideshow";
 import { useUI } from "@/state/ui";
@@ -24,16 +23,27 @@ import { KIND_ICON } from "./ScheduleTree";
 export function MainView() {
   const staged = usePresent((s) => s.staged);
   const quickLive = !useUI((s) => s.liveDetailsOpen);
-  usePresent((s) => s.selection); // re-render the footer's staged target when the selection moves
+  const selection = usePresent((s) => s.selection);
   const previousStaged = usePresent((s) => s.previousStaged);
   const live = usePresent((s) => s.live);
   const armed = usePresent((s) => s.armed);
   const [size, setSize] = React.useState(() => Number(localStorage.getItem("mainview.size") ?? 200));
-  const splitOn = useWorkspace((s) => !!s.settings.scriptureSplitView);
-  const lastView = usePresent((s) => s.lastView);
-  const lastScripture = usePresent((s) => s.lastScripture);
-  // Split view: the current view on the left and scripture on the right, one of them active.
-  const split = splitOn && staged && lastView && lastScripture && (staged === lastView || staged === lastScripture) ? { view: lastView, scripture: lastScripture } : null;
+  const gridRef = React.useRef<HTMLDivElement>(null);
+  const [cols, setCols] = React.useState(4);
+
+  React.useEffect(() => {
+    const el = gridRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setCols(Math.max(1, Math.floor((el.clientWidth + 8) / (size + 8)))));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [size, staged]);
+
+  // Keep the selected thumbnail in view.
+  React.useEffect(() => {
+    if (!selection) return;
+    gridRef.current?.querySelector(`[data-slide="${selection.itemId}:${selection.index}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [selection]);
 
   const target = usePresent.getState().currentTarget();
   const targetSlide = target?.slides[target.index];
@@ -57,8 +67,7 @@ export function MainView() {
         <>
           <LiveHistoryButtons />
           {staged?.source === "group" && staged.nodeId && <SlideshowControls groupId={staged.nodeId} />}
-          <SplitToggle on={splitOn} />
-          {previousStaged && !split && (
+          {previousStaged && (
             <Tip label={`Back to ${previousStaged.title}`}>
               <Button variant="ghost" size="xs" onClick={() => usePresent.getState().goBack()}>
                 <ArrowLeft /> Back
@@ -97,19 +106,21 @@ export function MainView() {
         />
       ) : (
         <div className="flex h-full flex-col">
-          {split ? (
-            <ResizableGroup orientation="horizontal" id="mainview-split" className="min-h-0 flex-1" onLayoutChanged={(l) => l.view && saveSplit(l.view)}>
-              <ResizablePanel id="view" defaultSize={String(loadSplit())} minSize="25">
-                <StagedPane pane={split.view} active={staged === split.view} size={size} live={live} label={split.view.title} icon={<LayoutGrid />} />
-              </ResizablePanel>
-              <ResizableHandle className="before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-hairline" aria-label="Resize the scripture split" />
-              <ResizablePanel id="scripture" minSize="25">
-                <StagedPane pane={split.scripture} active={staged === split.scripture} size={size} live={live} label={split.scripture.title} icon={<BookOpen />} />
-              </ResizablePanel>
-            </ResizableGroup>
-          ) : (
-            <StagedPane pane={staged} active size={size} live={live} />
-          )}
+          <ScrollArea className="min-h-0 flex-1">
+            <div
+              ref={gridRef}
+              data-mainview
+              data-cols={cols}
+              data-gesture-context="main"
+              tabIndex={0}
+              className="flex flex-col gap-4 p-3 outline-none"
+              aria-label="Staged slides. Arrow keys move selection, Enter previews, Enter twice goes live."
+            >
+              {staged.entries.map((entry) => (
+                <EntryBlock key={entry.item.id} entry={entry} size={size} showHeader={staged.entries.length > 1 || staged.source === "group"} liveItemId={live?.live?.itemId} liveIndex={live?.live?.index} previewItemId={live?.preview?.itemId} previewIndex={live?.preview?.index} />
+              ))}
+            </div>
+          </ScrollArea>
           <footer className="flex h-10 shrink-0 items-center gap-2 border-t border-hairline px-3">
             {targetSlide ? (
               <>
@@ -143,130 +154,8 @@ export function MainView() {
   );
 }
 
-/** Width of the current view in the scripture split, in percent, remembered on this computer. */
-function loadSplit(): number {
-  try {
-    const v = Number(localStorage.getItem("mainview.split"));
-    return v >= 25 && v <= 75 ? v : 50;
-  } catch {
-    return 50;
-  }
-}
-function saveSplit(v: number) {
-  try {
-    localStorage.setItem("mainview.split", String(Math.round(v)));
-  } catch {
-    /* storage unavailable: keep the default next time */
-  }
-}
-
-function SplitToggle({ on }: { on: boolean }) {
-  const label = on ? "Scripture split view on: scripture shows beside the current view" : "Show scripture beside the current view";
-  return (
-    <Tip label={label}>
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        aria-pressed={on}
-        aria-label="Scripture split view"
-        className={on ? "bg-primary/15 text-foreground" : "text-muted-foreground"}
-        onClick={() => void useWorkspace.getState().updateSettings({ scriptureSplitView: !on })}
-      >
-        <SquareSplitHorizontal />
-      </Button>
-    </Tip>
-  );
-}
-
-type LiveSnapshot = ReturnType<typeof usePresent.getState>["live"];
-
-/** One staged set of slides. In the split view the inactive pane is dimmed; clicking it makes it active. */
-function StagedPane({
-  pane,
-  active,
-  size,
-  live,
-  label,
-  icon,
-}: {
-  pane: Staged;
-  active: boolean;
-  size: number;
-  live: LiveSnapshot;
-  label?: string;
-  icon?: React.ReactNode;
-}) {
-  const selection = usePresent((s) => s.selection);
-  const gridRef = React.useRef<HTMLDivElement>(null);
-  const [cols, setCols] = React.useState(4);
-
-  React.useEffect(() => {
-    const el = gridRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setCols(Math.max(1, Math.floor((el.clientWidth + 8) / (size + 8)))));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [size, pane]);
-
-  // Keep the selected thumbnail in view.
-  React.useEffect(() => {
-    if (!selection || !active) return;
-    gridRef.current?.querySelector(`[data-slide="${selection.itemId}:${selection.index}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [selection, active]);
-
-  const scripture = isScriptureStaged(pane);
-  return (
-    <div className={cn("flex h-full min-w-0 flex-col", label && !active && "opacity-75 transition-opacity hover:opacity-100")}>
-      {label && (
-        <button
-          className={cn(
-            "flex h-7 shrink-0 items-center gap-1.5 border-b px-3 text-left text-[11px] [&_svg]:size-3.5",
-            active ? "border-primary/40 bg-primary/10 text-foreground" : "border-hairline text-muted-foreground hover:text-foreground",
-          )}
-          onClick={() => usePresent.getState().activate(pane, null)}
-          aria-pressed={active}
-        >
-          {icon}
-          <span className="font-semibold tracking-wider uppercase">{scripture ? "Scripture" : "Current view"}</span>
-          <span className="min-w-0 truncate font-display text-[12px]">{label}</span>
-          {active && <Badge className="ml-auto">Active</Badge>}
-        </button>
-      )}
-      <ScrollArea className="min-h-0 flex-1">
-        <div
-          ref={gridRef}
-          data-mainview
-          data-cols={cols}
-          data-gesture-context="main"
-          tabIndex={0}
-          onFocus={() => !active && usePresent.getState().activate(pane, null)}
-          className="flex flex-col gap-4 p-3 outline-none"
-          aria-label="Staged slides. Arrow keys move selection, Enter previews, Enter twice goes live."
-        >
-          {pane.entries.map((entry) => (
-            <EntryBlock
-              key={entry.item.id}
-              entry={entry}
-              pane={pane}
-              active={active}
-              size={size}
-              showHeader={pane.entries.length > 1 || pane.source === "group"}
-              liveItemId={live?.live?.itemId}
-              liveIndex={live?.live?.index}
-              previewItemId={live?.preview?.itemId}
-              previewIndex={live?.preview?.index}
-            />
-          ))}
-        </div>
-      </ScrollArea>
-    </div>
-  );
-}
-
 function EntryBlock({
   entry,
-  pane,
-  active,
   size,
   showHeader,
   liveItemId,
@@ -275,8 +164,6 @@ function EntryBlock({
   previewIndex,
 }: {
   entry: StagedEntry;
-  pane: Staged;
-  active: boolean;
   size: number;
   showHeader: boolean;
   liveItemId?: string;
@@ -309,14 +196,10 @@ function EntryBlock({
               slide={slide}
               entryId={entry.item.id}
               index={i}
-              selected={active && selection?.itemId === entry.item.id && selection.index === i}
+              selected={selection?.itemId === entry.item.id && selection.index === i}
               isLive={liveItemId === entry.item.id && liveIndex === i}
               isPreview={previewItemId === entry.item.id && previewIndex === i}
-              onSelect={() => {
-                const sel = { itemId: entry.item.id, index: i };
-                if (active) usePresent.getState().select(sel);
-                else usePresent.getState().activate(pane, sel);
-              }}
+              onSelect={() => usePresent.getState().select({ itemId: entry.item.id, index: i })}
             />
           ))}
         </div>

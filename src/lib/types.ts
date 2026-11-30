@@ -526,7 +526,14 @@ export interface RenderSlide {
   canvas: { w: number; h: number };
   background: ResolvedBackground;
   layout: "full" | "split" | "camera";
-  split?: { cameraSide: "left" | "right"; ratio: number; camera: ResolvedBackground; pane: ResolvedBackground };
+  split?: {
+    cameraSide: "left" | "right";
+    ratio: number;
+    camera: ResolvedBackground;
+    pane: ResolvedBackground;
+    /** Scripture split: the slide that was live, shown in the camera side instead of a camera. */
+    companion?: RenderSlide;
+  };
   heading?: RenderText;
   text?: RenderText;
   footer?: { text: string; fontSize: number; color: string; align: HAlign; box: { x: number; y: number; w: number; h: number } };
@@ -700,8 +707,12 @@ export interface AppSettings {
   safeMargins: Margins;
   minFontSize: number;
   sectionBoundaryTransitions: boolean;
-  /** Main View shows staged scripture beside the current view instead of replacing it. */
+  /** Scripture going Live shares the audience screen with the slide that is live (split view). */
   scriptureSplitView?: boolean;
+  /** Side of the screen the scripture takes in the split. Default right. */
+  scriptureSplitSide?: "left" | "right";
+  /** Scripture's share of the screen width in the split, 0.3..0.7. Default 0.5. */
+  scriptureSplitRatio?: number;
   /** Open the live item slides (staging view) when a scripture range goes Live. Default on. */
   scriptureRangeStaging?: boolean;
   /** Default visual transition when Live changes item. */
