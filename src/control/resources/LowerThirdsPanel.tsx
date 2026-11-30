@@ -1,11 +1,12 @@
 /* Lower-third library, field values and live cues: Preview, Show, Update Live, Hide, Hide All,
  * Retrigger (LTH01–LTH06). */
 import * as React from "react";
-import { Eye, EyeOff, FileUp, Layers, MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, Send, Trash2 } from "lucide-react";
+import { Eye, EyeOff, FileUp, Image as ImageIcon, Layers, MoreHorizontal, Package, PackageOpen, Pencil, Plus, RefreshCw, RotateCcw, Send, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge, EmptyState, Field, ScrollArea, Switch, Label } from "@/components/ui/misc";
+import { Badge, Checkbox, EmptyState, Field, ScrollArea, Switch, Label } from "@/components/ui/misc";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/overlay";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/menu";
 import { api, assetUrl, errorMessage, pickFiles } from "@/lib/api";
 import type { LowerThirdData, OverlayCue, OverlayKey, Resource, ScriptureSnapshot } from "@/lib/types";
@@ -17,12 +18,15 @@ import { canvasFor } from "@/render/layout";
 import { usePresent } from "@/state/present";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
+import { AssetPicker } from "../editors/shared";
+import { exportLtPack, importLtPacks } from "../services/ltPacks";
 
 export function LowerThirdsPanel() {
   const lts = useWorkspace((s) => s.lowerThirds);
   const list = Object.values(lts).sort((a, b) => a.title.localeCompare(b.title));
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const selected = (selectedId && lts[selectedId]) || list[0] || null;
+  const [exporting, setExporting] = React.useState(false);
 
   return (
     <div className="flex h-full min-h-0">
@@ -42,6 +46,13 @@ export function LowerThirdsPanel() {
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => void importOverlay()}>
                 <FileUp /> Import PNG / WebM / MOV / MP4…
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => void importLtPacks().then((id) => id && setSelectedId(id))}>
+                <PackageOpen /> Import pack (.altarlt)…
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!list.length} onSelect={() => setExporting(true)}>
+                <Package /> Export pack…
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -63,7 +74,7 @@ export function LowerThirdsPanel() {
                   </div>
                   <div className="min-w-0 flex-1 py-1">
                     <div className="truncate text-[12px] font-medium">{r.title}</div>
-                    <div className="text-[10.5px] text-muted-foreground">{r.data.source === "imported" ? "Imported" : `${r.data.fields.length} fields`}</div>
+                    <div className="truncate text-[10.5px] text-muted-foreground">{r.data.pack ? r.data.pack.name : r.data.source === "imported" ? "Imported" : `${r.data.fields.length} fields`}</div>
                   </div>
                   <LiveDot id={r.id} />
                 </button>
@@ -73,7 +84,73 @@ export function LowerThirdsPanel() {
         </ScrollArea>
       </div>
       <div className="min-w-0 flex-1">{selected ? <CueControl key={selected.id} template={selected} /> : null}</div>
+      {exporting && <ExportPackDialog templates={list} initial={selected?.id} onClose={() => setExporting(false)} />}
     </div>
+  );
+}
+
+function ExportPackDialog({ templates, initial, onClose }: { templates: Resource<LowerThirdData>[]; initial?: string; onClose: () => void }) {
+  const [picked, setPicked] = React.useState<Set<string>>(() => new Set(initial ? [initial] : templates.map((t) => t.id)));
+  const [name, setName] = React.useState("My lower thirds");
+  const [author, setAuthor] = React.useState(() => useWorkspace.getState().settings.church.name);
+  const [version, setVersion] = React.useState("1.0.0");
+  const [busy, setBusy] = React.useState(false);
+  const chosen = templates.filter((t) => picked.has(t.id));
+  const toggle = (id: string, on: boolean) =>
+    setPicked((p) => {
+      const n = new Set(p);
+      if (on) n.add(id);
+      else n.delete(id);
+      return n;
+    });
+  const run = async () => {
+    setBusy(true);
+    const ok = await exportLtPack(chosen, { name: name.trim() || "Lower thirds", author: author.trim(), version: version.trim() });
+    setBusy(false);
+    if (ok) onClose();
+  };
+  return (
+    <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Export lower-third pack</DialogTitle>
+          <DialogDescription>Saves the chosen templates and their images as one .altarlt file that any Altar Studio can import.</DialogDescription>
+        </DialogHeader>
+        <div className="grid grid-cols-[1fr_1fr_90px] gap-2">
+          <Field label="Pack name">
+            <Input value={name} onChange={(e) => setName(e.target.value)} />
+          </Field>
+          <Field label="Author">
+            <Input value={author} onChange={(e) => setAuthor(e.target.value)} />
+          </Field>
+          <Field label="Version">
+            <Input value={version} onChange={(e) => setVersion(e.target.value)} />
+          </Field>
+        </div>
+        <ScrollArea className="h-56 rounded-lg border border-hairline">
+          <div className="flex flex-col p-1">
+            {templates.map((t) => (
+              <label key={t.id} className="flex items-center gap-2 rounded-md px-2 py-1 text-[12px] hover:bg-panel-raised">
+                <Checkbox checked={picked.has(t.id)} onCheckedChange={(v) => toggle(t.id, v === true)} />
+                <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                <span className="truncate text-[10.5px] text-muted-foreground">{t.data.pack?.name ?? t.subtitle}</span>
+              </label>
+            ))}
+          </div>
+        </ScrollArea>
+        <DialogFooter>
+          <Button variant="ghost" size="sm" className="mr-auto" onClick={() => setPicked(picked.size === templates.length ? new Set() : new Set(templates.map((t) => t.id)))}>
+            {picked.size === templates.length ? "Select none" : "Select all"}
+          </Button>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button onClick={() => void run()} disabled={busy || !chosen.length}>
+            <Package /> Export {chosen.length}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -191,14 +268,18 @@ function CueControl({ template }: { template: Resource<LowerThirdData> }) {
             </ScaledCanvas>
             <span className="absolute top-1.5 left-1.5 rounded bg-preview px-1 text-[9.5px] font-bold text-black uppercase">Preview</span>
           </div>
-          {data.fields.map((f, i) => (
-            <Field key={f.key} label={<span className="flex items-center gap-1.5">{f.label}{f.binding && f.binding !== "none" && <Badge variant="secondary" className="normal-case">↔ {f.binding}</Badge>}{overflow[f.key] && <Badge variant="warning">May wrap</Badge>}</span>}>
-              <Input
-                value={f.value}
-                onChange={(e) => setData((d) => ({ ...d, fields: d.fields.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)) }))}
-              />
-            </Field>
-          ))}
+          {data.fields.map((f, i) => {
+            const setValue = (value: string) => setData((d) => ({ ...d, fields: d.fields.map((x, j) => (j === i ? { ...x, value } : x)) }));
+            return (
+              <Field key={f.key} label={<span className="flex items-center gap-1.5">{f.label}{f.binding && f.binding !== "none" && <Badge variant="secondary" className="normal-case">↔ {f.binding}</Badge>}{overflow[f.key] && <Badge variant="warning">May wrap</Badge>}</span>}>
+                {f.type === "image" ? (
+                  <ImageFieldInput value={f.value} onChange={setValue} />
+                ) : (
+                  <Input value={f.value} disabled={f.binding === "clock.time"} placeholder={f.binding === "clock.time" ? "Shows the current time" : undefined} onChange={(e) => setValue(e.target.value)} />
+                )}
+              </Field>
+            );
+          })}
           <div className="flex items-center gap-4">
             <Label className="gap-2">
               <Switch checked={keepVisible} onCheckedChange={setKeepVisible} /> Keep visible across items
@@ -237,6 +318,25 @@ function CueControl({ template }: { template: Resource<LowerThirdData> }) {
   );
 }
 
+/** Logo / image field: pick from the media library or clear. The value is an asset hash. */
+export function ImageFieldInput({ value, onChange }: { value: string; onChange: (hash: string) => void }) {
+  const [open, setOpen] = React.useState(false);
+  const asset = useWorkspace((s) => (value ? s.assets[value] : undefined));
+  return (
+    <div className="flex items-center gap-1.5">
+      <Button size="xs" variant="secondary" className="min-w-0 flex-1 justify-start" onClick={() => setOpen(true)}>
+        <ImageIcon /> <span className="truncate">{value ? (asset?.name ?? "Image") : "Choose image…"}</span>
+      </Button>
+      {value && (
+        <Button size="icon-xs" variant="ghost" aria-label="Clear image" onClick={() => onChange("")}>
+          <X />
+        </Button>
+      )}
+      <AssetPicker open={open} onOpenChange={setOpen} kinds={["image"]} onPick={(a) => onChange(a.hash)} />
+    </div>
+  );
+}
+
 /** Flag text fields that may wrap or overflow their box before commit (LTH02). */
 function useFieldOverflow(data: LowerThirdData) {
   return React.useMemo(() => {
@@ -244,10 +344,11 @@ function useFieldOverflow(data: LowerThirdData) {
     const ctx = document.createElement("canvas").getContext("2d")!;
     for (const el of data.elements) {
       if (el.type !== "text" || !el.text) continue;
+      const ls = (el.style?.letterSpacing ?? 0) * (el.style?.fontSize ?? 40);
       const keys = [...el.text.matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].map((m) => m[1]);
       const text = el.text.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, k) => data.fields.find((f) => f.key === k)?.value ?? "");
       ctx.font = `${el.style?.fontWeight ?? 500} ${el.style?.fontSize ?? 40}px "${el.style?.fontFamily ?? "Inter Variable"}"`;
-      const w = ctx.measureText(text).width;
+      const w = ctx.measureText(el.style?.uppercase ? text.toUpperCase() : text).width + ls * text.length;
       const lines = Math.ceil(w / el.w);
       const h = lines * (el.style?.fontSize ?? 40) * (el.style?.lineHeight ?? 1.2);
       if (h > el.h + 1) keys.forEach((k) => (out[k] = true));

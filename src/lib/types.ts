@@ -207,6 +207,23 @@ export interface LowerThirdBand {
   headingSize: number;
   showHeading: boolean;
   align: HAlign;
+  /**
+   * A lower third from the library used as the band's artwork (a copy, so later library edits or
+   * deletions don't change the presentation). Slide text goes into the template's text boxes and
+   * the design grows taller when the text needs more room. Unset = the plain band above.
+   */
+  design?: LowerThirdBandDesign;
+}
+
+export interface LowerThirdBandDesign {
+  id: string; // library template it was copied from
+  title: string;
+  revision: number;
+  data: LowerThirdData;
+  /** Which text element holds what; unset = chosen automatically (largest box gets the body). */
+  slots?: { body?: string; heading?: string; reference?: string };
+  /** Body text limit per slide (default 200, 0 = none); longer slides are flagged to be split. */
+  maxChars?: number;
 }
 
 /** Positioning of presentation text (The Word, prayers, slides). */
@@ -267,6 +284,20 @@ export interface BreakerData {
 
 /* ---------------- Lower thirds ---------------- */
 
+export interface LowerThirdGradient {
+  type?: "linear" | "radial"; // default linear
+  angle?: number; // degrees, CSS convention (90 = left→right)
+  stops: { color: string; at: number }[]; // at: 0..100 %
+}
+
+/** Decorative fill laid over a shape: low-poly facets, diagonal stripes, a glossy top highlight or soft curves. */
+export interface LowerThirdTexture {
+  kind: "facets" | "stripes" | "gloss" | "curves";
+  color?: string; // default white
+  opacity?: number; // 0..1, default 0.18
+  scale?: number; // pattern size in px, default depends on kind
+}
+
 export interface LowerThirdElement {
   id: string;
   type: "rect" | "text" | "image";
@@ -280,13 +311,35 @@ export interface LowerThirdElement {
   text?: string; // may contain {{field}} placeholders
   style?: Partial<TextStyle>;
   assetHash?: string;
+  /* Optional styling (all newer than the first release; older templates simply omit them). */
+  name?: string; // layer label in the editor
+  shape?: "rect" | "ellipse" | "polygon"; // rect elements; default rect
+  skew?: number; // degrees; slants a rect into a parallelogram (positive leans right, like "/")
+  points?: [number, number][]; // polygon corners in % of the element box (0..100)
+  corners?: [number, number, number, number]; // per-corner radius px: top-left, top-right, bottom-right, bottom-left
+  cornerAspect?: number; // horizontal ÷ vertical corner radius; >1 gives long sweeping curves
+  gradient?: LowerThirdGradient; // replaces fill when set
+  stroke?: { color: string; width: number }; // rect / ellipse outline
+  shadow?: { color: string; blur: number; x: number; y: number }; // drop shadow that follows the shape
+  texture?: LowerThirdTexture;
+  field?: string; // image elements: key of an image field whose value (an asset hash) is shown
+  fit?: "contain" | "cover"; // image elements; default contain
 }
 
 export interface LowerThirdField {
   key: string;
   label: string;
-  value: string;
-  binding?: "none" | "scripture.reference" | "scripture.text" | "item.title";
+  value: string; // text, or an asset hash for image fields
+  binding?: "none" | "scripture.reference" | "scripture.text" | "item.title" | "clock.time";
+  type?: "text" | "image"; // default text
+}
+
+/** Where an installed template came from (lower-third packs). */
+export interface LowerThirdPackRef {
+  id: string; // pack id, e.g. "altar.broadcast-blue"
+  name: string;
+  version: string;
+  key: string; // template key inside the pack
 }
 
 /**
@@ -313,6 +366,7 @@ export interface LowerThirdData {
   imported?: { assetHash: string; x: number; y: number; w: number; h: number; loop: boolean; end: "hide" | "hold"; key?: OverlayKey };
   autoHideMs?: number;
   keepVisible?: boolean;
+  pack?: LowerThirdPackRef;
 }
 
 /** A lower-third cue as sent live. */
@@ -536,8 +590,18 @@ export interface RenderSlide {
   };
   heading?: RenderText;
   text?: RenderText;
-  footer?: { text: string; fontSize: number; color: string; align: HAlign; box: { x: number; y: number; w: number; h: number } };
+  footer?: {
+    text: string;
+    fontSize: number;
+    color: string;
+    align: HAlign;
+    box: { x: number; y: number; w: number; h: number };
+    /** Font of the box it sits in (lower-third designs); unset = the standard reference font. */
+    font?: { family: string; weight: number; italic?: boolean; uppercase?: boolean; letterSpacing?: number };
+  };
   objects?: (SlideObject & { src?: string })[];
+  /** Lower-third artwork drawn behind the text (presentations using a library lower third). */
+  ltDesign?: { data: LowerThirdData; box: { x: number; y: number; w: number; h: number } };
   media?: { src: string; kind: "video" | "audio" | "image"; loop: boolean; fit: "fill" | "fit"; key: string; volume?: number };
   breaker?: {
     logoSrc?: string;

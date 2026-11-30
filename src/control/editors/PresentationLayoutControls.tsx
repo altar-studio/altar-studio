@@ -1,12 +1,14 @@
 /* Layout controls for presentations (The Word, prayers, slides): where text sits on full-screen
  * slides, and the lower-third band used for streaming over a camera or key colour. */
-import { AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart, Maximize, PanelBottom } from "lucide-react";
+import { AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart, Maximize, PanelBottom, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field, Label, Slider, Switch } from "@/components/ui/misc";
 import { SimpleSelect } from "@/components/ui/menu";
-import type { HAlign, LowerThirdBand, PresentationLayout, SlideRegion, VAlign } from "@/lib/types";
+import type { HAlign, LowerThirdBand, LowerThirdBandDesign, PresentationLayout, SlideRegion, VAlign } from "@/lib/types";
 import { defaultLowerThirdBand } from "@/render/defaults";
+import { DEFAULT_LT_MAX_CHARS, designTextSlots } from "@/render/layout";
+import { useWorkspace } from "@/state/workspace";
 import { ColorInput, Section, Segmented } from "./shared";
 
 export const REGION_PRESETS: { value: string; label: string; region?: SlideRegion }[] = [
@@ -102,6 +104,27 @@ export function PresentationLayoutSection({ value, onChange }: { value?: Present
           <p className="text-[11px] text-muted-foreground">
             Text sits in a band over the slide background. For streaming, set the background below to a camera feed, or to black / green for an external keyer.
           </p>
+          <DesignPicker value={band.design} onChange={(design) => setBand({ design }, false)} />
+          {band.design ? (
+            <>
+              <SlotPicker design={band.design} onChange={(design) => setBand({ design }, false)} />
+              <Field label="Max characters per slide" hint="Slides with more body text are flagged so you can split them. 0 = no limit.">
+                <Input
+                  type="number"
+                  min={0}
+                  step={10}
+                  value={band.design.maxChars ?? DEFAULT_LT_MAX_CHARS}
+                  onChange={(e) => setBand({ design: { ...band.design!, maxChars: Math.max(0, Math.round(Number(e.target.value) || 0)) } })}
+                  className="h-7 w-28"
+                />
+              </Field>
+              <Label className="gap-2">
+                <Switch checked={band.showHeading} onCheckedChange={(v) => setBand({ showHeading: v }, false)} /> Show slide headings
+              </Label>
+              <p className="text-[11px] text-muted-foreground">The design fits the text: it narrows for short text, widens and then grows taller for long text, and the text gets smaller before it ever runs outside.</p>
+            </>
+          ) : (
+          <>
           <div className="flex flex-wrap items-end gap-3">
             <Field label="Position">
               <Segmented<"bottom" | "top">
@@ -154,8 +177,79 @@ export function PresentationLayoutSection({ value, onChange }: { value?: Present
           <Label className="gap-2">
             <Switch checked={band.showHeading} onCheckedChange={(v) => setBand({ showHeading: v }, false)} /> Show slide headings above the text
           </Label>
+          </>
+          )}
         </>
       )}
     </Section>
+  );
+}
+
+/** Style of the lower-third band: the plain band, or a copy of a lower third from the library. */
+function DesignPicker({ value, onChange }: { value?: LowerThirdBandDesign; onChange: (d: LowerThirdBandDesign | undefined) => void }) {
+  const lts = useWorkspace((s) => s.lowerThirds);
+  const list = Object.values(lts)
+    .filter((r) => r.data.source === "native" && r.data.elements.some((e) => e.type === "text"))
+    .sort((a, b) => a.title.localeCompare(b.title));
+  const lib = value ? lts[value.id] : undefined;
+  const pick = (id: string) => {
+    const r = lts[id];
+    onChange(r ? { id: r.id, title: r.title, revision: r.revision, data: structuredClone(r.data) } : undefined);
+  };
+  return (
+    <Field label="Style" hint={value ? "A copy of the library lower third is kept with this presentation." : undefined}>
+      <div className="flex gap-1.5">
+        <SimpleSelect
+          size="sm"
+          className="min-w-0 flex-1"
+          value={value?.id ?? "simple"}
+          onChange={(v) => (v === "simple" ? onChange(undefined) : pick(v))}
+          options={[
+            { value: "simple", label: "Simple band" },
+            ...(value && !lib ? [{ value: value.id, label: `${value.title} (not in library)` }] : []),
+            ...list.map((r) => ({ value: r.id, label: r.title })),
+          ]}
+        />
+        {value && lib && lib.revision !== value.revision && (
+          <Button size="sm" variant="secondary" title="The library template changed since it was chosen" onClick={() => onChange({ ...value, title: lib.title, revision: lib.revision, data: structuredClone(lib.data) })}>
+            <RefreshCw /> Update
+          </Button>
+        )}
+      </div>
+    </Field>
+  );
+}
+
+/** Which of the template's text boxes take the slide body, heading and reference. */
+function SlotPicker({ design, onChange }: { design: LowerThirdBandDesign; onChange: (d: LowerThirdBandDesign) => void }) {
+  const auto = designTextSlots(design.data, design.slots);
+  const label = (id: string) => {
+    const el = design.data.elements.find((e) => e.id === id);
+    return el?.name ?? el?.text ?? id;
+  };
+  const opts = (allowNone: boolean) => [
+    { value: "auto", label: "Automatic" },
+    ...(allowNone ? [{ value: "none", label: "Not shown" }] : []),
+    ...auto.candidates.map((e) => ({ value: e.id, label: label(e.id) })),
+  ];
+  const set = (k: "body" | "heading" | "reference", v: string) =>
+    onChange({ ...design, slots: { ...design.slots, [k]: v === "auto" ? undefined : v === "none" ? "" : v } });
+  const cur = (k: "body" | "heading" | "reference") => {
+    const v = design.slots?.[k];
+    return v === undefined ? "auto" : v === "" ? "none" : v;
+  };
+  if (auto.candidates.length < 2) return null;
+  return (
+    <div className="grid grid-cols-3 gap-2">
+      <Field label="Body text in">
+        <SimpleSelect size="sm" value={cur("body")} onChange={(v) => set("body", v)} options={opts(false)} />
+      </Field>
+      <Field label="Heading in">
+        <SimpleSelect size="sm" value={cur("heading")} onChange={(v) => set("heading", v)} options={opts(true)} />
+      </Field>
+      <Field label="Reference in">
+        <SimpleSelect size="sm" value={cur("reference")} onChange={(v) => set("reference", v)} options={opts(true)} />
+      </Field>
+    </div>
   );
 }

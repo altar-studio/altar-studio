@@ -1,7 +1,8 @@
 /* Shared slide/scene renderer used by thumbnails, Preview, Live and the audience window. */
 import * as React from "react";
 import { CameraOff, Film, Video } from "lucide-react";
-import type { FeedData, LowerThirdData, OverlayCue, RenderSlide, RenderText, ResolvedBackground, TextStyle } from "@/lib/types";
+import type { FeedData, LowerThirdData, LowerThirdElement, OverlayCue, RenderSlide, RenderText, ResolvedBackground, TextStyle } from "@/lib/types";
+import { shapeStyles, textureCss } from "./ltShapes";
 import { assetUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { acquireCamera, releaseCamera } from "./camera";
@@ -406,6 +407,11 @@ export function SlideContent({
           </div>
         </>
       )}
+      {slide.ltDesign && (
+        <div className="absolute" style={{ left: slide.ltDesign.box.x, top: slide.ltDesign.box.y, width: slide.ltDesign.box.w, height: slide.ltDesign.box.h }}>
+          <LowerThirdLayer cue={{ id: "slide-lt", data: slide.ltDesign.data }} mode="thumb" canvas={{ w: slide.ltDesign.box.w, h: slide.ltDesign.box.h }} clearText={clearText} />
+        </div>
+      )}
       {slide.objects?.map((o) => (
         <div
           key={o.id}
@@ -457,10 +463,13 @@ export function SlideContent({
             width: slide.footer.box.w,
             height: slide.footer.box.h,
             justifyContent: slide.footer.align === "left" ? "flex-start" : slide.footer.align === "right" ? "flex-end" : "center",
-            fontFamily: '"Inter Variable", sans-serif',
+            fontFamily: slide.footer.font ? `"${slide.footer.font.family}", "Inter Variable", sans-serif` : '"Inter Variable", sans-serif',
             fontSize: slide.footer.fontSize,
             color: slide.footer.color,
-            fontWeight: 500,
+            fontWeight: slide.footer.font?.weight ?? 500,
+            fontStyle: slide.footer.font?.italic ? "italic" : undefined,
+            textTransform: slide.footer.font?.uppercase ? "uppercase" : undefined,
+            letterSpacing: slide.footer.font?.letterSpacing ? `${slide.footer.font.letterSpacing}em` : undefined,
             textShadow: "0 2px 8px rgba(0,0,0,0.6)",
             whiteSpace: "nowrap",
             overflow: "hidden",
@@ -599,6 +608,52 @@ export function resolveFieldText(text: string, data: LowerThirdData) {
   return text.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, k) => data.fields.find((f) => f.key === k)?.value ?? "");
 }
 
+/** Current time as HH:MM, ticking only while some field is bound to the clock. */
+function useClockText(enabled: boolean) {
+  const fmt = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  const [now, setNow] = React.useState(fmt);
+  React.useEffect(() => {
+    if (!enabled) return;
+    setNow(fmt());
+    const t = setInterval(() => setNow(fmt()), 1000);
+    return () => clearInterval(t);
+  }, [enabled]);
+  return now;
+}
+
+const LT_TEXT_BASE: TextStyle = {
+  fontFamily: "Inter Variable",
+  fontWeight: 500,
+  color: "#fff",
+  align: "left",
+  valign: "top",
+  lineHeight: 1.2,
+  fontSize: 40,
+  shadow: { enabled: false, color: "", blur: 0, x: 0, y: 0 },
+  outline: { enabled: false, color: "", width: 0 },
+};
+
+/** One native lower-third element on the 1920×1080 overlay canvas. */
+export function LowerThirdElementView({ el, data }: { el: LowerThirdElement; data: LowerThirdData }) {
+  const { outer, inner } = shapeStyles(el);
+  const image = el.type === "image" ? (el.field ? data.fields.find((f) => f.key === el.field)?.value || el.assetHash : el.assetHash) : undefined;
+  // An image slot with nothing chosen draws nothing (not even its backing fill).
+  if (el.type === "image" && !image) return null;
+  return (
+    <div className="absolute" style={outer as React.CSSProperties}>
+      <div className="absolute inset-0 overflow-hidden" style={inner as React.CSSProperties}>
+        {el.texture && el.type !== "text" && <div className="absolute inset-0" style={{ background: textureCss(el.texture, el.w, el.h) }} />}
+        {el.type === "text" && el.style && (
+          <div className="flex h-full w-full flex-col" style={{ justifyContent: justify[el.style.valign ?? "top"] }}>
+            <div style={{ ...textCss({ ...LT_TEXT_BASE, ...el.style } as TextStyle, el.style.fontSize ?? 40), whiteSpace: "pre-wrap" }}>{resolveFieldText(el.text ?? "", data)}</div>
+          </div>
+        )}
+        {image && <AssetImg hash={image} className="relative h-full w-full" style={{ objectFit: el.fit ?? "contain" }} />}
+      </div>
+    </div>
+  );
+}
+
 export function LowerThirdLayer({
   cue,
   mode,
@@ -612,8 +667,7 @@ export function LowerThirdLayer({
   clearText?: boolean;
   visible?: boolean;
 }) {
-  const d = cue.data;
-  const anim = d.animation;
+  const anim = cue.data.animation;
   const [phase, setPhase] = React.useState<"in" | "shown" | "out">(mode === "thumb" ? "shown" : "in");
   React.useEffect(() => {
     if (mode === "thumb") return;
@@ -624,6 +678,13 @@ export function LowerThirdLayer({
   React.useEffect(() => {
     if (!visible) setPhase("out");
   }, [visible]);
+  // Fields bound to the clock show the current time wherever the overlay is drawn.
+  const hasClock = cue.data.fields.some((f) => f.binding === "clock.time");
+  const clock = useClockText(hasClock);
+  const d = React.useMemo(
+    () => (hasClock ? { ...cue.data, fields: cue.data.fields.map((f) => (f.binding === "clock.time" ? { ...f, value: clock } : f)) } : cue.data),
+    [cue.data, hasClock, clock],
+  );
   const dur = anim.durationMs;
   const kind = phase === "out" ? anim.out : anim.in;
   const hidden = phase !== "shown";
@@ -645,47 +706,7 @@ export function LowerThirdLayer({
           // Remounting on a new cue nonce restarts the animation on Show/Retrigger.
           <ImportedOverlay key={cue.nonce ?? 0} imp={d.imported} mode={mode} />
         )}
-        {d.elements.map((el) => {
-          if (el.type === "text" && clearText) return null;
-          return (
-            <div
-              key={el.id}
-              className="absolute overflow-hidden"
-              style={{ left: el.x, top: el.y, width: el.w, height: el.h, background: el.type === "rect" ? el.fill : undefined, opacity: el.opacity ?? 1, borderRadius: el.radius }}
-            >
-              {el.type === "text" && el.style && (
-                <div
-                  className="flex h-full w-full flex-col"
-                  style={{ justifyContent: justify[el.style.valign ?? "top"] }}
-                >
-                  <div
-                    style={{
-                      ...textCss(
-                        {
-                          fontFamily: "Inter Variable",
-                          fontWeight: 500,
-                          color: "#fff",
-                          align: "left",
-                          valign: "top",
-                          lineHeight: 1.2,
-                          fontSize: 40,
-                          shadow: { enabled: false, color: "", blur: 0, x: 0, y: 0 },
-                          outline: { enabled: false, color: "", width: 0 },
-                          ...el.style,
-                        } as TextStyle,
-                        el.style.fontSize ?? 40,
-                      ),
-                      whiteSpace: "pre-wrap",
-                    }}
-                  >
-                    {resolveFieldText(el.text ?? "", d)}
-                  </div>
-                </div>
-              )}
-              {el.type === "image" && el.assetHash && <AssetImg hash={el.assetHash} className="h-full w-full object-contain" />}
-            </div>
-          );
-        })}
+        {d.elements.map((el) => (el.type === "text" && clearText ? null : <LowerThirdElementView key={el.id} el={el} data={d} />))}
       </div>
     </div>
   );

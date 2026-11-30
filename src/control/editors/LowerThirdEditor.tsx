@@ -13,6 +13,8 @@ import { cn, uid } from "@/lib/utils";
 import { defaultLowerThird, defaultOverlayKey, textStyle } from "@/render/defaults";
 import { LowerThirdLayer, ScaledCanvas } from "@/render/SlideRenderer";
 import { useWorkspace } from "@/state/workspace";
+import { ImageFieldInput } from "../resources/LowerThirdsPanel";
+import { ShapeControls } from "./LtShapeControls";
 import { AssetPicker, ColorInput, EditorShell, Section, TextStyleControls, useDraft } from "./shared";
 
 export function LowerThirdEditor({ id, subtype, onClose }: { id?: string; subtype?: string; onClose: () => void }) {
@@ -210,7 +212,7 @@ export function LowerThirdEditor({ id, subtype, onClose }: { id?: string; subtyp
               return (
                 <div key={e.id} onClick={() => setSel(e.id)} className={cn("flex items-center gap-2 rounded-md px-2 py-1 text-[12px]", sel === e.id ? "bg-primary/18" : "hover:bg-panel-raised")}>
                   {e.type === "rect" ? <Square className="size-3.5" /> : e.type === "text" ? <Type className="size-3.5" /> : <ImageIcon className="size-3.5" />}
-                  <span className="min-w-0 flex-1 truncate">{e.type === "text" ? e.text : e.type}</span>
+                  <span className="min-w-0 flex-1 truncate">{e.name ?? (e.type === "text" ? e.text : e.type)}</span>
                   <button onClick={(ev) => (ev.stopPropagation(), idx < d.elements.length - 1 && setData({ elements: swap(d.elements, idx, idx + 1) }))} aria-label="Bring forward">
                     <ArrowUp className="size-3" />
                   </button>
@@ -233,16 +235,10 @@ export function LowerThirdEditor({ id, subtype, onClose }: { id?: string; subtyp
                   </Field>
                 ))}
               </div>
-              {el.type === "rect" && (
-                <>
-                  <Field label="Fill">
-                    <ColorInput value={el.fill ?? "#000000"} onChange={(c) => setEl(el.id, { fill: c })} />
-                  </Field>
-                  <Field label={`Corner radius ${el.radius ?? 0}px`}>
-                    <Slider min={0} max={80} value={[el.radius ?? 0]} onValueChange={([v]) => setEl(el.id, { radius: v })} />
-                  </Field>
-                </>
-              )}
+              <Field label="Layer name">
+                <Input value={el.name ?? ""} placeholder={el.type === "text" ? el.text : el.type} onChange={(e) => setEl(el.id, { name: e.target.value || undefined })} className="h-7" />
+              </Field>
+              {(el.type === "rect" || el.type === "image") && <ShapeControls el={el} fields={d.fields} onChange={(p, merge = true) => setEl(el.id, p, merge)} />}
               {el.type === "text" && (
                 <>
                   <Field label="Text" hint="Use {{key}} to insert a field value">
@@ -251,7 +247,7 @@ export function LowerThirdEditor({ id, subtype, onClose }: { id?: string; subtyp
                   <TextStyleControls value={textStyle({ shadow: { enabled: false, color: "#000", blur: 0, x: 0, y: 0 }, ...(el.style as Partial<TextStyle>) })} onChange={(t) => setEl(el.id, { style: t })} />
                 </>
               )}
-              {el.type === "image" && (
+              {el.type === "image" && !el.field && (
                 <Button size="xs" variant="secondary" onClick={() => setPick(true)}>
                   Choose image…
                 </Button>
@@ -345,9 +341,12 @@ function FieldRow({ field, onChange, onRemove }: { field: LowerThirdField; onCha
         <Trash2 />
       </Button>
       <Field label="Default value" className="col-span-2">
-        <Input value={field.value} onChange={(e) => onChange({ value: e.target.value })} className="h-7" />
+        {field.type === "image" ? <ImageFieldInput value={field.value} onChange={(value) => onChange({ value })} /> : <Input value={field.value} onChange={(e) => onChange({ value: e.target.value })} className="h-7" />}
       </Field>
-      <Field label="Binding" className="col-span-3">
+      <Field label="Kind">
+        <SimpleSelect size="sm" value={field.type ?? "text"} onChange={(v) => onChange(v === "image" ? { type: v, value: "", binding: "none" } : { type: undefined, value: "" })} options={[{ value: "text", label: "Text" }, { value: "image", label: "Image" }]} />
+      </Field>
+      {field.type !== "image" && <Field label="Binding" className="col-span-3">
         <SimpleSelect
           size="sm"
           value={field.binding ?? "none"}
@@ -357,9 +356,10 @@ function FieldRow({ field, onChange, onRemove }: { field: LowerThirdField; onCha
             { value: "scripture.reference", label: "Live scripture reference" },
             { value: "scripture.text", label: "Live verse text" },
             { value: "item.title", label: "Live item title" },
+            { value: "clock.time", label: "Current time (HH:MM)" },
           ]}
         />
-      </Field>
+      </Field>}
     </div>
   );
 }
