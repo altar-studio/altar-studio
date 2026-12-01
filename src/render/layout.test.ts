@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Asset, BreakerData } from "@/lib/types";
-import { breakerSlide, type LayoutContext } from "./layout";
+import { breakerSlide, ltBodySizeCap, type LayoutContext } from "./layout";
 
 function asset(hash: string, kind: Asset["kind"], meta: Asset["meta"] = {}): Asset {
   return { hash, name: hash, ext: "", kind, mime: "", size: 1, path: `/assets/${hash}`, meta, archived: false, createdAt: 0 };
@@ -54,5 +54,20 @@ describe("breakerSlide logo", () => {
     const s = breakerSlide("b", "Logo", data("gone"), lc);
     expect(s.ready).toBe(false);
     expect(s.notReadyReason).toBe("Logo file is missing");
+  });
+});
+
+describe("lower-third text size by length", () => {
+  it("gets progressively smaller as the text gets longer", () => {
+    const sizes = [60, 100, 200, 300, 400].map(ltBodySizeCap);
+    for (let i = 1; i < sizes.length; i++) expect(sizes[i]).toBeLessThan(sizes[i - 1]);
+    expect(ltBodySizeCap(100)).toBeCloseTo(70, 0);
+    expect(ltBodySizeCap(200)).toBeCloseTo(49.5, 0);
+    expect(ltBodySizeCap(300)).toBeCloseTo(40.4, 0);
+  });
+
+  it("leaves short lines effectively uncapped", () => {
+    expect(ltBodySizeCap(0)).toBe(700);
+    expect(ltBodySizeCap(20)).toBeGreaterThan(150);
   });
 });
