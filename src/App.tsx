@@ -1,5 +1,6 @@
 import * as React from "react";
 import { windowRole as role } from "@/lib/role";
+import { hideSplash } from "@/lib/splash";
 
 const ControlApp = React.lazy(() => import("@/control/ControlApp").then((m) => ({ default: m.ControlApp })));
 const AudienceApp = React.lazy(() => import("@/output/AudienceApp").then((m) => ({ default: m.AudienceApp })));
@@ -15,6 +16,7 @@ class Boundary extends React.Component<{ output: boolean; children: React.ReactN
   componentDidCatch(error: Error) {
     console.error(error);
     if (this.props.output) setTimeout(() => this.setState({ error: null }), 1500);
+    else hideSplash();
   }
   render() {
     if (!this.state.error) return this.props.children;

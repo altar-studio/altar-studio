@@ -16,6 +16,7 @@ The mark is four slides, the operator's slide grid, whose gutters form a cross. 
 | `app-icon-macos.svg` | macOS icon grid (824 px tile on a 1024 canvas) |
 | `app-icon-16.svg`, `-24.svg`, `-32.svg` | Pixel-snapped icons so the cross stays sharp at small sizes |
 | `build-icons.mjs` | Rebuilds `src-tauri/icons/` and `public/favicon.svg`: `npm run icons` |
+| `logo-animation.swift` | Renders the 5-second logo animation (1920×1080, 60 fps MP4) from the stacked lockup to `src/assets/media/altar-studio-logo.mp4`: `npm run logo-video` (macOS) |
 
 The wordmark is outlined, so the SVGs don't need fonts installed. In the app, `Logo` and `Wordmark` (`src/control/ControlApp.tsx`) draw the same artwork from `src/lib/brand.ts`. They take their colours from `--logo-ink` and `--logo-muted` in `src/styles/globals.css`, so they switch with the light and dark interface.
 
@@ -43,6 +44,10 @@ In a 100-unit box: 9-unit gutters, crossbar at 33% of the height, 8-unit radius 
 - Keep the lit slide blue. When blue isn't available or the background is blue, use the mono mark.
 - Don't rotate, outline, add effects to, or recolour the mark, and don't change its proportions.
 
+## Logo animation
+
+`src/assets/media/altar-studio-logo.mp4` is a 5-second sting: one slide appears and splits into the four, with light through the gutters as the cross opens; the bottom-right slide goes live in blue, the mark rises and the wordmark comes in under it. It ends on the empty background it starts on, so it loops cleanly. First-run sample content adds it to Media and uses it in the timed "Logo Animation (5 s)" breaker. The light is only behind the mark while it opens; from 3 s the lockup is shown exactly as the master.
+
 ## Changing the artwork
 
-Edit the SVG masters (the geometry is plain rounded rectangles), then run `npm run icons`. If you change the mark's shape, update `MARK_PATHS` in `src/lib/brand.ts` to match.
+Edit the SVG masters (the geometry is plain rounded rectangles), then run `npm run icons`. If you change the mark's shape, update `MARK_PATHS` in `src/lib/brand.ts` and the inline lockups in the two splash screens (`splash.html`, and `#splash` in `index.html`) to match.

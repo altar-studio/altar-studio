@@ -12,7 +12,24 @@
   "app": {
     "windows": [
       {
+        "label": "splash",
+        "title": "Altar Studio",
+        "url": "splash.html",
+        "width": 520,
+        "height": 320,
+        "center": true,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "decorations": false,
+        "shadow": true,
+        "focus": true,
+        "backgroundColor": "#191A22",
+        "dragDropEnabled": false
+      },
+      {
         "label": "control",
+        "create": false,
         "title": "Altar Studio",
         "url": "index.html",
         "width": 1440,
@@ -20,6 +37,7 @@
         "minWidth": 1280,
         "minHeight": 720,
         "center": true,
+        "maximized": true,
         "backgroundColor": "#191A22",
         "dragDropEnabled": false
       }

@@ -6,6 +6,8 @@ import { itemFromResource, newGroup, noteItem, scriptureItem } from "./items";
 import { buildSearchText, songSubtitle } from "./search";
 import type { BreakerData, LowerThirdData, PresentationData, Resource, SongData, ThemeData } from "./types";
 import { uid } from "./utils";
+import logoAnimationUrl from "@/assets/media/altar-studio-logo.mp4";
+import { probeAndThumb } from "@/control/resources/media";
 import { background, defaultBreaker, defaultLowerThird, defaultTheme, textStyle } from "@/render/defaults";
 
 function song(title: string, data: Omit<SongData, "tags" | "linesPerSlide"> & Partial<SongData>): Partial<Resource<SongData>> & { id: string; kind: "song"; title: string } {
@@ -64,6 +66,10 @@ export async function installSampleContent(opts: { bible: boolean }) {
   if (opts.bible) await installBundledKjv();
   await document.fonts.ready;
   const logo = await api.assetImportBytes("altar-sample-logo.png", await makeLogoPng());
+  // The 5-second logo animation (branding/logo-animation.swift) goes into Media and plays in a breaker.
+  // Its thumbnail is taken once the lockup has settled, not from the opening frames.
+  const animation = await api.assetImportBytes("altar-studio-logo.mp4", new Uint8Array(await (await fetch(logoAnimationUrl)).arrayBuffer()));
+  await probeAndThumb(animation, { posterAt: 3.5 });
 
   const songs = [
     song("Amazing Grace", {
@@ -140,6 +146,7 @@ export async function installSampleContent(opts: { bible: boolean }) {
 
   const logoBreaker: BreakerData = defaultBreaker({ mode: "held", logoHash: logo.hash, logoScale: 55, isLogo: true });
   const transition: BreakerData = defaultBreaker({ mode: "timed", durationMs: 1500, logoHash: logo.hash, logoScale: 45 });
+  const animated: BreakerData = defaultBreaker({ mode: "timed", durationMs: 5000, logoHash: animation.hash });
   const welcome: BreakerData = defaultBreaker({
     mode: "held",
     background: background({ type: "gradient", gradient: "linear-gradient(135deg, #0d1020, #213070)" }),
@@ -151,6 +158,7 @@ export async function installSampleContent(opts: { bible: boolean }) {
     { id: uid(), kind: "breaker" as const, title: "Church Logo", subtitle: "Held", searchText: "logo", data: logoBreaker },
     { id: uid(), kind: "breaker" as const, title: "Logo Transition (1.5 s)", subtitle: "Timed", searchText: "logo transition timed", data: transition },
     { id: uid(), kind: "breaker" as const, title: "Welcome", subtitle: "Held", searchText: "welcome", data: welcome },
+    { id: uid(), kind: "breaker" as const, title: "Logo Animation (5 s)", subtitle: "Timed", searchText: "logo animation video timed", data: animated },
   ];
 
   const lts: { id: string; kind: "lowerthird"; title: string; subtitle: string; searchText: string; data: LowerThirdData }[] = [
