@@ -1,7 +1,7 @@
 /* Shared slide/scene renderer used by thumbnails, Preview, Live and the audience window. */
 import * as React from "react";
 import { CameraOff, Film, Video } from "lucide-react";
-import type { FeedData, LowerThirdData, LowerThirdElement, LowerThirdMotion, LtTextEffect, OverlayCue, RenderSlide, RenderText, ResolvedBackground, SlideObject, TextStyle } from "@/lib/types";
+import type { FeedData, LowerThirdData, LowerThirdElement, LowerThirdMotion, LtTextEffect, OverlayCue, RenderMarquee, RenderSlide, RenderText, ResolvedBackground, SlideObject, TextStyle } from "@/lib/types";
 import { shapeStyles, textureCss } from "./ltShapes";
 import { AnimatedText, designMotion, ltTimings, LtTimelineContext, overlayTexts, useElementMotion, useLtTimeline, type LtTimeline, type TextAnimMode } from "./ltMotion";
 import { DEFAULT_LT_MOTION } from "./defaults";
@@ -636,7 +636,7 @@ function CompanionPane({
 /* ---------------- Marquee ---------------- */
 
 /** A ticker band: the text repeats end to end and scrolls at a steady speed, in either direction. */
-function Marquee({ marquee: m, animate, hideText }: { marquee: NonNullable<RenderSlide["marquee"]>; animate: boolean; hideText?: boolean }) {
+function Marquee({ marquee: m, animate, hideText }: { marquee: RenderMarquee; animate: boolean; hideText?: boolean }) {
   const unitRef = React.useRef<HTMLSpanElement>(null);
   const trackRef = React.useRef<HTMLDivElement>(null);
   const [unit, setUnit] = React.useState(0);
@@ -677,6 +677,60 @@ function Marquee({ marquee: m, animate, hideText }: { marquee: NonNullable<Rende
           {Array.from({ length: copies }, (_, i) => item(i, i === 0 ? unitRef : undefined))}
         </div>
       )}
+    </div>
+  );
+}
+
+const MARQUEE_BUILD_MS = 450;
+
+/** An announcement marquee on air as an overlay: the band slides in from its edge of the screen,
+ *  scrolls until it is taken off air, then slides back out. */
+function MarqueeLayer({
+  cue,
+  mode,
+  canvas,
+  clearText,
+  leaving,
+  onGone,
+}: {
+  cue: OverlayCue & { marquee: NonNullable<OverlayCue["marquee"]> };
+  mode: RenderMode;
+  canvas: { w: number; h: number };
+  clearText?: boolean;
+  leaving?: boolean;
+  onGone?: () => void;
+}) {
+  const m = cue.marquee;
+  const animates = mode === "live" || mode === "audience";
+  const [shown, setShown] = React.useState(!animates);
+  React.useEffect(() => {
+    if (!animates) return;
+    setShown(false);
+    const r = requestAnimationFrame(() => requestAnimationFrame(() => setShown(true)));
+    return () => cancelAnimationFrame(r);
+  }, [cue.nonce, animates]);
+  React.useEffect(() => {
+    if (!leaving) return;
+    const t = setTimeout(() => onGone?.(), MARQUEE_BUILD_MS + 50);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leaving]);
+  const hidden = !shown || !!leaving;
+  const fromTop = m.box.y + m.box.h / 2 < m.canvas.h / 2;
+  return (
+    <div className="pointer-events-none absolute inset-0 overflow-hidden">
+      <div className="absolute top-0 left-0 origin-top-left" style={{ width: m.canvas.w, height: m.canvas.h, transform: `scale(${canvas.w / m.canvas.w}, ${canvas.h / m.canvas.h})` }}>
+        <div
+          className="absolute inset-0"
+          style={{
+            opacity: hidden ? 0 : 1,
+            transform: hidden ? `translateY(${fromTop ? -m.box.h : m.box.h}px)` : "translateY(0)",
+            transition: animates ? `opacity ${MARQUEE_BUILD_MS}ms ease, transform ${MARQUEE_BUILD_MS}ms cubic-bezier(.2,.8,.2,1)` : undefined,
+          }}
+        >
+          <Marquee marquee={m} animate={animates} hideText={clearText} />
+        </div>
+      </div>
     </div>
   );
 }
@@ -942,7 +996,7 @@ export function OverlayStack({ cues, mode, canvas, clearText }: { cues: OverlayC
   const [, redraw] = React.useReducer((n: number) => n + 1, 0);
   // Worked out while rendering, so a removed cue keeps its place (and its state) without a gap.
   if (last.current !== cues) {
-    for (const c of last.current) if (animates && c.motion && !cues.some((x) => x.id === c.id)) leaving.current.set(c.id, c);
+    for (const c of last.current) if (animates && (c.motion || c.marquee) && !cues.some((x) => x.id === c.id)) leaving.current.set(c.id, c);
     for (const c of cues) leaving.current.delete(c.id);
     last.current = cues;
   }
@@ -953,9 +1007,13 @@ export function OverlayStack({ cues, mode, canvas, clearText }: { cues: OverlayC
   const all = [...cues.map((c) => ({ c, off: false })), ...[...leaving.current.values()].map((c) => ({ c, off: true }))];
   return (
     <>
-      {all.map(({ c, off }) => (
-        <LowerThirdLayer key={c.id} cue={c} mode={mode} canvas={canvas} clearText={clearText} leaving={off} onGone={off ? () => drop(c.id) : undefined} />
-      ))}
+      {all.map(({ c, off }) =>
+        c.marquee ? (
+          <MarqueeLayer key={c.id} cue={{ ...c, marquee: c.marquee }} mode={mode} canvas={canvas} clearText={clearText} leaving={off} onGone={off ? () => drop(c.id) : undefined} />
+        ) : c.data ? (
+          <LowerThirdLayer key={c.id} cue={{ ...c, data: c.data }} mode={mode} canvas={canvas} clearText={clearText} leaving={off} onGone={off ? () => drop(c.id) : undefined} />
+        ) : null,
+      )}
     </>
   );
 }

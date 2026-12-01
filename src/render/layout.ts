@@ -33,7 +33,7 @@ import type {
   TextStyle,
   ThemeData,
 } from "@/lib/types";
-import { defaultLowerThirdBand, defaultTheme, textStyle, defaultMarquee } from "./defaults";
+import { defaultLowerThirdBand, defaultTheme, textStyle, defaultMarquee, OVERLAY_PREVIEW_BG } from "./defaults";
 
 export interface LayoutContext {
   canvas: { w: number; h: number };
@@ -683,12 +683,13 @@ function layoutLowerThird(s: RenderSlide, es: EditableSlide, theme: ThemeData, b
   }
 }
 
-/** Announcements as a marquee: one slide whose band scrolls every slide's heading and details. */
+/** Announcements as a marquee: one slide whose band scrolls every slide's heading and details.
+ *  Live shows the band as an overlay over whatever is on screen, so the slide itself only draws
+ *  it on the neutral backdrop lower thirds are previewed on. */
 function marqueeSlide(item: ScheduleItem, pres: PresentationData, theme: ThemeData, lc: LayoutContext): RenderSlide {
   const m = defaultMarquee(pres.marquee);
-  const bg = resolveBackground(item.background ?? pres.background ?? theme.background, lc);
+  const bg = resolveBackground({ type: "gradient", gradient: OVERLAY_PREVIEW_BG, fit: "fill", dim: 0, loop: true, muted: true }, lc);
   const s = baseSlide(item, lc, `${item.id}:marquee`, "Marquee", bg);
-  const area = applySplit(s, item.layout, bg, lc);
   const parts = pres.slides
     .map((es) => {
       const head = es.heading?.trim();
@@ -703,12 +704,12 @@ function marqueeSlide(item: ScheduleItem, pres: PresentationData, theme: ThemeDa
     })
     .filter(Boolean);
   const h = Math.round((lc.canvas.h * Math.max(4, Math.min(40, m.height))) / 100);
-  const y = m.position === "top" ? 0 : m.position === "middle" ? Math.round((lc.canvas.h - h) / 2) : lc.canvas.h - h;
+  const y = m.position === "top" ? 0 : lc.canvas.h - h;
   s.marquee = {
     text: parts.join("     •     "),
     direction: m.direction,
     speed: Math.max(20, m.speed),
-    box: { x: area?.x ?? 0, y, w: area?.w ?? lc.canvas.w, h },
+    box: { x: 0, y, w: lc.canvas.w, h },
     fontSize: Math.min(m.fontSize, Math.round(h * 0.8)),
     fontFamily: theme.text.fontFamily,
     fontWeight: Math.max(500, theme.text.fontWeight),

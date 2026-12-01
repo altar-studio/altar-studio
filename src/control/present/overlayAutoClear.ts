@@ -12,7 +12,7 @@ const NO_OVERLAYS: OverlayCue[] = [];
 
 /** What restarts an overlay's clear time: a retrigger or new text (a ticking clock does not). */
 function signature(c: OverlayCue) {
-  const text = c.data.fields.filter((f) => f.binding !== "clock.time").map((f) => f.value);
+  const text = (c.data?.fields ?? []).filter((f) => f.binding !== "clock.time").map((f) => f.value);
   return JSON.stringify([c.nonce ?? 0, text, c.motion?.clearAfterSec ?? 0, c.motion?.enabled]);
 }
 
@@ -33,7 +33,8 @@ export function useOverlayAutoClear() {
       if (cur) clearTimeout(cur.timer);
       map.delete(o.id);
       const sec = o.motion?.clearAfterSec ?? 0;
-      if (!o.motion || !(sec > 0)) continue;
+      // A marquee (no lower-third data) runs until it is hidden.
+      if (!o.data || !o.motion || !(sec > 0)) continue;
       const ms = overlayRevealMs(o.data, o.motion) + sec * 1000;
       const timer = setTimeout(() => {
         map.delete(o.id);

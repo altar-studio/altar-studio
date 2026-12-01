@@ -237,12 +237,14 @@ export interface PresentationLayout {
   lowerThird?: LowerThirdBand;
 }
 
-/** A scrolling ticker band (announcements shown as a marquee). */
+/** A scrolling ticker band (announcements shown as a marquee). On Live it is an overlay, like a
+ *  lower third: it runs over whatever is on screen until it is hidden. */
 export interface MarqueeSettings {
   /** "rtl": text enters at the right edge and moves left; "ltr": enters at the left and moves right. */
   direction: "rtl" | "ltr";
   speed: number; // px per second on the 1080-high canvas
-  position: "bottom" | "middle" | "top";
+  /** Edge of the screen the band sits on (saved "middle" marquees show at the bottom). */
+  position: "bottom" | "top";
   height: number; // band height, percent of canvas height
   fontSize: number; // px on the 1080-high canvas
   color: string;
@@ -393,7 +395,10 @@ export interface OverlayCue {
   id: string; // cue id (template id)
   revision: number;
   title: string;
-  data: LowerThirdData; // fields resolved
+  /** Lower-third artwork, fields resolved; absent on a marquee cue. */
+  data?: LowerThirdData;
+  /** An announcement marquee running as an overlay, with the canvas its band was laid out on. */
+  marquee?: RenderMarquee & { canvas: { w: number; h: number } };
   itemId?: string;
   keepVisible?: boolean;
   nonce?: number;
@@ -641,24 +646,27 @@ export interface RenderSlide {
     titleColor?: string;
   };
   deck?: { slideNumber: number; total: number };
-  /** Scrolling ticker text in a band. */
-  marquee?: {
-    text: string;
-    direction: "rtl" | "ltr";
-    speed: number;
-    box: { x: number; y: number; w: number; h: number };
-    fontSize: number;
-    fontFamily: string;
-    fontWeight: number;
-    color: string;
-    fill: string;
-    opacity: number;
-  };
+  /** Scrolling ticker text in a band (an announcement marquee; goes on air as an overlay cue). */
+  marquee?: RenderMarquee;
   /** Visual transition into this slide's item; attached when the slide goes live. */
   fx?: FxSettings;
   /** Plain text for confidence output and accessibility. */
   plain: string;
   warnings: string[];
+}
+
+/** A ticker band laid out on the canvas: its text repeats end to end and scrolls steadily. */
+export interface RenderMarquee {
+  text: string;
+  direction: "rtl" | "ltr";
+  speed: number;
+  box: { x: number; y: number; w: number; h: number };
+  fontSize: number;
+  fontFamily: string;
+  fontWeight: number;
+  color: string;
+  fill: string;
+  opacity: number;
 }
 
 /** Pinned target sent to Rust for Preview / Live. */

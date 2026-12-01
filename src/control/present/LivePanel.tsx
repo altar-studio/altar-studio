@@ -359,7 +359,7 @@ function OverlayStackPanel() {
   return (
     <div className="border-b border-hairline p-2">
       <div className="mb-1.5 flex items-center gap-2 text-[10.5px] font-semibold tracking-wider text-muted-foreground uppercase">
-        <Layers className="size-3" /> Lower thirds
+        <Layers className="size-3" /> Overlays
         {hidden && <Badge variant="warning">Hidden</Badge>}
         <Button size="xs" variant="ghost" className="ml-auto h-5" onClick={() => void api.liveOverlay("hideAll")}>
           Hide all

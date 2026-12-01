@@ -11,7 +11,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { api, assetUrl, errorMessage, pickFiles } from "@/lib/api";
 import type { LowerThirdData, OverlayCue, OverlayKey, Resource, ScriptureSnapshot } from "@/lib/types";
 import { cn, uid } from "@/lib/utils";
-import { defaultLowerThird, defaultOverlayKey, ltMotionOf } from "@/render/defaults";
+import { defaultLowerThird, defaultOverlayKey, ltMotionOf, OVERLAY_PREVIEW_BG } from "@/render/defaults";
 import { guessKey, loadVideoFrame } from "@/render/keyer";
 import { LowerThirdLayer, ScaledCanvas } from "@/render/SlideRenderer";
 import { canvasFor } from "@/render/layout";
@@ -269,7 +269,7 @@ function CueControl({ template }: { template: Resource<LowerThirdData> }) {
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col gap-3 p-3">
           <div className="checkerboard relative overflow-hidden rounded-md">
-            <ScaledCanvas canvas={canvasFor(aspect)} className="aspect-video w-full" background="linear-gradient(135deg,#2b3050,#151827)">
+            <ScaledCanvas canvas={canvasFor(aspect)} className="aspect-video w-full" background={OVERLAY_PREVIEW_BG}>
               <LowerThirdLayer cue={{ id: "preview", data }} mode="thumb" canvas={canvasFor(aspect)} />
             </ScaledCanvas>
             <span className="absolute top-1.5 left-1.5 rounded bg-preview px-1 text-[9.5px] font-bold text-black uppercase">Preview</span>

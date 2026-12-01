@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { SimpleSelect } from "@/components/ui/menu";
 import type { LowerThirdData, LowerThirdMotion } from "@/lib/types";
 import { lowerThirdPackDesigns } from "@/lowerthirds/packs";
+import { OVERLAY_PREVIEW_BG } from "@/render/defaults";
 import { LowerThirdLayer, ScaledCanvas } from "@/render/SlideRenderer";
 
 const CANVAS = { w: 1920, h: 1080 };
@@ -47,7 +48,7 @@ export function LtMotionPreview({ motion }: { motion: LowerThirdMotion }) {
   return (
     <div className="flex flex-col gap-3">
       <div className="relative overflow-hidden rounded-md">
-        <ScaledCanvas canvas={CANVAS} className="aspect-video w-full" background="linear-gradient(135deg,#2b3050,#151827)">
+        <ScaledCanvas canvas={CANVAS} className="aspect-video w-full" background={OVERLAY_PREVIEW_BG}>
           {!gone && <LowerThirdLayer key={run} cue={{ id: "preview", data, nonce: run, motion }} mode="live" canvas={CANVAS} clearAfterMs={HOLD_MS} onGone={() => setGone(true)} />}
         </ScaledCanvas>
         <span className="absolute top-1.5 left-1.5 rounded bg-preview px-1 text-[9.5px] font-bold text-black uppercase">Preview</span>
