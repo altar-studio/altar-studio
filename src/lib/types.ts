@@ -384,6 +384,8 @@ export interface LowerThirdData {
   autoHideMs?: number;
   keepVisible?: boolean;
   pack?: LowerThirdPackRef;
+  /** Never animates, even with lower-third animation on in Settings (a pack's still version). */
+  still?: boolean;
 }
 
 /** A lower-third cue as sent live. */

@@ -637,7 +637,10 @@ export function growDesign(els: LowerThirdElement[], body: LowerThirdElement, by
 
 /** Lower-third slide: a text band over the slide background (often a camera feed). */
 function layoutLowerThird(s: RenderSlide, es: EditableSlide, theme: ThemeData, band: LowerThirdBand, lc: LayoutContext, area?: { x: number; y: number; w: number; h: number }) {
-  if (lc.ltMotion) s.ltMotion = { key: band.design ? `design:${band.design.id}:${band.design.revision}` : `band:${band.position}`, motion: lc.ltMotion };
+  if (lc.ltMotion) {
+    const still = !!band.design?.data.still;
+    s.ltMotion = { key: band.design ? `design:${band.design.id}:${band.design.revision}` : `band:${band.position}`, motion: still ? { ...lc.ltMotion, enabled: false } : lc.ltMotion };
+  }
   if (band.design && layoutDesignedLowerThird(s, es, band, lc, area)) return;
   const cw = lc.canvas.w;
   const ch = lc.canvas.h;

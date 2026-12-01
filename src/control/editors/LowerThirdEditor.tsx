@@ -150,6 +150,12 @@ export function LowerThirdEditor({ id, subtype, onClose }: { id?: string; subtyp
             <Field label="Name">
               <Input value={draft.title} onChange={(e) => set((x) => ({ ...x, title: e.target.value }), { merge: true })} />
             </Field>
+            <Label className="gap-2">
+              <Switch checked={!!d.still} onCheckedChange={(v) => setData({ still: v || undefined })} /> Still (never animate)
+            </Label>
+            <p className="-mt-1 text-[11px] text-muted-foreground">
+              {d.still ? "Appears and disappears at once, whatever Settings → Lower thirds says." : "Animates as set in Settings → Lower thirds; Entrance and Exit below apply when a design's own animation is off."}
+            </p>
             <div className="grid grid-cols-3 gap-2">
               <Field label="Entrance">
                 <SimpleSelect size="sm" value={d.animation.in} onChange={(v) => setData({ animation: { ...d.animation, in: v } })} options={[{ value: "cut", label: "Cut" }, { value: "fade", label: "Fade" }, { value: "slide", label: "Slide" }]} />

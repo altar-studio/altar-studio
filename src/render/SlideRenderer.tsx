@@ -808,7 +808,8 @@ export function LowerThirdLayer({
 }) {
   const anim = cue.data.animation;
   const slide = React.useContext(LtTimelineContext);
-  const motion = cue.motion ?? DEFAULT_LT_MOTION;
+  const sent = cue.motion ?? DEFAULT_LT_MOTION;
+  const motion = cue.data.still ? { ...sent, enabled: false } : sent;
   const own = !slide && !!cue.motion && (mode === "live" || mode === "audience");
   const built = own && motion.enabled && motion.designMotion && cue.data.source !== "imported";
   // Frames arrive as fresh objects: key the build by content so updates don't replay it.
