@@ -15,6 +15,20 @@ interface Outgoing {
 }
 
 let fxSeq = 0;
+let ltSeq = 0;
+
+/** The lower third of the slide on screen: whether it built on, and whether it has cleared itself. */
+interface LtRun {
+  slideId: string;
+  key?: string;
+  /** Built on with this slide (not carried over from the slide before). */
+  enter: boolean;
+  /** Cleared itself (Settings' clear time); a re-take builds it on again. */
+  gone: boolean;
+  take: number;
+  /** Remounts the slide's content for a re-take. */
+  epoch: number;
+}
 
 export function SceneView({
   frame,
@@ -38,6 +52,46 @@ export function SceneView({
   const stopped = media.state === "stopped";
   const audible = mode === "audience" && !media.muted;
   const overridden = frame.mode !== "content";
+
+  /* ---- lower-third slides ---- */
+  // A lower third builds on unless the slide before had the same one on screen; one that cleared
+  // itself builds on again when its slide is taken again. Worked out while rendering so the new
+  // slide's first frame already knows.
+  const ltRun = React.useRef<LtRun>({ slideId: "", enter: false, gone: true, take: -1, epoch: 0 });
+  const ltPrev = React.useRef<{ slide: RenderSlide; run: LtRun } | null>(null);
+  const ltLastSlide = React.useRef<RenderSlide | null>(null);
+  const take = frame.take ?? 0;
+  if (content) {
+    const r = ltRun.current;
+    if (r.slideId !== content.id) {
+      const key = content.ltMotion?.key;
+      ltPrev.current = ltLastSlide.current && r.key ? { slide: ltLastSlide.current, run: { ...r } } : null;
+      ltRun.current = { slideId: content.id, key, enter: !!key && !(r.key === key && !r.gone), gone: false, take, epoch: r.epoch + 1 };
+    } else if (r.take !== take) {
+      r.take = take;
+      if (r.gone && r.key) ltRun.current = { ...r, enter: true, gone: false, epoch: r.epoch + 1 };
+    }
+  }
+  ltLastSlide.current = content;
+  const run = ltRun.current;
+  const markLtGone = (id: string) => {
+    if (ltRun.current.slideId === id) ltRun.current.gone = true;
+  };
+  // A lower third that Live moves away from (to another item or design) clears and builds off on its own.
+  const [ltOut, setLtOut] = React.useState<{ n: number; slide: RenderSlide } | null>(null);
+  React.useLayoutEffect(() => {
+    const prev = ltPrev.current;
+    ltPrev.current = null;
+    if (!prev || overridden || prev.run.gone || !prev.slide.ltMotion?.motion.enabled) return;
+    if (prev.run.key === content?.ltMotion?.key) return;
+    setLtOut({ n: ++ltSeq, slide: prev.slide });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [content?.id]);
+  const ltOutLayer = ltOut && !overridden && (
+    <div key={`lt-${ltOut.n}`} className="pointer-events-none absolute inset-0">
+      <SlideContent slide={ltOut.slide} mode={mode} lt="only" ltEnter={false} ltLeaving onLtGone={() => setLtOut((o) => (o?.n === ltOut.n ? null : o))} />
+    </div>
+  );
 
   /* ---- transition effects ---- */
   const visible = transitionSlide ?? content;
@@ -91,7 +145,7 @@ export function SceneView({
     <div ref={outRef} key={out.n} className="pointer-events-none absolute inset-0" style={{ background: outFx?.black ? "#000" : undefined }}>
       <div ref={outInnerRef} className="absolute inset-0">
         {outWithBg && <OutgoingBackground slide={out.slide} mode={mode} />}
-        <SlideContent slide={out.slide} mode={mode} clearText={frame.clearText} still />
+        <SlideContent slide={out.slide} mode={mode} clearText={frame.clearText} still lt={out.slide.ltMotion?.motion.enabled ? "skip" : undefined} />
       </div>
     </div>
   );
@@ -120,12 +174,18 @@ export function SceneView({
               volume={media.volume}
             />
           )}
-          <div ref={textRef} key={content.id} className={out ? "absolute inset-0" : "absolute inset-0 animate-in fade-in-0 duration-150"}>
-            <SlideContent slide={content} mode={mode} clearText={frame.clearText} />
+          <div
+            ref={textRef}
+            key={`${content.id}:${run.epoch}`}
+            // A lower third brings its own text animation; other slides fade in.
+            className={out || content.ltMotion?.motion.enabled ? "absolute inset-0" : "absolute inset-0 animate-in fade-in-0 duration-150"}
+          >
+            <SlideContent slide={content} mode={mode} clearText={frame.clearText} ltEnter={run.slideId === content.id ? run.enter : true} onLtGone={() => markLtGone(content.id)} />
           </div>
         </div>
       )}
       {!transitionSlide && outLayer}
+      {ltOutLayer}
       {!frame.hideOverlays && !stopped && <OverlayStack cues={frame.overlays} mode={mode} canvas={canvas} clearText={frame.clearText} />}
       {transitionSlide && (
         <div ref={transRef} className="absolute inset-0">

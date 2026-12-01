@@ -1,10 +1,18 @@
-import type { AppSettings, BackgroundRef, BreakerData, LowerThirdBand, LowerThirdData, MarqueeSettings, OverlayKey, OverlayKeyMode, TextStyle, ThemeData } from "@/lib/types";
+import type { AppSettings, BackgroundRef, BreakerData, LowerThirdBand, LowerThirdData, LowerThirdMotion, MarqueeSettings, OverlayKey, OverlayKeyMode, TextStyle, ThemeData } from "@/lib/types";
 
 /** Sensible starting values per keying mode for imported overlays. */
 export function defaultOverlayKey(mode: OverlayKeyMode = "none", color = "#00b140"): OverlayKey {
   if (mode === "black") return { mode, color: "#000000", tolerance: 0.04, softness: 0.55, spill: 0 };
   if (mode === "chroma") return { mode, color, tolerance: 0.1, softness: 0.08, spill: 0.6 };
   return { mode, color, tolerance: 0, softness: 0, spill: 0 };
+}
+
+/** Lower-third animation when Settings has none saved: typewriter text, each design's own
+ *  entrance and exit, and the text clearing after 30 seconds. */
+export const DEFAULT_LT_MOTION: LowerThirdMotion = { enabled: true, text: "type", speed: 1, designMotion: true, clearAfterSec: 30 };
+
+export function ltMotionOf(settings: Pick<AppSettings, "lowerThirdMotion">): LowerThirdMotion {
+  return { ...DEFAULT_LT_MOTION, ...(settings.lowerThirdMotion ?? {}) };
 }
 
 export function defaultLowerThirdBand(p: Partial<LowerThirdBand> = {}): LowerThirdBand {

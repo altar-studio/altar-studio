@@ -111,6 +111,9 @@ pub struct OutputInfo {
 #[serde(rename_all = "camelCase")]
 pub struct LiveState {
     pub revision: u64,
+    /// Counts every Go Live and slide jump, so outputs can tell a re-take of the slide already on
+    /// screen (a lower third that cleared itself builds on again).
+    pub take: u64,
     pub preview: Option<Target>,
     pub preview_revision: u64,
     pub live: Option<Target>,
@@ -133,6 +136,7 @@ impl Default for LiveState {
     fn default() -> Self {
         LiveState {
             revision: 0,
+            take: 0,
             preview: None,
             preview_revision: 0,
             live: None,
@@ -163,6 +167,7 @@ pub struct Coordinator {
 #[serde(rename_all = "camelCase")]
 pub struct Frame {
     pub revision: u64,
+    pub take: u64,
     pub mode: OutputMode,
     pub clear_text: bool,
     pub hide_overlays: bool,
@@ -190,6 +195,7 @@ impl LiveState {
         };
         Frame {
             revision: self.revision,
+            take: self.take,
             mode: self.mode,
             clear_text: self.clear_text,
             hide_overlays: self.hide_overlays,
@@ -290,6 +296,7 @@ pub async fn live_go(
     }
     // Any newer live command cancels a pending transition.
     st.cancel_transition();
+    st.take += 1;
     // Go Live replaces whatever is on air: Black/Logo, Clear Text and hidden overlays are reset.
     st.mode = OutputMode::Content;
     st.clear_text = false;
@@ -439,6 +446,7 @@ pub async fn live_goto(app: AppHandle, coord: State<'_, Coordinator>, command_id
     }
     live.index = index;
     st.cancel_transition();
+    st.take += 1;
     st.revision += 1;
     let rev = st.revision;
     broadcast(&app, &st);

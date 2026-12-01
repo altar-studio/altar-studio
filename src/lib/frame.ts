@@ -6,6 +6,7 @@ export function frameFromState(s: LiveState): Frame {
   const t = s.transition;
   return {
     revision: s.revision,
+    take: s.take,
     mode: s.mode,
     clearText: s.clearText,
     hideOverlays: s.hideOverlays,

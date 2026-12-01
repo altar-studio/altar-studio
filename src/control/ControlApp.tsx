@@ -24,6 +24,7 @@ import { OutputsDialog } from "./OutputsDialog";
 import { EditorHost } from "./editors/EditorHost";
 import { DocumentImportDialog } from "./import/DocumentImportDialog";
 import { useSpeech } from "@/state/speech";
+import { useOverlayAutoClear } from "./present/overlayAutoClear";
 
 export function ControlApp() {
   const ready = useWorkspace((s) => s.ready);
@@ -69,6 +70,9 @@ export function ControlApp() {
   React.useEffect(() => {
     if (ready) void syncLogo();
   }, [ready, church.logoBreakerId, church.logoHash, breakers]);
+
+  // Overlays leave on their own after the lower-third clear time.
+  useOverlayAutoClear();
 
   // Rebuild staged slides when rendering inputs change (themes, assets, aspect).
   const renderVersion = useWorkspace((s) => s.renderVersion);
