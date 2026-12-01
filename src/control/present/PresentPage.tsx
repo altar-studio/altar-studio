@@ -3,6 +3,7 @@
 import { ResizableGroup, ResizableHandle, ResizablePanel } from "@/components/ui/resizable";
 import { ScheduleTree } from "./ScheduleTree";
 import { MainView } from "./MainView";
+import { LiveScriptureRail } from "./LiveScriptureRail";
 import { LivePanel } from "./LivePanel";
 import { ControlBar } from "./ControlBar";
 import { ResourceBand } from "../resources/ResourceBand";
@@ -21,7 +22,12 @@ export function PresentPage() {
                   </ResizablePanel>
                   <ResizableHandle />
                   <ResizablePanel defaultSize="73" minSize="35">
-                    <MainView />
+                    <div className="flex h-full min-w-0 gap-1.5">
+                      <div className="h-full min-w-0 flex-1">
+                        <MainView />
+                      </div>
+                      <LiveScriptureRail />
+                    </div>
                   </ResizablePanel>
                 </ResizableGroup>
               </ResizablePanel>

@@ -23,12 +23,13 @@ import { mediaItem, findNode, newGroup } from "@/lib/items";
 import type { Asset, BackgroundRef, ThemeData } from "@/lib/types";
 import { cn, formatBytes, formatDuration, uid } from "@/lib/utils";
 import { background, defaultTheme } from "@/render/defaults";
+import { VideoFrame } from "@/render/SlideRenderer";
 import { usePresent } from "@/state/present";
 import { useService } from "@/state/service";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
 import { addToSchedule, pinThemes, SearchBox, stageLibraryItem } from "./common";
-import { importMedia } from "./media";
+import { ensureVideoThumb, importMedia } from "./media";
 import { gridColumns, useMultiSelect } from "./multiselect";
 import { notifyLibraryChanged } from "./SongsPanel";
 
@@ -140,11 +141,17 @@ function MediaCard({
 }) {
   const thumbAsset = useWorkspace((s) => (asset.meta?.thumb ? s.assets[asset.meta.thumb as string] : undefined));
   const src = asset.kind === "image" ? assetUrl(thumbAsset?.path ?? asset.path) : assetUrl(thumbAsset?.path);
+  const video = asset.kind === "video" ? assetUrl(asset.path) : undefined;
   const Icon = asset.kind === "video" ? Film : asset.kind === "audio" ? Music2 : ImageIcon;
+  // Hovering a video plays a muted preview in its card.
+  const [hover, setHover] = React.useState(false);
+  React.useEffect(() => ensureVideoThumb(asset), [asset]);
   return (
     <div
       role="option"
       aria-selected={selected}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
       onClick={onClick}
       onContextMenu={onContextMenu}
       onDoubleClick={() => addToSchedule([mediaItem(asset)])}
@@ -153,7 +160,14 @@ function MediaCard({
       className={cn("group relative flex flex-col overflow-hidden rounded-lg border-2 bg-panel-sunken select-none", selected ? "border-primary bg-primary/10" : "border-transparent hover:border-hairline-strong")}
     >
       <div className={cn("relative flex aspect-video items-center justify-center overflow-hidden", asset.meta?.hasAlpha ? "checkerboard" : "bg-black")}>
-        {src ? <img src={src} className="h-full w-full object-cover" draggable={false} /> : <Icon className="size-8 text-muted-foreground/50" />}
+        {src ? (
+          <img src={src} className="h-full w-full object-cover" draggable={false} />
+        ) : video ? (
+          <VideoFrame src={video} className="h-full w-full object-cover" />
+        ) : (
+          <Icon className="size-8 text-muted-foreground/50" />
+        )}
+        {video && hover && <VideoFrame src={video} playing className="absolute inset-0 h-full w-full object-cover" />}
         {asset.kind === "video" && asset.meta?.duration ? (
           <span className="absolute right-1 bottom-1 rounded bg-black/70 px-1 font-mono text-[10px]">{formatDuration(asset.meta.duration)}</span>
         ) : null}

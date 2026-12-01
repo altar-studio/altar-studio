@@ -246,3 +246,7 @@ export const useService = create<ServiceStore>((set, get) => {
       }),
   };
 });
+
+// Development only: a hot update would swap in an empty copy of this store while event listeners
+// and timers keep updating the old one (Live and Preview go blank), so reload the window instead.
+if (import.meta.hot) import.meta.hot.accept(() => location.reload());

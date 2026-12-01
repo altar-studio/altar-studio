@@ -777,7 +777,7 @@ export interface AppSettings {
   scriptureSplitSide?: "left" | "right";
   /** Scripture's share of the screen width in the split, 0.3..0.7. Default 0.5. */
   scriptureSplitRatio?: number;
-  /** Open the live item slides (staging view) when a scripture range goes Live. Default on. */
+  /** List the verses beside Main View when a scripture range goes Live (one click sends a verse Live). Default on. */
   scriptureRangeStaging?: boolean;
   /** Default visual transition when Live changes item. */
   itemTransition: FxSettings;

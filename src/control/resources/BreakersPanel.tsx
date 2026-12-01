@@ -27,6 +27,7 @@ import { usePresent } from "@/state/present";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
 import { addToSchedule, stageLibraryItem } from "./common";
+import { ensureVideoThumb } from "./media";
 import { gridColumns, useMultiSelect } from "./multiselect";
 
 const scheduleItems = (list: Resource<BreakerData>[]) => list.map((b) => itemFromResource(b)).filter((x): x is ScheduleItem => !!x);
@@ -156,6 +157,16 @@ function BreakerCard({
 }) {
   useWorkspace((s) => s.renderVersion);
   const slide = breakerSlide(`breaker-${breaker.id}`, breaker.title, breaker.data, useWorkspace.getState().layout());
+  // A breaker with a video logo or background plays it, muted, while hovered.
+  const logoAsset = useWorkspace((s) => (breaker.data.logoHash ? s.assets[breaker.data.logoHash] : undefined));
+  const bg = breaker.data.background;
+  const bgAsset = useWorkspace((s) => (bg?.type === "video" && bg.assetHash ? s.assets[bg.assetHash] : undefined));
+  const hasVideo = slide.breaker?.logoKind === "video" || slide.background.type === "video";
+  const [hover, setHover] = React.useState(false);
+  React.useEffect(() => {
+    ensureVideoThumb(logoAsset);
+    ensureVideoThumb(bgAsset);
+  }, [logoAsset, bgAsset]);
   const goLive = () =>
     void usePresent.getState().goLive({ itemId: `breaker-${breaker.id}`, title: breaker.title, kind: "breaker", sourceRevision: breaker.revision, slides: [slide], index: 0 }, { skipTransition: true });
   const setChurch = (patch: Record<string, unknown>) => {
@@ -172,13 +183,15 @@ function BreakerCard({
       )}
       onClick={onClick}
       onContextMenu={onContextMenu}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
       onDoubleClick={() => {
         const item = itemFromResource(breaker);
         if (item) addToSchedule([item]);
       }}
     >
       <div className="relative">
-        <SlideView slide={slide} className="aspect-video w-full" />
+        <SlideView slide={slide} mode={hasVideo && hover ? "preview" : "thumb"} className="aspect-video w-full" />
         <div className="absolute top-1.5 left-1.5 flex gap-1">
           {breaker.data.mode === "timed" ? (
             <Badge className="gap-1">

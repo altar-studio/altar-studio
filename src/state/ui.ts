@@ -42,9 +42,11 @@ interface UIStore {
    *  slide Live on one click or one Enter instead of click-to-stage and Enter twice. */
   liveDetailsOpen: boolean;
   setLiveDetailsOpen: (v: boolean) => void;
-  /** Bumped to ask the Live panel to open the live item slides. */
-  liveDetailsRequest: number;
-  openLiveDetails: () => void;
+  /** Asks the Live panel to show or hide the live item slides (`n` changes with every request). */
+  liveDetailsRequest: { open: boolean; n: number };
+  /** Staging on/off: shows or hides the live item slides, which switches Main View between
+   *  click-to-stage with Enter twice and one click or Enter to go Live. */
+  requestLiveDetails: (open: boolean) => void;
   setPage: (p: Page) => void;
   /** A Settings tab to open, consumed by the Settings page. */
   settingsTab: string | null;
@@ -68,8 +70,8 @@ export const useUI = create<UIStore>((set, get) => ({
   searchFocusNonce: 0,
   liveDetailsOpen: true,
   setLiveDetailsOpen: (liveDetailsOpen) => set({ liveDetailsOpen }),
-  liveDetailsRequest: 0,
-  openLiveDetails: () => set((s) => ({ liveDetailsRequest: s.liveDetailsRequest + 1 })),
+  liveDetailsRequest: { open: true, n: 0 },
+  requestLiveDetails: (open) => set((s) => ({ liveDetailsOpen: open, liveDetailsRequest: { open, n: s.liveDetailsRequest.n + 1 } })),
   setPage: (page) => set({ page }),
   settingsTab: null,
   openSettings: (settingsTab) => set({ page: "settings", settingsTab }),
@@ -90,3 +92,7 @@ export const useUI = create<UIStore>((set, get) => ({
   setOutputsOpen: (outputsOpen) => set({ outputsOpen }),
   setImportDocOpen: (importDocOpen) => set({ importDocOpen }),
 }));
+
+// Development only: a hot update would swap in an empty copy of this store while event listeners
+// and timers keep updating the old one (Live and Preview go blank), so reload the window instead.
+if (import.meta.hot) import.meta.hot.accept(() => location.reload());

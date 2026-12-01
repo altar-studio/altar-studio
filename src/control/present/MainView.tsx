@@ -65,6 +65,7 @@ export function MainView() {
       icon={<LayoutGrid />}
       actions={
         <>
+          <StagingToggle />
           <LiveHistoryButtons />
           {staged?.source === "group" && staged.nodeId && <SlideshowControls groupId={staged.nodeId} />}
           {previousStaged && (
@@ -282,8 +283,36 @@ function Thumb({
   );
 }
 
-/** Previous live (send the item that was live before this one Live again) and a dropdown of
- *  everything sent Live this session. */
+/** Staging on: click selects a slide, Enter previews, Enter twice or double-click goes Live, and the
+ *  live item slides show under Live. Staging off: one click or one Enter sends a slide Live. */
+function StagingToggle() {
+  const on = useUI((s) => s.liveDetailsOpen);
+  const label = on
+    ? "Staging on: click selects, Enter previews, Enter twice or double-click goes Live (click to turn off)"
+    : "Staging off: one click or Enter sends a slide Live (click to turn on)";
+  return (
+    <Tip label={label}>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-label="Staging"
+        onClick={() => useUI.getState().requestLiveDetails(!on)}
+        className={cn(
+          "mr-1 flex h-6 items-center gap-1.5 rounded-md border px-1.5 text-[11px] font-semibold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+          on ? "border-primary/40 bg-primary/10 text-foreground" : "border-hairline text-muted-foreground hover:text-foreground",
+        )}
+      >
+        Staging
+        <span className={cn("relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-full transition-colors", on ? "bg-primary" : "bg-input")}>
+          <span className={cn("block size-2.5 rounded-full bg-white transition-transform", on ? "translate-x-3" : "translate-x-0.5")} />
+        </span>
+        <span className="w-5 text-left">{on ? "On" : "Off"}</span>
+      </button>
+    </Tip>
+  );
+}
+
 /** Play a staged group as a timed slideshow: Live moves to the next slide every few seconds. */
 function SlideshowControls({ groupId }: { groupId: string }) {
   const group = useService((s) => {
@@ -359,6 +388,8 @@ function SlideshowControls({ groupId }: { groupId: string }) {
   );
 }
 
+/** Previous live (send the item that was live before this one Live again) and a dropdown of
+ *  everything sent Live this session. */
 function LiveHistoryButtons() {
   const history = usePresent((s) => s.history);
   const cursor = usePresent((s) => s.historyCursor);

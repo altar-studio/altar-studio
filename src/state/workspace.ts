@@ -138,3 +138,7 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
   },
 }));
 if (import.meta.env.DEV) (window as unknown as { __ws: typeof useWorkspace }).__ws = useWorkspace;
+
+// Development only: a hot update would swap in an empty copy of this store while event listeners
+// and timers keep updating the old one (Live and Preview go blank), so reload the window instead.
+if (import.meta.hot) import.meta.hot.accept(() => location.reload());

@@ -347,7 +347,7 @@ function PresentationSettings() {
         )}
         <Label className="gap-2">
           <Switch checked={s.scriptureRangeStaging !== false} onCheckedChange={(v) => void update({ scriptureRangeStaging: v })} />
-          Open the staging view (live item slides) when a scripture range goes Live
+          List the verses beside Main View when a scripture range goes Live
         </Label>
       </Card>
       <Card>

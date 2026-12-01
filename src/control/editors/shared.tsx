@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Po
 import { Field, Label, ScrollArea, Slider, Switch } from "@/components/ui/misc";
 import { SimpleSelect } from "@/components/ui/menu";
 import { assetUrl } from "@/lib/api";
+import { VideoFrame } from "@/render/SlideRenderer";
 import { frameFromState } from "@/lib/frame";
 import type { Asset, BackgroundRef, FontChoice, FontStyle, HAlign, TextStyle, VAlign } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -15,7 +16,7 @@ import { canvasFor } from "@/render/layout";
 import { SceneView } from "@/render/SceneView";
 import { usePresent } from "@/state/present";
 import { useWorkspace } from "@/state/workspace";
-import { importMedia } from "../resources/media";
+import { ensureVideoThumb, importMedia } from "../resources/media";
 
 /* ---------------- Undo history for editor drafts (FR12, FR16) ---------------- */
 
@@ -164,17 +165,14 @@ export function AssetPicker({
               <Plus className="size-5" /> Import…
             </button>
             {list.map((a) => (
-              <button
+              <PickerTile
                 key={a.hash}
+                asset={a}
                 onClick={() => {
                   onPick(a);
                   onOpenChange(false);
                 }}
-                className="flex flex-col overflow-hidden rounded-lg border-2 border-transparent bg-panel-sunken text-left hover:border-primary"
-              >
-                <AssetThumb asset={a} className="aspect-video w-full" />
-                <span className="truncate px-1.5 py-1 text-[11px]">{a.name}</span>
-              </button>
+              />
             ))}
           </div>
         </ScrollArea>
@@ -183,13 +181,41 @@ export function AssetPicker({
   );
 }
 
-export function AssetThumb({ asset, className }: { asset?: Asset; className?: string }) {
+/** A picker tile; hovering a video plays a muted preview. */
+function PickerTile({ asset, onClick }: { asset: Asset; onClick: () => void }) {
+  const [hover, setHover] = React.useState(false);
+  return (
+    <button
+      onClick={onClick}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      className="flex flex-col overflow-hidden rounded-lg border-2 border-transparent bg-panel-sunken text-left hover:border-primary"
+    >
+      <AssetThumb asset={asset} playing={hover} className="aspect-video w-full" />
+      <span className="truncate px-1.5 py-1 text-[11px]">{asset.name}</span>
+    </button>
+  );
+}
+
+/** An asset's thumbnail. A video without a poster image shows its own frame; `playing` plays it muted. */
+export function AssetThumb({ asset, className, playing }: { asset?: Asset; className?: string; playing?: boolean }) {
   const thumb = useWorkspace((s) => (asset?.meta?.thumb ? s.assets[asset.meta.thumb as string] : undefined));
+  React.useEffect(() => ensureVideoThumb(asset), [asset]);
   if (!asset) return <div className={cn("flex items-center justify-center bg-black text-muted-foreground", className)}><ImageIcon className="size-5" /></div>;
   const src = asset.kind === "image" ? assetUrl(asset.path) : assetUrl(thumb?.path);
+  const video = asset.kind === "video" ? assetUrl(asset.path) : undefined;
   return (
     <div className={cn("relative flex items-center justify-center overflow-hidden", asset.meta?.hasAlpha ? "checkerboard" : "bg-black", className)}>
-      {src ? <img src={src} className="h-full w-full object-cover" draggable={false} /> : asset.kind === "video" ? <Film className="size-5 text-muted-foreground" /> : <ImageIcon className="size-5 text-muted-foreground" />}
+      {src ? (
+        <img src={src} className="h-full w-full object-cover" draggable={false} />
+      ) : video ? (
+        <VideoFrame src={video} className="h-full w-full object-cover" />
+      ) : asset.kind === "video" ? (
+        <Film className="size-5 text-muted-foreground" />
+      ) : (
+        <ImageIcon className="size-5 text-muted-foreground" />
+      )}
+      {video && playing && <VideoFrame src={video} playing className="absolute inset-0 h-full w-full object-cover" />}
     </div>
   );
 }
