@@ -1,7 +1,7 @@
 /* Settings: church profile, displays, presentation behaviour, confidence, Bibles, workspace storage
  * and backups, shortcuts and about (spec "Navigation and first run"). */
 import * as React from "react";
-import { Archive, BookOpen, Building2, Download, FileInput, FolderOpen, Info, Keyboard, Mic, Monitor, Moon, Paintbrush, Presentation, RotateCcw, ScreenShare, Square, Sun, Trash2, Upload } from "lucide-react";
+import { Archive, BookOpen, Building2, Download, FileInput, FolderOpen, Info, Keyboard, Mic, Monitor, Moon, Paintbrush, PanelBottom, Presentation, RotateCcw, ScreenShare, Square, Sun, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +11,9 @@ import { api, confirmDialog, errorMessage, inTauri, pickFiles, pickSavePath } fr
 import { formatBytes, cn } from "@/lib/utils";
 import { BUNDLED_KJV_ID, installBundledKjv } from "@/lib/bundledBible";
 import { FX_OPTIONS } from "@/render/fx";
+import { ltMotionOf } from "@/render/defaults";
+import { LT_SPEEDS, LT_TEXT_EFFECTS } from "@/render/ltMotion";
+import { LtMotionPreview } from "./LtMotionPreview";
 import { useWorkspace } from "@/state/workspace";
 import { SECTIONS, useUI } from "@/state/ui";
 import { DEFAULT_SPEECH_MODEL, useSpeech } from "@/state/speech";
@@ -19,7 +22,7 @@ import { OutputsPanel } from "../OutputsDialog";
 import { SHORTCUTS } from "../keyboard";
 import { AssetPicker, AssetThumb, FontChoiceFields } from "../editors/shared";
 import { canZoomInterface, DEFAULT_INTERFACE, UI_FONTS, UI_HEADING_FONTS, UI_SCALES, useAppearance, type UiFontId, type UiHeadingFontId } from "@/state/appearance";
-import type { AppSettings, FontChoice } from "@/lib/types";
+import type { AppSettings, FontChoice, LowerThirdMotion } from "@/lib/types";
 import { DEFAULT_PARSER_ID, PARSERS, parserOptions, type ParserDef, type ParserOption } from "@/lib/parsers";
 import { Logo, Wordmark } from "../ControlApp";
 
@@ -28,6 +31,7 @@ const TABS = [
   { id: "appearance", label: "Appearance & fonts", icon: Paintbrush },
   { id: "displays", label: "Displays", icon: Monitor },
   { id: "presentation", label: "Presentation", icon: Presentation },
+  { id: "lowerthirds", label: "Lower thirds", icon: PanelBottom },
   { id: "confidence", label: "Stage display", icon: ScreenShare },
   { id: "bibles", label: "Bibles", icon: BookOpen },
   { id: "listening", label: "Listening", icon: Mic },
@@ -76,6 +80,7 @@ export function SettingsPage() {
             </Page>
           )}
           {tab === "presentation" && <PresentationSettings />}
+          {tab === "lowerthirds" && <LowerThirdSettings />}
           {tab === "confidence" && <ConfidenceSettings />}
           {tab === "bibles" && <BibleSettings />}
           {tab === "listening" && <ListeningSettings />}
@@ -390,6 +395,52 @@ function PresentationSettings() {
             </Label>
           ))}
         </div>
+      </Card>
+    </Page>
+  );
+}
+
+function LowerThirdSettings() {
+  const s = useWorkspace((x) => x.settings);
+  const update = useWorkspace((x) => x.updateSettings);
+  const m = ltMotionOf(s);
+  const set = (patch: Partial<LowerThirdMotion>) => void update({ lowerThirdMotion: { ...m, ...patch } });
+  return (
+    <Page title="Lower thirds" description="How every lower third comes on and goes off: overlays from the Lower thirds panel, and presentations shown as a lower third. Changes apply the next time a lower third is shown.">
+      <Card>
+        <LtMotionPreview motion={m} />
+      </Card>
+      <Card>
+        <Label className="gap-2">
+          <Switch checked={m.enabled} onCheckedChange={(v) => set({ enabled: v })} />
+          Animate lower thirds
+        </Label>
+        <p className="-mt-2 pl-11 text-xs text-muted-foreground">Off: lower thirds appear and disappear at once, and their text shows all at once.</p>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="Text effect" hint="How the text comes in. It clears word by word the same way; typewriter text deletes from the end.">
+            <SimpleSelect size="default" disabled={!m.enabled} value={m.text} onChange={(v) => set({ text: v })} options={LT_TEXT_EFFECTS} />
+          </Field>
+          <Field label="Text speed">
+            <SimpleSelect size="default" disabled={!m.enabled || m.text === "none"} value={String(m.speed)} onChange={(v) => set({ speed: Number(v) })} options={LT_SPEEDS} />
+          </Field>
+        </div>
+        <Label className="gap-2">
+          <Switch disabled={!m.enabled} checked={m.designMotion} onCheckedChange={(v) => set({ designMotion: v })} />
+          Use each design&apos;s own entrance and exit
+        </Label>
+        <p className="-mt-2 pl-11 text-xs text-muted-foreground">
+          Every bundled design builds on its own way (Slant Blue slides in along its slant, Citrus Pill stretches from the middle, Breaking Red slams in) and builds off in reverse. Your own
+          designs wipe their bars on and pop their badges. Off: each template&apos;s own Fade, Slide or Cut.
+        </p>
+      </Card>
+      <Card>
+        <Field label={m.clearAfterSec > 0 ? `Clear text after ${m.clearAfterSec} s` : "Clear text: never"} hint="Counted from when the text has finished coming in.">
+          <Slider min={0} max={120} step={5} value={[m.clearAfterSec]} onValueChange={([v]) => set({ clearAfterSec: v })} />
+        </Field>
+        <p className="-mt-2 text-xs text-muted-foreground">
+          The text clears word by word, then the lower third goes off. Taking a lower-third slide again brings it back. Overlays set to keep visible across items, or with their own auto-hide time,
+          are left alone. 0 keeps lower thirds up until you take them off.
+        </p>
       </Card>
     </Page>
   );

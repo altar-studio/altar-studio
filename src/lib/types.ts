@@ -357,6 +357,23 @@ export interface OverlayKey {
   spill: number; // 0..1 spill suppression (chroma)
 }
 
+/** How lower-third text comes in; it leaves word by word the same way (typewriter text deletes). */
+export type LtTextEffect = "none" | "type" | "fade" | "rise" | "fall" | "fly";
+
+/** How every lower third animates (Settings → Lower thirds). Sent with each overlay cue and
+ *  lower-third slide, so output windows follow it without re-reading settings. */
+export interface LowerThirdMotion {
+  /** Off: lower thirds cut in and out and their text appears at once. */
+  enabled: boolean;
+  text: LtTextEffect;
+  /** Speed factor for the text effect: 0.6 slow, 1 normal, 1.6 fast. */
+  speed: number;
+  /** Each design builds on and off its own way; off = the template's Cut/Fade/Slide. */
+  designMotion: boolean;
+  /** After this many seconds the text clears word by word and the lower third leaves; 0 = stays up. */
+  clearAfterSec: number;
+}
+
 export interface LowerThirdData {
   source: "native" | "imported";
   elements: LowerThirdElement[];
@@ -379,6 +396,8 @@ export interface OverlayCue {
   keepVisible?: boolean;
   nonce?: number;
   shownAt?: number;
+  /** Animation settings when the cue was sent; absent on cues sent before lower-third motion. */
+  motion?: LowerThirdMotion;
 }
 
 /* ---------------- Feeds ---------------- */
@@ -602,6 +621,9 @@ export interface RenderSlide {
   objects?: (SlideObject & { src?: string })[];
   /** Lower-third artwork drawn behind the text (presentations using a library lower third). */
   ltDesign?: { data: LowerThirdData; box: { x: number; y: number; w: number; h: number } };
+  /** Lower-third slide: how it animates on Live. Consecutive slides with the same key keep the
+   *  design on screen (only the text changes); a different key builds it on again. */
+  ltMotion?: { key: string; motion: LowerThirdMotion };
   media?: { src: string; kind: "video" | "audio" | "image"; loop: boolean; fit: "fill" | "fit"; key: string; volume?: number };
   breaker?: {
     logoSrc?: string;
@@ -679,6 +701,8 @@ export interface OutputInfo {
 
 export interface Frame {
   revision: number;
+  /** Counts every Go Live and slide jump (a re-take of the slide already on screen). */
+  take?: number;
   mode: OutputMode;
   clearText: boolean;
   hideOverlays: boolean;
@@ -698,6 +722,8 @@ export interface Frame {
 
 export interface LiveState {
   revision: number;
+  /** Counts every Go Live and slide jump (see Frame.take). */
+  take?: number;
   preview: LiveTarget | null;
   previewRevision: number;
   live: LiveTarget | null;
@@ -781,6 +807,8 @@ export interface AppSettings {
   scriptureRangeStaging?: boolean;
   /** Default visual transition when Live changes item. */
   itemTransition: FxSettings;
+  /** Animation of every lower third (overlays and lower-third slides). */
+  lowerThirdMotion?: LowerThirdMotion;
   shortcuts: Record<string, string>;
   hiddenSections: string[];
   /** Slide fonts per content type, over the theme's fonts. */

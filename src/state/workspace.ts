@@ -12,7 +12,7 @@ import type {
   ResourceKind,
   ThemeData,
 } from "@/lib/types";
-import { DEFAULT_SETTINGS } from "@/render/defaults";
+import { DEFAULT_SETTINGS, ltMotionOf } from "@/render/defaults";
 import { canvasFor, type LayoutContext } from "@/render/layout";
 
 type ResMap<T> = Record<string, Resource<T>>;
@@ -132,6 +132,7 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
       minFontSize: s.settings.minFontSize,
       breaker: (id) => (id && s.breakers[id] ? { title: s.breakers[id].title, data: s.breakers[id].data } : undefined),
       fonts: s.settings.fonts,
+      ltMotion: ltMotionOf(s.settings),
     };
     cachedLayout = { version: s.renderVersion, ctx };
     return ctx;

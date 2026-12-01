@@ -54,6 +54,7 @@ function persist() {
 
 const live: LiveState & { recent: string[] } = {
   revision: 0,
+  take: 0,
   preview: null,
   previewRevision: 0,
   live: null,
@@ -76,6 +77,7 @@ function frame() {
   const l = live.live;
   return {
     revision: live.revision,
+    take: live.take,
     mode: live.mode,
     clearText: live.clearText,
     hideOverlays: live.hideOverlays,
@@ -373,6 +375,7 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "live_go": {
       if (live.recent.includes(a.commandId)) return live.revision;
       live.recent.push(a.commandId);
+      live.take = (live.take ?? 0) + 1;
       live.transition = null;
       live.mode = "content";
       live.clearText = false;
@@ -416,6 +419,7 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "live_goto":
       if (!live.live || live.live.itemId !== a.itemId) throw "That slide belongs to a different item; use Go Live";
       live.live.index = a.index;
+      live.take = (live.take ?? 0) + 1;
       live.revision++;
       broadcast();
       return live.revision;

@@ -11,7 +11,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { api, assetUrl, errorMessage, pickFiles } from "@/lib/api";
 import type { LowerThirdData, OverlayCue, OverlayKey, Resource, ScriptureSnapshot } from "@/lib/types";
 import { cn, uid } from "@/lib/utils";
-import { defaultLowerThird, defaultOverlayKey } from "@/render/defaults";
+import { defaultLowerThird, defaultOverlayKey, ltMotionOf } from "@/render/defaults";
 import { guessKey, loadVideoFrame } from "@/render/keyer";
 import { LowerThirdLayer, ScaledCanvas } from "@/render/SlideRenderer";
 import { canvasFor } from "@/render/layout";
@@ -194,15 +194,20 @@ function CueControl({ template }: { template: Resource<LowerThirdData> }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveRef?.itemId, liveRef?.index]);
 
-  const cue = (d = data): OverlayCue => ({
-    id: template.id,
-    revision: template.revision,
-    title: template.title,
-    data: d,
-    itemId: live?.live?.itemId,
-    keepVisible,
-    nonce: onAir?.nonce,
-  });
+  const cue = (d = data): OverlayCue => {
+    const motion = ltMotionOf(useWorkspace.getState().settings);
+    return {
+      id: template.id,
+      revision: template.revision,
+      title: template.title,
+      data: d,
+      itemId: live?.live?.itemId,
+      keepVisible,
+      nonce: onAir?.nonce,
+      // Overlays kept visible across items, or with their own auto-hide, don't use the global clear time.
+      motion: { ...motion, clearAfterSec: keepVisible || autoHide > 0 ? 0 : motion.clearAfterSec },
+    };
+  };
 
   const show = async () => {
     try {

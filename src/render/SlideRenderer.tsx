@@ -1,8 +1,10 @@
 /* Shared slide/scene renderer used by thumbnails, Preview, Live and the audience window. */
 import * as React from "react";
 import { CameraOff, Film, Video } from "lucide-react";
-import type { FeedData, LowerThirdData, LowerThirdElement, OverlayCue, RenderSlide, RenderText, ResolvedBackground, TextStyle } from "@/lib/types";
+import type { FeedData, LowerThirdData, LowerThirdElement, LowerThirdMotion, LtTextEffect, OverlayCue, RenderSlide, RenderText, ResolvedBackground, SlideObject, TextStyle } from "@/lib/types";
 import { shapeStyles, textureCss } from "./ltShapes";
+import { AnimatedText, designMotion, ltTimings, LtTimelineContext, overlayTexts, useElementMotion, useLtTimeline, type LtTimeline, type TextAnimMode } from "./ltMotion";
+import { DEFAULT_LT_MOTION } from "./defaults";
 import { assetUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { acquireCamera, releaseCamera } from "./camera";
@@ -80,7 +82,23 @@ export function textCss(style: TextStyle, fontSize: number): React.CSSProperties
 
 const justify = { top: "flex-start", middle: "center", bottom: "flex-end" } as const;
 
-export function TextBlock({ text, showOverflow }: { text: RenderText; showOverflow?: boolean }) {
+/** How a lower-third text block animates right now; "hidden" once the lower third builds off. */
+export type TextAnim = { mode: TextAnimMode; effect: LtTextEffect; delay: number; speed: number } | "hidden";
+
+function textAnimOf(t: LtTimeline | null): TextAnim | undefined {
+  if (!t) return undefined;
+  if (t.phase === "out" || t.phase === "gone") return "hidden";
+  if (!t.motion.enabled) return undefined;
+  if (t.phase === "clear") return { mode: "out", effect: t.motion.text, delay: 0, speed: t.motion.speed };
+  return { mode: "in", effect: t.motion.text, delay: t.textDelay, speed: t.motion.speed };
+}
+
+export function TextBlock({ text, showOverflow, anim }: { text: RenderText; showOverflow?: boolean; anim?: TextAnim }) {
+  if (anim === "hidden") return null;
+  const verse = (i: number) => {
+    const vn = text.verseNumbers?.find((v) => v.line === i);
+    return vn ? <sup style={{ fontSize: "0.5em", opacity: 0.75, marginRight: "0.25em", fontWeight: 600 }}>{vn.n}</sup> : null;
+  };
   return (
     <div
       className="absolute flex flex-col"
@@ -94,17 +112,16 @@ export function TextBlock({ text, showOverflow }: { text: RenderText; showOverfl
       }}
     >
       <div style={textCss(text.style, text.fontSize)}>
-        {text.lines.map((l, i) => {
-          const vn = text.verseNumbers?.find((v) => v.line === i);
-          return (
+        {anim ? (
+          <AnimatedText lines={text.lines} effect={anim.effect} mode={anim.mode} delay={anim.delay} speed={anim.speed} nowrap prefix={verse} />
+        ) : (
+          text.lines.map((l, i) => (
             <div key={i} style={{ whiteSpace: "pre-wrap", minHeight: "1em" }}>
-              {vn && (
-                <sup style={{ fontSize: "0.5em", opacity: 0.75, marginRight: "0.25em", fontWeight: 600 }}>{vn.n}</sup>
-              )}
+              {verse(i)}
               {l}
             </div>
-          );
-        })}
+          ))
+        )}
       </div>
     </div>
   );
@@ -406,12 +423,49 @@ function BreakerLogo({ logo, mode, still }: { logo: NonNullable<RenderSlide["bre
 
 /* ---------------- Slide content (everything above the background) ---------------- */
 
+/** Pseudo design for the plain lower-third band (its rects are slide objects in % of the canvas). */
+function bandDesign(slide: RenderSlide): Pick<LowerThirdData, "elements"> {
+  const { w, h } = slide.canvas;
+  const elements: LowerThirdElement[] = (slide.objects ?? [])
+    .filter((o) => o.id.startsWith("lt-"))
+    .map((o) => ({ id: o.id, type: "rect", x: (o.x / 100) * w, y: (o.y / 100) * h, w: (o.w / 100) * w, h: (o.h / 100) * h }));
+  return { elements };
+}
+
+/** The lower-third timeline of a slide on Live: build on, text in, clear after the set time, build off. */
+function useSlideLtTimeline(slide: RenderSlide, mode: RenderMode, still: boolean, enter: boolean, leaving: boolean | undefined, onGone: (() => void) | undefined): LtTimeline | null {
+  const motion = slide.ltMotion?.motion ?? DEFAULT_LT_MOTION;
+  const active = !!slide.ltMotion && (mode === "live" || mode === "audience") && !still;
+  const built = active && motion.enabled && motion.designMotion;
+  // Frames arrive as fresh objects: key the build by content so it is not replayed on every update.
+  const designKey = built ? JSON.stringify(slide.ltDesign ? [slide.ltDesign.data.elements, slide.ltDesign.data.pack?.id] : bandDesign(slide).elements) : "";
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const design = React.useMemo(() => (built ? designMotion(slide.ltDesign?.data ?? bandDesign(slide)) : undefined), [designKey]);
+  const texts = [slide.heading?.lines.join(" "), slide.text?.lines.join(" "), slide.footer?.text].filter((t): t is string => !!t?.trim());
+  const enterNow = active && enter && motion.enabled;
+  const anim = slide.ltDesign?.data.animation;
+  const wholeOut = slide.ltDesign ? (anim && anim.out !== "cut" ? anim.durationMs : 0) : 300;
+  const t = ltTimings(texts, motion, design, enterNow, wholeOut);
+  const clearAt = active && motion.clearAfterSec > 0 ? t.revealMs + motion.clearAfterSec * 1000 : 0;
+  const phase = useLtTimeline({ active, run: 0, leaving, clearAt, textOutMs: t.textOutMs, outMs: t.outMs, onGone });
+  const motionKey = JSON.stringify(motion);
+  return React.useMemo(
+    () => (active ? { phase, enter: enterNow, motion, textDelay: t.textDelay, design, run: 0 } : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [active, phase, enterNow, motionKey, t.textDelay, design],
+  );
+}
+
 export function SlideContent({
   slide,
   mode,
   clearText,
   showOverflow,
   still,
+  lt,
+  ltEnter = true,
+  ltLeaving,
+  onLtGone,
 }: {
   slide: RenderSlide;
   mode: RenderMode;
@@ -419,11 +473,25 @@ export function SlideContent({
   showOverflow?: boolean;
   /** Show video logos as their poster frame (a scene being animated away). */
   still?: boolean;
+  /** "skip" leaves the lower third out (it builds off on its own); "only" draws just the lower third. */
+  lt?: "skip" | "only";
+  /** Build the lower third on; false when the slide before had the same one on screen. */
+  ltEnter?: boolean;
+  /** Clear the text and build the lower third off now. */
+  ltLeaving?: boolean;
+  onLtGone?: () => void;
 }) {
+  const timeline = useSlideLtTimeline(slide, mode, !!still, ltEnter, ltLeaving, onLtGone);
+  // Heading, text and reference of a lower-third slide belong to the lower third.
+  const isLt = !!slide.ltMotion;
+  const showLt = lt !== "skip" && timeline?.phase !== "gone";
+  const showRest = lt !== "only";
+  const showText = isLt ? showLt : showRest;
+  const textAnim = textAnimOf(timeline);
   return (
-    <>
-      {slide.layout === "split" && slide.split?.companion && <CompanionPane split={slide.split} companion={slide.split.companion} mode={mode} clearText={clearText} />}
-      {slide.layout === "split" && slide.split && !slide.split.companion && (
+    <LtTimelineContext.Provider value={timeline}>
+      {showRest && slide.layout === "split" && slide.split?.companion && <CompanionPane split={slide.split} companion={slide.split.companion} mode={mode} clearText={clearText} />}
+      {showRest && slide.layout === "split" && slide.split && !slide.split.companion && (
         <>
           <div
             className="absolute top-0 bottom-0 overflow-hidden"
@@ -436,36 +504,16 @@ export function SlideContent({
           </div>
         </>
       )}
-      {slide.ltDesign && (
+      {showLt && slide.ltDesign && (
         <div className="absolute" style={{ left: slide.ltDesign.box.x, top: slide.ltDesign.box.y, width: slide.ltDesign.box.w, height: slide.ltDesign.box.h }}>
           <LowerThirdLayer cue={{ id: "slide-lt", data: slide.ltDesign.data }} mode="thumb" canvas={{ w: slide.ltDesign.box.w, h: slide.ltDesign.box.h }} clearText={clearText} />
         </div>
       )}
-      {slide.objects?.map((o) => (
-        <div
-          key={o.id}
-          className="absolute overflow-hidden"
-          style={{
-            left: `${o.x}%`,
-            top: `${o.y}%`,
-            width: `${o.w}%`,
-            height: `${o.h}%`,
-            background: o.type === "rect" ? o.fill : undefined,
-            opacity: o.opacity ?? 1,
-            borderRadius: o.radius,
-          }}
-        >
-          {o.type === "image" && o.src && (
-            <img src={o.src} draggable={false} className="h-full w-full" style={{ objectFit: o.fit === "fit" ? "contain" : "cover" }} />
-          )}
-          {o.type === "text" && !clearText && o.style && (
-            <div className="h-full w-full" style={{ ...textCss({ ...(o.style as TextStyle), shadow: o.style.shadow ?? { enabled: false, color: "", blur: 0, x: 0, y: 0 }, outline: o.style.outline ?? { enabled: false, color: "", width: 0 } }, o.style.fontSize ?? 40), whiteSpace: "pre-wrap" }}>
-              {o.text}
-            </div>
-          )}
-        </div>
-      ))}
-      {slide.breaker && (
+      {slide.objects?.map((o) => {
+        const band = isLt && o.id.startsWith("lt-");
+        return (band ? showLt : showRest) && <SlideObjectView key={o.id} o={o} clearText={clearText} timeline={band ? timeline : null} />;
+      })}
+      {showRest && slide.breaker && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-8">
           {slide.breaker.logoSrc && <BreakerLogo logo={slide.breaker} mode={mode} still={still} />}
           {!clearText && slide.breaker.title && (
@@ -480,10 +528,10 @@ export function SlideContent({
           )}
         </div>
       )}
-      {slide.marquee && <Marquee marquee={slide.marquee} animate={mode !== "thumb" && !still} hideText={clearText} />}
-      {!clearText && slide.heading && <TextBlock text={slide.heading} showOverflow={showOverflow} />}
-      {!clearText && slide.text && <TextBlock text={slide.text} showOverflow={showOverflow} />}
-      {!clearText && slide.footer && (
+      {showRest && slide.marquee && <Marquee marquee={slide.marquee} animate={mode !== "thumb" && !still} hideText={clearText} />}
+      {showText && !clearText && slide.heading && <TextBlock text={slide.heading} showOverflow={showOverflow} anim={textAnim} />}
+      {showText && !clearText && slide.text && <TextBlock text={slide.text} showOverflow={showOverflow} anim={textAnim} />}
+      {showText && !clearText && slide.footer && textAnim !== "hidden" && (
         <div
           className="absolute flex items-end"
           style={{
@@ -504,10 +552,39 @@ export function SlideContent({
             overflow: "hidden",
           }}
         >
-          {slide.footer.text}
+          {textAnim ? <AnimatedText text={slide.footer.text} effect={textAnim.effect} mode={textAnim.mode} delay={textAnim.delay} speed={textAnim.speed} nowrap /> : slide.footer.text}
         </div>
       )}
-    </>
+    </LtTimelineContext.Provider>
+  );
+}
+
+/** A shape, image or text box placed on a slide. The plain lower-third band's rects build on and
+ *  off with its lower third. */
+function SlideObjectView({ o, clearText, timeline }: { o: SlideObject & { src?: string }; clearText?: boolean; timeline: LtTimeline | null }) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  useElementMotion(ref, o.id, timeline, true);
+  return (
+    <div
+      ref={ref}
+      className="absolute overflow-hidden"
+      style={{
+        left: `${o.x}%`,
+        top: `${o.y}%`,
+        width: `${o.w}%`,
+        height: `${o.h}%`,
+        background: o.type === "rect" ? o.fill : undefined,
+        opacity: o.opacity ?? 1,
+        borderRadius: o.radius,
+      }}
+    >
+      {o.type === "image" && o.src && <img src={o.src} draggable={false} className="h-full w-full" style={{ objectFit: o.fit === "fit" ? "contain" : "cover" }} />}
+      {o.type === "text" && !clearText && o.style && (
+        <div className="h-full w-full" style={{ ...textCss({ ...(o.style as TextStyle), shadow: o.style.shadow ?? { enabled: false, color: "", blur: 0, x: 0, y: 0 }, outline: o.style.outline ?? { enabled: false, color: "", width: 0 } }, o.style.fontSize ?? 40), whiteSpace: "pre-wrap" }}>
+          {o.text}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -665,19 +742,34 @@ const LT_TEXT_BASE: TextStyle = {
   outline: { enabled: false, color: "", width: 0 },
 };
 
+const isClockText = (el: LowerThirdElement, data: LowerThirdData) =>
+  [...(el.text ?? "").matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].some((m) => data.fields.find((f) => f.key === m[1])?.binding === "clock.time");
+
 /** One native lower-third element on the 1920×1080 overlay canvas. */
-export function LowerThirdElementView({ el, data }: { el: LowerThirdElement; data: LowerThirdData }) {
+export function LowerThirdElementView({ el, data, timeline = null }: { el: LowerThirdElement; data: LowerThirdData; timeline?: LtTimeline | null }) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  useElementMotion(ref, el.id, timeline);
   const { outer, inner } = shapeStyles(el);
   const image = el.type === "image" ? (el.field ? data.fields.find((f) => f.key === el.field)?.value || el.assetHash : el.assetHash) : undefined;
   // An image slot with nothing chosen draws nothing (not even its backing fill).
   if (el.type === "image" && !image) return null;
+  const content = el.type === "text" ? resolveFieldText(el.text ?? "", data) : "";
+  let text: React.ReactNode = content;
+  if (timeline && el.type === "text" && timeline.motion.enabled) {
+    const { phase, motion } = timeline;
+    if (phase === "out" || phase === "gone") text = null;
+    else if (phase === "clear") text = <AnimatedText key="out" text={content} effect={motion.text} mode="out" speed={motion.speed} />;
+    else if (timeline.enter || !isClockText(el, data))
+      // New text (an updated field) comes in again; a clock just ticks.
+      text = <AnimatedText key={isClockText(el, data) ? `clock${timeline.run}` : `${timeline.run}:${content}`} text={content} effect={motion.text} mode="in" delay={timeline.textDelay} speed={motion.speed} />;
+  }
   return (
-    <div className="absolute" style={outer as React.CSSProperties}>
+    <div ref={ref} className="absolute" style={outer as React.CSSProperties}>
       <div className="absolute inset-0 overflow-hidden" style={inner as React.CSSProperties}>
         {el.texture && el.type !== "text" && <div className="absolute inset-0" style={{ background: textureCss(el.texture, el.w, el.h) }} />}
         {el.type === "text" && el.style && (
           <div className="flex h-full w-full flex-col" style={{ justifyContent: justify[el.style.valign ?? "top"] }}>
-            <div style={{ ...textCss({ ...LT_TEXT_BASE, ...el.style } as TextStyle, el.style.fontSize ?? 40), whiteSpace: "pre-wrap" }}>{resolveFieldText(el.text ?? "", data)}</div>
+            <div style={{ ...textCss({ ...LT_TEXT_BASE, ...el.style } as TextStyle, el.style.fontSize ?? 40), whiteSpace: "pre-wrap" }}>{text}</div>
           </div>
         )}
         {image && <AssetImg hash={image} className="relative h-full w-full" style={{ objectFit: el.fit ?? "contain" }} />}
@@ -686,30 +778,71 @@ export function LowerThirdElementView({ el, data }: { el: LowerThirdElement; dat
   );
 }
 
+/**
+ * A lower third over the scene: an overlay cue, or the artwork of a lower-third slide (which takes
+ * its timeline from the slide). On Live and the outputs a cue sent with `motion` builds on with its
+ * design's own animation and its text effect, and builds off when `leaving`; otherwise (thumbnails,
+ * older cues, design motion off) the whole layer uses the template's Cut/Fade/Slide.
+ */
 export function LowerThirdLayer({
   cue,
   mode,
   canvas,
   clearText,
   visible = true,
+  leaving,
+  onGone,
+  clearAfterMs = 0,
 }: {
-  cue: { id: string; data: LowerThirdData; nonce?: number };
+  cue: { id: string; data: LowerThirdData; nonce?: number; motion?: LowerThirdMotion };
   mode: RenderMode;
   canvas: { w: number; h: number };
   clearText?: boolean;
   visible?: boolean;
+  /** Taken off air: clear the text and build off, then call `onGone`. */
+  leaving?: boolean;
+  onGone?: () => void;
+  /** Clear and build off this long after building on (the Settings preview). Live overlays are
+   *  cleared by the control window taking them off air instead. */
+  clearAfterMs?: number;
 }) {
   const anim = cue.data.animation;
-  const [phase, setPhase] = React.useState<"in" | "shown" | "out">(mode === "thumb" ? "shown" : "in");
+  const slide = React.useContext(LtTimelineContext);
+  const motion = cue.motion ?? DEFAULT_LT_MOTION;
+  const own = !slide && !!cue.motion && (mode === "live" || mode === "audience");
+  const built = own && motion.enabled && motion.designMotion && cue.data.source !== "imported";
+  // Frames arrive as fresh objects: key the build by content so updates don't replay it.
+  const designKey = built ? JSON.stringify([cue.data.elements, cue.data.pack?.id]) : "";
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const design = React.useMemo(() => (built ? designMotion(cue.data) : undefined), [designKey]);
+  const enter = own && motion.enabled;
+  const wholeOut = !motion.enabled || anim.out === "cut" ? 0 : anim.durationMs;
+  const t = ltTimings(own ? overlayTexts(cue.data) : [], motion, design, enter, wholeOut);
+  const run = cue.nonce ?? 0;
+  const phase = useLtTimeline({ active: own, run, leaving, clearAt: own && clearAfterMs > 0 ? t.revealMs + clearAfterMs : 0, textOutMs: t.textOutMs, outMs: t.outMs, onGone });
+  const motionKey = JSON.stringify(motion);
+  const ownTimeline = React.useMemo<LtTimeline | null>(
+    () => (own ? { phase, enter, motion, textDelay: t.textDelay, design, run } : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [own, phase, enter, motionKey, t.textDelay, design, run],
+  );
+  const timeline = slide ?? ownTimeline;
+
+  // The whole layer animates (template Cut/Fade/Slide) unless its elements build one by one.
+  const whole = timeline ? !timeline.design && timeline.motion.enabled : mode !== "thumb";
+  const wholeEnter = timeline ? timeline.enter : true;
+  const [shown, setShown] = React.useState(!whole || !wholeEnter);
   React.useEffect(() => {
-    if (mode === "thumb") return;
-    setPhase("in");
-    const t = requestAnimationFrame(() => requestAnimationFrame(() => setPhase("shown")));
+    if (!whole || !wholeEnter) {
+      setShown(true);
+      return;
+    }
+    setShown(false);
+    const t = requestAnimationFrame(() => requestAnimationFrame(() => setShown(true)));
     return () => cancelAnimationFrame(t);
-  }, [cue.nonce, mode]);
-  React.useEffect(() => {
-    if (!visible) setPhase("out");
-  }, [visible]);
+  }, [cue.nonce, mode, whole, wholeEnter, timeline?.run]);
+  const off = timeline ? timeline.phase === "out" || timeline.phase === "gone" : !visible;
+
   // Fields bound to the clock show the current time wherever the overlay is drawn.
   const hasClock = cue.data.fields.some((f) => f.binding === "clock.time");
   const clock = useClockText(hasClock);
@@ -717,12 +850,14 @@ export function LowerThirdLayer({
     () => (hasClock ? { ...cue.data, fields: cue.data.fields.map((f) => (f.binding === "clock.time" ? { ...f, value: clock } : f)) } : cue.data),
     [cue.data, hasClock, clock],
   );
+  if (timeline?.phase === "gone") return null;
   const dur = anim.durationMs;
-  const kind = phase === "out" ? anim.out : anim.in;
-  const hidden = phase !== "shown";
-  const style: React.CSSProperties =
-    kind === "cut" || mode === "thumb"
-      ? { opacity: hidden && phase === "out" ? 0 : 1 }
+  const kind = off ? anim.out : anim.in;
+  const hidden = !shown || off;
+  const style: React.CSSProperties = !whole
+    ? {}
+    : kind === "cut"
+      ? { opacity: off ? 0 : 1 }
       : kind === "fade"
         ? { opacity: hidden ? 0 : 1, transition: `opacity ${dur}ms ease` }
         : {
@@ -738,7 +873,7 @@ export function LowerThirdLayer({
           // Remounting on a new cue nonce restarts the animation on Show/Retrigger.
           <ImportedOverlay key={cue.nonce ?? 0} imp={d.imported} mode={mode} />
         )}
-        {d.elements.map((el) => (el.type === "text" && clearText ? null : <LowerThirdElementView key={el.id} el={el} data={d} />))}
+        {d.elements.map((el) => (el.type === "text" && clearText ? null : <LowerThirdElementView key={el.id} el={el} data={d} timeline={timeline} />))}
       </div>
     </div>
   );
@@ -798,11 +933,27 @@ export function AssetImg({ hash, className, style }: { hash?: string; className?
   return <img src={src} className={className} style={style} draggable={false} />;
 }
 
+/** The overlay cues on air. A cue taken off air stays drawn while it clears its text and builds off. */
 export function OverlayStack({ cues, mode, canvas, clearText }: { cues: OverlayCue[]; mode: RenderMode; canvas: { w: number; h: number }; clearText?: boolean }) {
+  const animates = mode === "live" || mode === "audience";
+  const leaving = React.useRef(new Map<string, OverlayCue>());
+  const last = React.useRef<OverlayCue[]>([]);
+  const [, redraw] = React.useReducer((n: number) => n + 1, 0);
+  // Worked out while rendering, so a removed cue keeps its place (and its state) without a gap.
+  if (last.current !== cues) {
+    for (const c of last.current) if (animates && c.motion && !cues.some((x) => x.id === c.id)) leaving.current.set(c.id, c);
+    for (const c of cues) leaving.current.delete(c.id);
+    last.current = cues;
+  }
+  const drop = (id: string) => {
+    if (leaving.current.delete(id)) redraw();
+  };
+  // One list, so a cue moving from on air to leaving keeps its component.
+  const all = [...cues.map((c) => ({ c, off: false })), ...[...leaving.current.values()].map((c) => ({ c, off: true }))];
   return (
     <>
-      {cues.map((c) => (
-        <LowerThirdLayer key={c.id} cue={c} mode={mode} canvas={canvas} clearText={clearText} />
+      {all.map(({ c, off }) => (
+        <LowerThirdLayer key={c.id} cue={c} mode={mode} canvas={canvas} clearText={clearText} leaving={off} onGone={off ? () => drop(c.id) : undefined} />
       ))}
     </>
   );
