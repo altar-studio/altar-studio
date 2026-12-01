@@ -74,6 +74,16 @@ async function replaceSameName(imported: Asset[], before: Asset[]): Promise<numb
   return swap.size;
 }
 
+const thumbTried = new Set<string>();
+
+/** Makes the missing poster of a video once per session (videos that came in a service package or
+ *  from an older version). Until it exists, thumbnails show the video's own frame. */
+export function ensureVideoThumb(a: Asset | undefined) {
+  if (!a || a.kind !== "video" || a.archived || a.meta?.thumb || a.meta?.error || thumbTried.has(a.hash)) return;
+  thumbTried.add(a.hash);
+  void probeAndThumb(a);
+}
+
 /** Reads an asset's size and duration and makes its thumbnail. A video's thumbnail is its frame at
  *  `posterAt` seconds, or a third of the way in (at most 1 s) by default. */
 export async function probeAndThumb(a: Asset, opts: { posterAt?: number } = {}): Promise<void> {

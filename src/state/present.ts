@@ -9,7 +9,6 @@ import { uid } from "@/lib/utils";
 import { breakerSlide, buildItemSlides, isRenderable } from "@/render/layout";
 import { useScriptureHistory } from "./scriptureHistory";
 import { useService } from "./service";
-import { useUI } from "./ui";
 import { useWorkspace } from "./workspace";
 
 export interface StagedEntry {
@@ -381,9 +380,7 @@ export const usePresent = create<PresentStore>((set, get) => ({
         const passage = scriptureById.get(t.itemId);
         if (passage) void useScriptureHistory.getState().record(passage);
       }
-      // A verse range that goes Live opens the staging view, so the operator can step through it.
-      if (t.kind === "scripture" && t.slides.length > 1 && useWorkspace.getState().settings.scriptureRangeStaging !== false && !useUI.getState().liveDetailsOpen)
-        useUI.getState().openLiveDetails();
+      // A verse range that goes Live is listed beside Main View (LiveScriptureRail); staging stays as it is.
       // Keep Preview in step with what was committed.
       void api.livePreview(pinned).catch(() => {});
       get().flash(transition ? `Live after ${transition.durationMs} ms transition` : "Live", "live");
@@ -615,3 +612,7 @@ export type { ScheduleNode };
 export { enterDownAt };
 
 if (import.meta.env.DEV) (window as unknown as { __present: typeof usePresent }).__present = usePresent;
+
+// Development only: a hot update would swap in an empty copy of this store while event listeners
+// and timers keep updating the old one (Live and Preview go blank), so reload the window instead.
+if (import.meta.hot) import.meta.hot.accept(() => location.reload());

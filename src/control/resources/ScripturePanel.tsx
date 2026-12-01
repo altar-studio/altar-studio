@@ -13,7 +13,7 @@ import { scriptureItem } from "@/lib/items";
 import type { BiblePack, ScheduleItem, ScriptureSnapshot, VerseRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { installBundledKjv } from "@/lib/bundledBible";
-import { usePresent } from "@/state/present";
+import { targetForItem, usePresent } from "@/state/present";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
 import { loadPassage, passageItem, startScriptureDrag } from "@/lib/scriptureRefs";
@@ -127,10 +127,7 @@ export function ScripturePanel() {
         {mode === "browse" ? (
           <ChapterBrowser pack={pack} text={text} onPick={(ref) => setText(ref)} />
         ) : (
-          <KeywordSearch pack={pack} onPick={(ref) => {
-            setText(ref);
-            setMode("browse");
-          }} />
+          <KeywordSearch pack={pack} onPick={(ref) => setText(ref)} onBrowse={() => setMode("browse")} />
         )}
       </div>
     </div>
@@ -540,7 +537,7 @@ function ChapterBrowser({ pack, text, onPick }: { pack: BiblePack | null; text: 
           <span className="font-semibold">
             {structBook.name} {chapter}
           </span>
-          <span className="text-muted-foreground">Click a verse · Shift+click for a range · Ctrl+click to add verses · drag to the schedule</span>
+          <span className="text-muted-foreground">Click a verse · double-click to send it Live · Shift+click for a range · Ctrl+click to add verses · drag to the schedule</span>
         </div>
         {verses.map((v) => {
           const active = !!sel && inRanges(v.verse, sel);
@@ -572,6 +569,9 @@ function ChapterBrowser({ pack, text, onPick }: { pack: BiblePack | null; text: 
                   onPick(formatReference(structBook.name, chapter, v.verse, v.verse));
                 }
               }}
+              onDoubleClick={(e) => {
+                if (!e.ctrlKey && !e.metaKey && !e.shiftKey) void sendVerseLive(pack, structBook.id, chapter, v.verse);
+              }}
               className={cn("flex gap-2 rounded-md px-2 py-1 text-left text-[12.5px] leading-snug", active ? "bg-primary/18" : "hover:bg-panel-raised")}
             >
               <span className="w-6 shrink-0 text-right font-mono text-[10.5px] text-muted-foreground">{v.verse}</span>
@@ -586,7 +586,12 @@ function ChapterBrowser({ pack, text, onPick }: { pack: BiblePack | null; text: 
 
 /* ---------------- Keyword search (FR08) ---------------- */
 
-function KeywordSearch({ pack, onPick }: { pack: BiblePack | null; onPick: (ref: string) => void }) {
+/** How long a click on a search result waits for a second click (Live) before opening its chapter. */
+const DOUBLE_CLICK_MS = 400;
+
+function KeywordSearch({ pack, onPick, onBrowse }: { pack: BiblePack | null; onPick: (ref: string) => void; onBrowse: () => void }) {
+  const browseTimer = React.useRef<number | undefined>(undefined);
+  React.useEffect(() => () => window.clearTimeout(browseTimer.current), []);
   const q = useScriptureMemory((s) => s.query);
   const setQ = (v: string) => remember({ query: v });
   const dq = useDebounced(q, 200);
@@ -612,7 +617,18 @@ function KeywordSearch({ pack, onPick }: { pack: BiblePack | null; onPick: (ref:
             {results.map((r) => (
               <button
                 key={`${r.book}${r.chapter}:${r.verse}`}
-                onClick={() => onPick(formatReference(name(r.book), r.chapter, r.verse, r.verse))}
+                onClick={(e) => {
+                  window.clearTimeout(browseTimer.current);
+                  if (e.detail > 1) return; // the second click of a double-click (sent Live below)
+                  onPick(formatReference(name(r.book), r.chapter, r.verse, r.verse));
+                  // Open the verse in its chapter once it is clear this was not a double-click.
+                  browseTimer.current = window.setTimeout(onBrowse, DOUBLE_CLICK_MS);
+                }}
+                onDoubleClick={() => {
+                  window.clearTimeout(browseTimer.current);
+                  if (pack) void sendVerseLive(pack, r.book, r.chapter, r.verse);
+                }}
+                title="Click to stage · double-click to send Live"
                 className="flex flex-col gap-0.5 rounded-md px-2 py-1.5 text-left hover:bg-panel-raised"
               >
                 <Badge variant="secondary" className="normal-case">
@@ -626,6 +642,20 @@ function KeywordSearch({ pack, onPick }: { pack: BiblePack | null; onPick: (ref:
       </ScrollArea>
     </div>
   );
+}
+
+/** Double-click on a verse in a list: send it Live in one step, with the camera layout of the
+ *  scripture staged in Main View (the first click has already staged this verse there). */
+async function sendVerseLive(pack: BiblePack, book: string, chapter: number, verse: number) {
+  try {
+    const snap = await loadPassage(pack, { translation: pack.id, book, chapter, start: verse, end: verse });
+    const cur = usePresent.getState().staged;
+    const layout = cur?.source === "scripture" ? cur.entries[0]?.item.layout : undefined;
+    const t = targetForItem({ ...passageItem(snap), layout });
+    if (t) await usePresent.getState().goLive(t);
+  } catch (e) {
+    usePresent.getState().flash(errorMessage(e), "error");
+  }
 }
 
 function highlight(text: string, q: string) {

@@ -254,6 +254,8 @@ export function BackgroundLayer({
     if (mode === "thumb") {
       content = bg.poster ? (
         <img src={bg.poster} className="absolute inset-0 h-full w-full" style={{ objectFit, objectPosition }} />
+      ) : bg.src ? (
+        <VideoFrame src={bg.src} className="absolute inset-0 h-full w-full" style={{ objectFit, objectPosition }} />
       ) : (
         <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-[#1d2033] to-[#0c0d14] text-white/30">
           <Film style={{ width: 160, height: 160 }} strokeWidth={1} />
@@ -284,6 +286,31 @@ export function BackgroundLayer({
 }
 
 /* ---------------- Foreground media ---------------- */
+
+/**
+ * A video shown by its own pictures: a still frame a little way in (thumbnails of videos that have no
+ * poster image yet), or, with `playing`, a muted loop (hover previews). Never audible.
+ */
+export function VideoFrame({ src, playing, className, style }: { src: string; playing?: boolean; className?: string; style?: React.CSSProperties }) {
+  if (playing) return <video key="loop" src={src} autoPlay muted loop playsInline draggable={false} className={className} style={style} />;
+  return (
+    <video
+      key="still"
+      src={src}
+      muted
+      playsInline
+      preload="metadata"
+      draggable={false}
+      // Seeking past the (often black) first frame also makes every engine decode and show it.
+      onLoadedMetadata={(e) => {
+        const v = e.currentTarget;
+        v.currentTime = Math.min(1, (Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 3) / 3);
+      }}
+      className={className}
+      style={style}
+    />
+  );
+}
 
 function ForegroundVideo({
   media,
@@ -354,6 +381,8 @@ function BreakerLogo({ logo, mode, still }: { logo: NonNullable<RenderSlide["bre
   if (mode === "thumb" || still)
     return logo.logoPoster ? (
       <img src={logo.logoPoster} draggable={false} style={size} />
+    ) : mode === "thumb" ? (
+      <VideoFrame src={logo.logoSrc} style={size} />
     ) : (
       <div className="flex items-center justify-center bg-white/5 text-white/30" style={size}>
         <Film style={{ width: 120, height: 120 }} strokeWidth={1} />
@@ -594,9 +623,12 @@ export function SlideView({
     <ScaledCanvas canvas={slide.canvas} className={className}>
       <BackgroundLayer bg={slide.background} mode={mode} />
       {slide.media && mode !== "thumb" && <ForegroundVideo media={slide.media} mode={mode} playing restartNonce={0} muted volume={1} />}
-      {slide.media && mode === "thumb" && slide.background.poster && (
-        <img src={slide.background.poster} className="absolute inset-0 h-full w-full object-cover" />
-      )}
+      {slide.media?.kind === "video" && mode === "thumb" &&
+        (slide.background.poster ? (
+          <img src={slide.background.poster} className="absolute inset-0 h-full w-full object-cover" />
+        ) : (
+          <VideoFrame src={slide.media.src} className="absolute inset-0 h-full w-full object-cover" />
+        ))}
       <SlideContent slide={slide} mode={mode} clearText={clearText} showOverflow={showOverflow} />
     </ScaledCanvas>
   );
