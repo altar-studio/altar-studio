@@ -17,7 +17,7 @@ import { defaultMarquee } from "@/render/defaults";
 import { SlideView } from "@/render/SlideRenderer";
 import { useWorkspace } from "@/state/workspace";
 import { notifyLibraryChanged } from "../resources/SongsPanel";
-import { AssetPicker, BackgroundPicker, ColorInput, EditorShell, FONT_WEIGHTS, FontChoiceFields, Section, fontOptions, useDraft } from "./shared";
+import { AssetPicker, BackgroundPicker, ColorInput, EditorShell, FONT_WEIGHTS, FontChoiceFields, Section, Segmented, fontOptions, useDraft } from "./shared";
 import { ThemeSelect } from "./SongEditor";
 import { PresentationLayoutSection, REGION_PRESETS, RegionFields } from "./PresentationLayoutControls";
 
@@ -252,7 +252,7 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
             {marquee && slides[0] && (
               <div className="flex w-full max-w-[960px] flex-col gap-2">
                 <SlideView slide={slides[0]} mode="preview" className="aspect-video w-full rounded-md" />
-                <p className="text-center text-[11px] text-muted-foreground">Every announcement scrolls in one band, one after another. Add or edit them on the left.</p>
+                <p className="text-center text-[11px] text-muted-foreground">Every announcement scrolls in one band, one after another, over whatever is on Live. Add or edit them on the left.</p>
               </div>
             )}
             {!marquee && slides[activeIndex] && (
@@ -267,9 +267,11 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
               <Input value={draft.title} onChange={(e) => set((x) => ({ ...x, title: e.target.value }), { merge: true })} autoFocus={!id} />
             </Field>
             <ThemeSelect value={d.themeId} onChange={(v) => setData({ themeId: v })} kind="presentation" />
-            <Field label="Background (all slides)" hint="Overrides the theme. Slides can still set their own.">
-              <BackgroundPicker value={d.background} onChange={(b) => setData({ background: b })} allowNone allowCamera />
-            </Field>
+            {!marquee && (
+              <Field label="Background (all slides)" hint="Overrides the theme. Slides can still set their own.">
+                <BackgroundPicker value={d.background} onChange={(b) => setData({ background: b })} allowNone allowCamera />
+              </Field>
+            )}
           </Section>
           {announcement && (
             <Section title="Format">
@@ -306,13 +308,11 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
                     <Slider min={40} max={600} step={10} value={[mq.speed]} onValueChange={([v]) => setMq({ speed: v })} />
                   </Field>
                   <Field label="Position">
-                    <SimpleSelect<MarqueeSettings["position"]>
-                      size="sm"
+                    <Segmented<MarqueeSettings["position"]>
                       value={mq.position}
                       onChange={(v) => setMq({ position: v }, false)}
                       options={[
                         { value: "bottom", label: "Bottom" },
-                        { value: "middle", label: "Middle" },
                         { value: "top", label: "Top" },
                       ]}
                     />
@@ -334,7 +334,7 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
                   <Field label={`Band opacity ${Math.round(mq.opacity * 100)}%`}>
                     <Slider min={0} max={100} step={5} value={[Math.round(mq.opacity * 100)]} onValueChange={([v]) => setMq({ opacity: v / 100 })} />
                   </Field>
-                  <p className="text-[11px] text-muted-foreground">The background above (or the theme’s) fills the rest of the screen. Choose a camera background to run the marquee over the live camera.</p>
+                  <p className="text-[11px] text-muted-foreground">On Live the marquee is an overlay, like a lower third: it runs over whatever is on screen (a camera, a song, a slide) and keeps running across items until you hide it from the Overlays list under Live.</p>
                 </>
               )}
             </Section>

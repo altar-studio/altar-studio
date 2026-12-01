@@ -368,6 +368,27 @@ export const usePresent = create<PresentStore>((set, get) => ({
       get().flash(`Not ready: ${slide.notReadyReason ?? "content is not ready"}`, "error");
       return false;
     }
+    // An announcement marquee is an overlay, like a lower third: it runs over whatever is on Live
+    // (and keeps running across items) until it is hidden. Taking it again restarts it.
+    if (slide.marquee) {
+      const id = `marquee:${t.itemId}`;
+      try {
+        await api.liveOverlay("show", {
+          id,
+          revision: t.sourceRevision,
+          title: t.title,
+          marquee: { ...slide.marquee, canvas: slide.canvas },
+          itemId: t.itemId,
+          keepVisible: true,
+          nonce: get().live?.overlays.find((o) => o.id === id)?.nonce,
+        });
+        get().flash("Marquee on air", "live");
+        return true;
+      } catch (e) {
+        get().flash(errorMessage(e), "error");
+        return false;
+      }
+    }
     // Every slide carries the effect used when Live arrives at this item (FX01).
     const fx = resolveFx(t);
     const pinned: LiveTarget = { ...t, slides: t.slides.map((s) => ({ ...s, fx })) };

@@ -115,8 +115,13 @@ export function defaultTheme(kind: "song" | "scripture" | "presentation" | "anno
 }
 
 export function defaultMarquee(p: Partial<MarqueeSettings> = {}): MarqueeSettings {
-  return { direction: "rtl", speed: 160, position: "bottom", height: 11, fontSize: 56, color: "#ffffff", fill: "#10131f", opacity: 0.85, ...p };
+  const m: MarqueeSettings = { direction: "rtl", speed: 160, position: "bottom", height: 11, fontSize: 56, color: "#ffffff", fill: "#10131f", opacity: 0.85, ...p };
+  // Top or bottom of the screen only; marquees saved in the middle move to the bottom.
+  return { ...m, position: m.position === "top" ? "top" : "bottom" };
 }
+
+/** Neutral backdrop that overlays (lower thirds, the marquee) are previewed on. */
+export const OVERLAY_PREVIEW_BG = "linear-gradient(135deg,#2b3050,#151827)";
 
 export function defaultBreaker(p: Partial<BreakerData> = {}): BreakerData {
   return {
