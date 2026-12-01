@@ -326,12 +326,14 @@ pub struct SpeechStatus {
     state: &'static str,
     model: Option<String>,
     device: Option<String>,
+    /// The name of the input actually in use while listening (the default one when `device` is None).
+    input: Option<String>,
     message: Option<String>,
 }
 
 impl Default for SpeechStatus {
     fn default() -> Self {
-        SpeechStatus { session: 0, state: "off", model: None, device: None, message: None }
+        SpeechStatus { session: 0, state: "off", model: None, device: None, input: None, message: None }
     }
 }
 
@@ -438,13 +440,13 @@ pub fn speech_start(app: AppHandle, state: State<'_, SpeechState>, model: String
         old.store(true, Ordering::SeqCst);
     }
     let session = state.next_session.fetch_add(1, Ordering::SeqCst) + 1;
-    let status = SpeechStatus { session, state: "loading", model: Some(m.id.to_string()), device: device.clone(), message: None };
+    let status = SpeechStatus { session, state: "loading", model: Some(m.id.to_string()), device: device.clone(), input: None, message: None };
     set_status(&app, status.clone());
 
     let worker = app.clone();
     let model_dir = dir.join(m.folder);
     thread::Builder::new().name("speech".into()).spawn(move || {
-        let base = SpeechStatus { session, state: "off", model: Some(m.id.to_string()), device: device.clone(), message: None };
+        let base = SpeechStatus { session, state: "off", model: Some(m.id.to_string()), device: device.clone(), input: None, message: None };
         let end = match listen(&worker, session, m, &model_dir, &vad, device.as_deref(), &stop) {
             Ok(()) => base,
             Err(message) => SpeechStatus { state: "error", message: Some(message), ..base },
@@ -505,8 +507,9 @@ fn mono<T: Copy>(data: &[T], channels: usize, to_f32: impl Fn(T) -> f32) -> Vec<
     data.chunks(channels.max(1)).map(|frame| frame.iter().map(|&s| to_f32(s)).sum::<f32>() / frame.len() as f32).collect()
 }
 
-/// Open the input device. Samples arrive on `tx` as mono f32 at the returned rate.
-fn open_input(device: Option<&str>, tx: mpsc::Sender<Vec<f32>>, errors: mpsc::Sender<String>) -> Result<(cpal::Stream, u32), String> {
+/// Open the input device. Samples arrive on `tx` as mono f32 at the returned rate; the device's
+/// name comes back too, so a silent input can be named.
+fn open_input(device: Option<&str>, tx: mpsc::Sender<Vec<f32>>, errors: mpsc::Sender<String>) -> Result<(cpal::Stream, u32, String), String> {
     let host = cpal::default_host();
     let device = match device {
         Some(id) => {
@@ -522,22 +525,54 @@ fn open_input(device: Option<&str>, tx: mpsc::Sender<Vec<f32>>, errors: mpsc::Se
     let channels = config.channels as usize;
     let rate = config.sample_rate;
     let on_error = move |e: cpal::Error| {
+        if !ends_stream(e.kind()) {
+            #[cfg(debug_assertions)]
+            eprintln!("[speech] input warning: {e}");
+            return;
+        }
         let _ = errors.send(format!("The audio input stopped: {e}"));
     };
-    use cpal::{InputCallbackInfo as Info, SampleFormat as F};
-    // A closed channel only means the session is ending.
-    fn send(tx: &mpsc::Sender<Vec<f32>>, samples: Vec<f32>) {
-        let _ = tx.send(samples);
-    }
+    use cpal::SampleFormat as F;
     let stream = match supported.sample_format() {
-        F::F32 => device.build_input_stream(config, move |d: &[f32], _: &Info| send(&tx, mono(d, channels, |s| s)), on_error, None),
-        F::I16 => device.build_input_stream(config, move |d: &[i16], _: &Info| send(&tx, mono(d, channels, |s| s as f32 / 32768.0)), on_error, None),
-        F::I32 => device.build_input_stream(config, move |d: &[i32], _: &Info| send(&tx, mono(d, channels, |s| s as f32 / 2_147_483_648.0)), on_error, None),
-        F::U16 => device.build_input_stream(config, move |d: &[u16], _: &Info| send(&tx, mono(d, channels, |s| (s as f32 - 32768.0) / 32768.0)), on_error, None),
+        F::F32 => build_input::<f32>(&device, config, channels, tx, on_error),
+        F::I16 => build_input::<i16>(&device, config, channels, tx, on_error),
+        F::I32 => build_input::<i32>(&device, config, channels, tx, on_error),
+        F::I24 => build_input::<cpal::I24>(&device, config, channels, tx, on_error),
+        F::I8 => build_input::<i8>(&device, config, channels, tx, on_error),
+        F::U8 => build_input::<u8>(&device, config, channels, tx, on_error),
+        F::U16 => build_input::<u16>(&device, config, channels, tx, on_error),
+        F::U32 => build_input::<u32>(&device, config, channels, tx, on_error),
+        F::F64 => build_input::<f64>(&device, config, channels, tx, on_error),
         other => return Err(format!("Unsupported audio format {other:?}")),
     }
     .map_err(|e| format!("Could not open the audio input: {e}"))?;
-    Ok((stream, rate))
+    Ok((stream, rate, device.to_string()))
+}
+
+/// Whether a stream error means the input has stopped. Windows reports a buffer overrun whenever
+/// it marks captured audio as discontinuous (a glitch), and audio keeps arriving after it; a
+/// refused real-time priority or a followed default-device change don't stop the stream either.
+fn ends_stream(kind: cpal::ErrorKind) -> bool {
+    use cpal::ErrorKind as K;
+    !matches!(kind, K::Xrun | K::RealtimeDenied | K::DeviceChanged)
+}
+
+fn build_input<T>(
+    device: &cpal::Device,
+    config: cpal::StreamConfig,
+    channels: usize,
+    tx: mpsc::Sender<Vec<f32>>,
+    on_error: impl FnMut(cpal::Error) + Send + 'static,
+) -> Result<cpal::Stream, cpal::Error>
+where
+    T: cpal::SizedSample,
+    f32: cpal::FromSample<T>,
+{
+    // A closed channel only means the session is ending.
+    let on_data = move |d: &[T], _: &cpal::InputCallbackInfo| {
+        let _ = tx.send(mono(d, channels, |s| s.to_sample::<f32>()));
+    };
+    device.build_input_stream(config, on_data, on_error, None)
 }
 
 /// Utterance segmentation and decoding, separate from audio capture so it can be tested on files.
@@ -618,14 +653,14 @@ fn listen(app: &AppHandle, session: u64, model: &CatalogModel, model_dir: &Path,
     let (tx, rx) = mpsc::channel::<Vec<f32>>();
     let (err_tx, err_rx) = mpsc::channel::<String>();
     // The stream lives (and is dropped) on this thread: it is not Send on every platform.
-    let (stream, rate) = open_input(device, tx, err_tx)?;
+    let (stream, rate, input) = open_input(device, tx, err_tx)?;
     stream.play().map_err(|e| format!("Could not start the audio input: {e}"))?;
     let resampler = if rate as i32 != SAMPLE_RATE {
         Some(LinearResampler::create(rate as i32, SAMPLE_RATE).ok_or("Could not resample the audio input")?)
     } else {
         None
     };
-    set_status(app, SpeechStatus { session, state: "listening", model: Some(model.id.into()), device: device.map(str::to_string), message: None });
+    set_status(app, SpeechStatus { session, state: "listening", model: Some(model.id.into()), device: device.map(str::to_string), input: Some(input), message: None });
 
     let mut emit = |utterance: u64, text: String, is_final: bool| {
         #[cfg(debug_assertions)]
@@ -760,6 +795,115 @@ mod tests {
         assert!(!m.read(at(5100)).1);
         assert!(!m.read(at(7000)).1);
         assert!(m.read(at(8200)).1, "silent again 3 s after the last sound");
+    }
+
+    /// Records 3 s from every audio input through `open_input` and prints its level. Needs real
+    /// hardware, so it only runs on request: cargo test --lib records_every_input -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn records_every_input() {
+        let host = cpal::default_host();
+        let default_id = host.default_input_device().and_then(|d| d.id().ok()).map(|id| id.to_string());
+        let mut ids: Vec<Option<String>> = vec![None];
+        ids.extend(host.input_devices().unwrap().filter_map(|d| d.id().ok()).map(|id| Some(id.to_string())));
+        for id in ids {
+            let (tx, rx) = mpsc::channel();
+            let (etx, erx) = mpsc::channel();
+            let name = match &id {
+                None => "(system default)".to_string(),
+                Some(id) => host.device_by_id(&id.parse().unwrap()).map(|d| d.to_string()).unwrap_or_default(),
+            };
+            let default = if id.is_some() && id == default_id { " [default]" } else { "" };
+            let (stream, rate, _) = match open_input(id.as_deref(), tx, etx) {
+                Ok(s) => s,
+                Err(e) => {
+                    println!("{name}{default}: {e}");
+                    continue;
+                }
+            };
+            stream.play().unwrap();
+            let t0 = Instant::now();
+            let mut meter = InputMeter::new(t0);
+            let (mut n, mut peak) = (0usize, 0f32);
+            while t0.elapsed() < Duration::from_secs(3) {
+                if let Ok(s) = rx.recv_timeout(Duration::from_millis(100)) {
+                    n += s.len();
+                    peak = s.iter().fold(peak, |p, x| p.max(x.abs()));
+                    meter.add(&s, Instant::now());
+                }
+            }
+            drop(stream);
+            let (db, silent) = meter.read(Instant::now());
+            let err = erx.try_recv().unwrap_or_default();
+            println!("{name}{default}: {rate} Hz, {n} samples in 3 s, {db:.0} dBFS, peak {peak:.6}, silent={silent} {err}");
+        }
+    }
+
+    /// Transcribes an input (the default, or the first whose name contains SPEECH_TEST_INPUT) for
+    /// SPEECH_TEST_SECONDS (default 20) the way `listen` does, so speech played near the microphone
+    /// can be checked end to end. Needs real hardware:
+    ///   SPEECH_TEST_MODEL_DIR=... cargo test --lib transcribes_the_microphone -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn transcribes_the_microphone() {
+        let dir = PathBuf::from(std::env::var("SPEECH_TEST_MODEL_DIR").expect("SPEECH_TEST_MODEL_DIR"));
+        let secs: u64 = std::env::var("SPEECH_TEST_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
+        let vad = std::env::temp_dir().join("altar-test-silero_vad.onnx");
+        fs::write(&vad, SILERO_VAD).unwrap();
+        let mut t = Transcriber::new(create_recognizer(Engine::Moonshine, &dir).unwrap(), create_vad(&vad).unwrap());
+        let (tx, rx) = mpsc::channel();
+        let (etx, erx) = mpsc::channel();
+        let host = cpal::default_host();
+        let id = std::env::var("SPEECH_TEST_INPUT").ok().map(|part| {
+            let d = host.input_devices().unwrap().find(|d| d.to_string().contains(&part)).expect("no input matches SPEECH_TEST_INPUT");
+            d.id().unwrap().to_string()
+        });
+        let (stream, rate, input) = open_input(id.as_deref(), tx, etx).unwrap();
+        stream.play().unwrap();
+        let resampler = (rate as i32 != SAMPLE_RATE).then(|| LinearResampler::create(rate as i32, SAMPLE_RATE).unwrap());
+        println!("listening to {input} for {secs} s at {rate} Hz");
+        let mut finals = Vec::new();
+        let mut emit = |u: u64, text: String, is_final: bool| {
+            if is_final {
+                println!("final #{u}: {text}");
+                finals.push(text);
+            }
+        };
+        let t0 = Instant::now();
+        let mut meter = InputMeter::new(t0);
+        let mut last = t0;
+        while t0.elapsed() < Duration::from_secs(secs) {
+            if let Ok(e) = erx.try_recv() {
+                panic!("{e}");
+            }
+            let Ok(s) = rx.recv_timeout(Duration::from_millis(100)) else { continue };
+            meter.add(&s, Instant::now());
+            if last.elapsed() >= Duration::from_secs(2) {
+                last = Instant::now();
+                let (db, silent) = meter.read(last);
+                println!("{:>4.1} s: {db:.0} dBFS, silent={silent}", t0.elapsed().as_secs_f32());
+            }
+            match &resampler {
+                Some(r) => t.push(&r.resample(&s, false), true, &mut emit),
+                None => t.push(&s, true, &mut emit),
+            }
+        }
+        drop(stream);
+        t.finish(&mut emit);
+        assert!(!finals.is_empty(), "nothing was transcribed");
+    }
+
+    #[test]
+    fn glitches_do_not_stop_listening() {
+        use cpal::ErrorKind as K;
+        // Windows reports an overrun whenever captured audio is discontinuous; audio keeps coming.
+        assert!(!ends_stream(K::Xrun));
+        assert!(!ends_stream(K::RealtimeDenied));
+        assert!(!ends_stream(K::DeviceChanged));
+        assert!(ends_stream(K::DeviceNotAvailable));
+        assert!(ends_stream(K::PermissionDenied));
+        assert!(ends_stream(K::StreamInvalidated));
+        assert!(ends_stream(K::BackendError));
     }
 
     #[test]

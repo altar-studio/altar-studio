@@ -200,6 +200,8 @@ export interface SpeechStatus {
   state: "off" | "loading" | "listening" | "error";
   model?: string | null;
   device?: string | null;
+  /** The name of the input in use while listening (the system default's when `device` is null). */
+  input?: string | null;
   message?: string | null;
 }
 

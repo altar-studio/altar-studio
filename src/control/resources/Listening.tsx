@@ -39,9 +39,13 @@ const IS_WINDOWS = typeof navigator !== "undefined" && /Windows/i.test(navigator
 /** Where the operator allows microphone access, on systems that ask. */
 export const PRIVACY_PATH = IS_MAC ? "System Settings → Privacy & Security → Microphone" : IS_WINDOWS ? "Settings → Privacy & security → Microphone" : null;
 export const SILENT_TITLE = "No sound from the microphone";
+/** The title, naming the input when known ("No sound from Microphone (Iriun Webcam)"). */
+export const silentTitle = (input?: string | null) => (input ? `No sound from ${input}` : SILENT_TITLE);
+/** A virtual input with nothing connected (a phone-webcam or streaming app) is often the system
+ * default on Windows, and sends only zeros, just like a blocked or muted microphone. */
 export const SILENT_DETAIL = PRIVACY_PATH
-  ? `Altar Studio may not be allowed to use it (${PRIVACY_PATH}), or the input is muted or unplugged.`
-  : "Check that the audio input is connected and not muted.";
+  ? `The input may be muted, unplugged or a virtual input with nothing connected, so choose another input. Or Altar Studio may not be allowed to use it (${PRIVACY_PATH}).`
+  : "The input may be muted, unplugged or a virtual input with nothing connected, so choose another input.";
 
 export function openMicrophonePrivacy() {
   return api.speechOpenPrivacy().catch((e) => toast.error("Could not open the privacy settings", { description: errorMessage(e) }));
@@ -49,21 +53,22 @@ export function openMicrophonePrivacy() {
 
 /** Listening, but nothing at all is arriving from the input. */
 export function SilentWarning({ compact = false }: { compact?: boolean }) {
+  const input = useSpeech((s) => s.status.input);
   return (
     <div className={cn("flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 text-[11.5px]", compact ? "px-2.5 py-2" : "m-1.5 mb-0 px-3 py-2.5")} role="alert">
       <AlertTriangle className="mt-px size-3.5 shrink-0 text-warning" />
       <div className="min-w-0 flex-1">
-        <div className="font-semibold text-foreground">{SILENT_TITLE}</div>
+        <div className="font-semibold text-foreground">{silentTitle(input)}</div>
         <div className="leading-snug text-muted-foreground">{SILENT_DETAIL}</div>
         <div className="mt-1.5 flex flex-wrap gap-1.5">
-          {PRIVACY_PATH && (
-            <Button size="xs" variant="secondary" onClick={() => void openMicrophonePrivacy()}>
-              Open privacy settings
+          {!compact && (
+            <Button size="xs" variant="secondary" onClick={openListeningSettings}>
+              Choose another input
             </Button>
           )}
-          {!compact && (
-            <Button size="xs" variant="ghost" onClick={openListeningSettings}>
-              Choose another input
+          {PRIVACY_PATH && (
+            <Button size="xs" variant={compact ? "secondary" : "ghost"} onClick={() => void openMicrophonePrivacy()}>
+              Open privacy settings
             </Button>
           )}
         </div>
@@ -180,7 +185,7 @@ export function ListenButton() {
     <Popover open={setupOpen} onOpenChange={setSetupOpen}>
       <PopoverAnchor asChild>
         <span className="inline-flex">
-          <Tip label={silent ? `${SILENT_TITLE}. ${SILENT_DETAIL}` : on ? "Stop listening" : error ? (status.message ?? "Listening stopped") : "Listen for Bible references in the sermon"} shortcut="M">
+          <Tip label={silent ? `${silentTitle(status.input)}. ${SILENT_DETAIL}` : on ? "Stop listening" : error ? (status.message ?? "Listening stopped") : "Listen for Bible references in the sermon"} shortcut="M">
             <Button
               variant="secondary"
               aria-pressed={on}
@@ -460,7 +465,7 @@ export function HeardScriptures({ pack, header = true, onOpenChapter }: { pack: 
       <div className="flex h-8 shrink-0 items-center gap-2 border-t border-hairline px-3 text-[11px] text-muted-foreground">
         {silent ? <AlertTriangle className="size-3 text-warning" /> : status.state === "listening" ? <LevelMeter level={level} /> : <Mic className="size-3 opacity-60" />}
         <span className={cn("min-w-0 flex-1 truncate", latest && !latest.final && "italic")} title={latest?.text}>
-          {silent ? SILENT_TITLE : (latest?.text ?? (on ? "Waiting for speech…" : "Not listening · press Listen or M"))}
+          {silent ? silentTitle(status.input) : (latest?.text ?? (on ? "Waiting for speech…" : "Not listening · press Listen or M"))}
         </span>
         {(rows.length > 0 || lines.length > 0) && (
           <Button size="xs" variant="ghost" onClick={() => useSpeech.getState().clear()}>
@@ -486,12 +491,13 @@ export function ListeningPill() {
   React.useEffect(() => {
     if (!silent || warned.current === status.session) return;
     warned.current = status.session;
-    toast.warning(SILENT_TITLE, {
+    toast.warning(silentTitle(status.input), {
       description: SILENT_DETAIL,
       duration: 12_000,
-      action: PRIVACY_PATH ? { label: "Open settings", onClick: () => void openMicrophonePrivacy() } : { label: "Audio input", onClick: openListeningSettings },
+      action: { label: "Choose input", onClick: openListeningSettings },
+      cancel: PRIVACY_PATH ? { label: "Privacy settings", onClick: () => void openMicrophonePrivacy() } : undefined,
     });
-  }, [silent, status.session]);
+  }, [silent, status.session, status.input]);
 
   const reported = React.useRef(0);
   React.useEffect(() => {
@@ -511,7 +517,7 @@ export function ListeningPill() {
 
   return (
     <div className={cn("flex h-9 items-center rounded-full border bg-panel pl-1", error || silent ? "border-warning/50" : "border-success/40")}>
-      <Tip label={error ? (status.message ?? "Listening stopped") : silent ? `${SILENT_TITLE}. ${SILENT_DETAIL}` : "Show the scriptures heard"}>
+      <Tip label={error ? (status.message ?? "Listening stopped") : silent ? `${silentTitle(status.input)}. ${SILENT_DETAIL}` : "Show the scriptures heard"}>
         <button className="flex h-full items-center gap-2 rounded-full px-2 text-[12px] outline-none focus-visible:ring-2 focus-visible:ring-primary/60" onClick={showHeard}>
           {status.state === "loading" ? (
             <Loader2 className="size-3.5 animate-spin text-muted-foreground" />

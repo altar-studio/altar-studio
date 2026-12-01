@@ -585,7 +585,7 @@ const SPEECH_MODELS = [
   { id: "moonshine-tiny-en", name: "Light · English", description: "Moonshine Tiny. For older computers; makes more mistakes.", downloadMb: 28 },
 ];
 const speechInstalled = new Set(["moonshine-base-en"]);
-let speechStatus: { session: number; state: string; model?: string | null; device?: string | null; message?: string | null } = { session: 0, state: "off" };
+let speechStatus: { session: number; state: string; model?: string | null; device?: string | null; input?: string | null; message?: string | null } = { session: 0, state: "off" };
 let speechTimers: ReturnType<typeof setTimeout>[] = [];
 const speechModels = () => SPEECH_MODELS.map((m) => ({ ...m, installed: speechInstalled.has(m.id), url: `https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${m.id}.tar.bz2` }));
 
@@ -624,7 +624,7 @@ function mockSpeechStart(model: string, device: string | null) {
   speechStatus = { session, state: "loading", model, device, message: null };
   const at = (ms: number, fn: () => void) => speechTimers.push(setTimeout(fn, ms));
   at(600, () => {
-    speechStatus = { ...speechStatus, state: "listening" };
+    speechStatus = { ...speechStatus, state: "listening", input: device === "mock-desk" ? "Sound desk (USB Audio CODEC)" : "Built-in Microphone" };
     emit("speech:status", structuredClone(speechStatus));
   });
   // The "sound desk" input is muted: zeros only, as when microphone access is denied.
