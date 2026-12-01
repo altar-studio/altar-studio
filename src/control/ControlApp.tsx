@@ -2,6 +2,7 @@ import * as React from "react";
 import { Toaster } from "sonner";
 import { api, errorMessage } from "@/lib/api";
 import { BRAND, MARK_LIT, MARK_PATHS, MARK_PATHS_COMPACT } from "@/lib/brand";
+import { hideSplash } from "@/lib/splash";
 import { cn } from "@/lib/utils";
 import { TooltipProvider } from "@/components/ui/overlay";
 import { usePresent, syncLogo } from "@/state/present";
@@ -49,7 +50,10 @@ export function ControlApp() {
       await openLastService();
       void syncLogo();
       void migrateSampleBible().catch((e) => console.error("KJV upgrade failed:", errorMessage(e)));
-    })().catch((e) => console.error(errorMessage(e)));
+    })()
+      .catch((e) => console.error(errorMessage(e)))
+      // The splash screen covers this whole startup, so the operator lands on a ready workspace.
+      .finally(hideSplash);
     const unKeys = installKeyboard();
     return () => {
       unKeys();
