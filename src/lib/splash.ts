@@ -2,10 +2,10 @@
  * window (splash.html) and shows this from its first paint; it stays up for at least SPLASH_MIN_MS
  * and until the workspace has loaded, then fades out. */
 
-const SPLASH_MIN_MS = 1000;
+const SPLASH_MIN_MS = 500;
 /** Whatever happens during startup, never leave the operator stuck behind the splash. */
 const SPLASH_MAX_MS = 15000;
-const FADE_MS = 450;
+const FADE_MS = 350;
 
 let leaving = false;
 
