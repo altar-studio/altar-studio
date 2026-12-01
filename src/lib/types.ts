@@ -372,7 +372,8 @@ export interface LowerThirdMotion {
   speed: number;
   /** Each design builds on and off its own way; off = the template's Cut/Fade/Slide. */
   designMotion: boolean;
-  /** After this many seconds the text clears word by word and the lower third leaves; 0 = stays up. */
+  /** Every this many seconds (once its text is in) the text clears word by word, the lower third
+   *  builds off and builds on again; 0 = comes in once and stays up. Not animated: stays up. */
   clearAfterSec: number;
 }
 
@@ -593,6 +594,8 @@ export interface RenderText {
   box: { x: number; y: number; w: number; h: number }; // px on canvas
   overflow?: boolean;
   verseNumbers?: { line: number; n: number }[];
+  /** Height of an empty line as a share of a full one (lower thirds close up the gap above a reference). */
+  blankLine?: number;
 }
 
 export interface RenderSlide {

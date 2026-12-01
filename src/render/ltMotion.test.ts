@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { LowerThirdElement } from "@/lib/types";
 import { lowerThirdPackDesigns } from "@/lowerthirds/packs";
 import { DEFAULT_LT_MOTION } from "./defaults";
-import { designMotion, ltTimings, overlayRevealMs, roleOf, textInTiming, textOutTiming } from "./ltMotion";
+import { designMotion, ltSchedule, ltTimings, overlayTexts, roleOf, textInTiming, textOutTiming } from "./ltMotion";
 
 const el = (id: string, x: number, w: number, h: number, extra: Partial<LowerThirdElement> = {}): LowerThirdElement => ({ id, type: "rect", x, y: 800, w, h, ...extra });
 
@@ -86,7 +86,34 @@ describe("lower-third timeline timings", () => {
 
   it("counts an overlay's reveal from its field text", () => {
     const t = lowerThirdPackDesigns()[0].templates[0];
-    expect(overlayRevealMs(t.data, DEFAULT_LT_MOTION)).toBeGreaterThan(300);
-    expect(overlayRevealMs(t.data, { ...DEFAULT_LT_MOTION, enabled: false })).toBe(0);
+    expect(overlayTexts(t.data).length).toBeGreaterThan(0);
+    expect(ltTimings(overlayTexts(t.data), DEFAULT_LT_MOTION, designMotion(t.data), true).revealMs).toBeGreaterThan(300);
+  });
+});
+
+describe("lower-third loop", () => {
+  const design = designMotion({ elements: [el("a", 100, 900, 120)] });
+
+  it("loops after the clear time, holding that long once the text is in", () => {
+    const s = ltSchedule(["Hello world"], DEFAULT_LT_MOTION, design, true);
+    expect(s.loop).toBe(true);
+    expect(s.clearAt).toBe(s.first.revealMs + DEFAULT_LT_MOTION.clearAfterSec * 1000);
+    expect(s.loopClearAt).toBe(s.clearAt);
+  });
+
+  it("plays the entrance on every loop, even when the first showing was carried over", () => {
+    const s = ltSchedule(["Hello world"], DEFAULT_LT_MOTION, design, false);
+    expect(s.first.textDelay).toBe(0);
+    expect(s.again.textDelay).toBeGreaterThan(0);
+    expect(s.loopClearAt).toBeGreaterThan(s.clearAt);
+  });
+
+  it("stays up when the clear time is 0 or animation is off", () => {
+    for (const m of [{ ...DEFAULT_LT_MOTION, clearAfterSec: 0 }, { ...DEFAULT_LT_MOTION, enabled: false }]) {
+      const s = ltSchedule(["Hello world"], m, design, true);
+      expect(s.loop).toBe(false);
+      expect(s.clearAt).toBe(0);
+      expect(s.loopClearAt).toBe(0);
+    }
   });
 });

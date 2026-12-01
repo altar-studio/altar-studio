@@ -90,8 +90,9 @@ export interface FitResult {
   overflow: boolean;
 }
 
-/** Fit paragraphs into a box: shrink down to a visible minimum, flag (never silently clip) overflow. */
-export function fitText(paragraphs: string[], style: TextStyle, box: { w: number; h: number }, minFont: number): FitResult {
+/** Fit paragraphs into a box: shrink down to a visible minimum, flag (never silently clip) overflow.
+ *  `blankLine` is how much of a full line an empty one takes. */
+export function fitText(paragraphs: string[], style: TextStyle, box: { w: number; h: number }, minFont: number, blankLine = 1): FitResult {
   const ctx = ctx2d();
   const content = style.uppercase ? paragraphs.map((p) => p.toUpperCase()) : paragraphs;
   let size = Math.max(style.fontSize, minFont);
@@ -106,12 +107,17 @@ export function fitText(paragraphs: string[], style: TextStyle, box: { w: number
       wrapped = wrapped.concat(r.lines);
       tooWide ||= r.tooWide;
     }
-    const height = wrapped.length * size * style.lineHeight;
+    const height = lineCount(wrapped, blankLine) * size * style.lineHeight;
     if ((height <= box.h && !tooWide) || size <= floor) {
       return { fontSize: size, wrapped, overflow: height > box.h + 1 || tooWide };
     }
     size = Math.max(floor, size - Math.max(2, Math.round(size * 0.05)));
   }
+}
+
+/** Lines of text counted in full lines, empty ones as `blankLine` of one. */
+function lineCount(lines: string[], blankLine = 1) {
+  return lines.reduce((n, l) => n + (l.trim() ? 1 : blankLine), 0);
 }
 
 /* ---------------- Backgrounds ---------------- */
@@ -183,9 +189,9 @@ function marginsBox(m: Margins, canvas: { w: number; h: number }, area?: { x: nu
   return { x, y, w: a.w - (a.w * (m.left + m.right)) / 100, h: a.h - (a.h * (m.top + m.bottom)) / 100 };
 }
 
-function makeText(paragraphs: string[], style: TextStyle, box: { x: number; y: number; w: number; h: number }, minFont: number): RenderText {
-  const fit = fitText(paragraphs, style, box, minFont);
-  return { lines: fit.wrapped, style, fontSize: fit.fontSize, box, overflow: fit.overflow };
+function makeText(paragraphs: string[], style: TextStyle, box: { x: number; y: number; w: number; h: number }, minFont: number, blankLine?: number): RenderText {
+  const fit = fitText(paragraphs, style, box, minFont, blankLine);
+  return { lines: fit.wrapped, style, fontSize: fit.fontSize, box, overflow: fit.overflow, ...(blankLine !== undefined && blankLine !== 1 ? { blankLine } : {}) };
 }
 
 function baseSlide(item: ScheduleItem, lc: LayoutContext, id: string, label: string, bg: ResolvedBackground): RenderSlide {
@@ -457,9 +463,11 @@ export function designTextSlots(d: LowerThirdData, chosen?: { body?: string; hea
 /**
  * Lower-third slide drawn with a library lower third. Slide text replaces the template's text: the
  * largest box gets the body, others the heading and reference. Longer body text is set smaller
- * (see ltBodySizeCap) and shrinks further to fit (to about half the template size); if it still
- * doesn't fit, the design grows taller around the body box (bars stretch, circles and things below
- * move), up to LT_MAX_HEIGHT of the canvas, and is lifted so its bottom edge stays where it was.
+ * (see ltBodySizeCap), the design widens for it, and the text shrinks further to fit (to 45% of
+ * the template size, or LT_READABLE) before the design grows: only text that still doesn't fit makes it taller
+ * around the body box (bars stretch, circles and things below move), until it is LT_MAX_HEIGHT of
+ * the canvas, lifted so its bottom edge stays where it was. A blank line (before a reference) takes
+ * LT_BLANK_LINE of a line.
  */
 function layoutDesignedLowerThird(s: RenderSlide, es: EditableSlide, band: LowerThirdBand, lc: LayoutContext, area?: Box): boolean {
   const design = band.design!.data;
@@ -476,52 +484,58 @@ function layoutDesignedLowerThird(s: RenderSlide, es: EditableSlide, band: Lower
 
   const paragraphs = presentationParagraphs(es);
   const titleOnly = es.kind === "title" || !paragraphs.length;
-  const bodyParas = titleOnly ? [es.heading?.trim() || ""].filter(Boolean) : paragraphs;
+  const bodyParas = titleOnly ? [es.heading?.trim() || ""].filter(Boolean) : tidyBlankLines(paragraphs);
   const headingText = !titleOnly && band.showHeading ? es.heading?.replace(/\n/g, " ").trim() : "";
 
-  // Body: set smaller the longer it is, shrink to a readable floor, then grow the design for
-  // whatever still doesn't fit.
+  // Body: set smaller the longer it is, widen the design, shrink to a readable floor, then grow
+  // the design for whatever still doesn't fit.
   const bodyEl = slots.body;
   const chars = bodyParas.join(" ").replace(/\s+/g, " ").trim().length;
   const templateStyle = styleOf(bodyEl, true);
   const templateSize = templateStyle.fontSize;
   const bodyStyle = { ...templateStyle, fontSize: Math.min(templateSize, ltBodySizeCap(chars) * ky) };
-  const floor = Math.max(18 * ky, Math.round(Math.min(templateSize * 0.5, bodyStyle.fontSize * 0.75)));
+  // Smaller text before a taller design: long text may go down to 45% of the template size.
+  const floor = Math.max(18 * ky, Math.round(Math.min(templateSize * 0.45, bodyStyle.fontSize * 0.7)));
   const preferred = Math.max(floor, Math.round(Math.min(templateSize * 0.7, bodyStyle.fontSize)));
-  let elements = design.elements;
+  // The design only grows for text that doesn't fit at the floor, or at a size that still reads
+  // easily on screen, whichever is larger: small designs grow rather than set tiny text.
+  const growAt = Math.max(floor, Math.min(preferred, Math.round(LT_READABLE * ky)));
+  const refEl = slots.reference ?? (!headingText ? slots.heading : undefined);
+  const filled = new Set([headingText ? slots.heading?.id : undefined, es.reference ? refEl?.id : undefined]);
+  let elements = bodyParas.length ? takeEmptyLines(design.elements, bodyEl, slots.candidates.filter((e) => !filled.has(e.id))) : design.elements;
   const placed = (el?: LowerThirdElement) => (el ? elements.find((e) => e.id === el.id)! : undefined);
   const maxChars = band.design!.maxChars ?? DEFAULT_LT_MAX_CHARS;
   if (maxChars > 0 && chars > maxChars) s.warnings.push(`${chars} characters — over this lower third's limit of ${maxChars}. Split the slide.`);
   if (bodyParas.length) {
     // 1. Width: hug short text, widen for long text (up to the safe area) before growing taller.
-    const box = toCanvas(bodyEl);
+    const box = toCanvas(placed(bodyEl)!);
     const natural = Math.max(...bodyParas.map((p) => measureTextWidth(p, bodyStyle, bodyStyle.fontSize)));
     let dx = 0;
     if (natural <= box.w) {
       if (natural < box.w * 0.85) dx = Math.max(box.w * 0.55, natural + bodyStyle.fontSize * 0.6) - box.w;
-    } else if (fitText(bodyParas, bodyStyle, box, preferred).overflow) {
+    } else if (fitText(bodyParas, bodyStyle, box, preferred, LT_BLANK_LINE).overflow) {
       const room = Math.max(0, 1920 * (1 - 2 * LT_SAFE) - designWidth(design.elements)) * kx;
       dx = room;
       for (let w = box.w + 40 * kx; w < box.w + room; w += 40 * kx)
-        if (!fitText(bodyParas, bodyStyle, { w, h: box.h }, preferred).overflow) {
+        if (!fitText(bodyParas, bodyStyle, { w, h: box.h }, preferred, LT_BLANK_LINE).overflow) {
           dx = w - box.w;
           break;
         }
     }
-    if (Math.abs(dx) >= 4) elements = widenDesign(elements, bodyEl, dx / kx);
-    // 2. Height: whatever still does not fit at the preferred size makes the design taller.
+    if (Math.abs(dx) >= 4) elements = widenDesign(elements, placed(bodyEl)!, dx / kx);
+    // 2. Height: smaller text before a taller design. Only what does not fit at `growAt` makes
+    //    the design taller.
     const wide = toCanvas(placed(bodyEl)!);
-    if (fitText(bodyParas, bodyStyle, wide, preferred).overflow) {
-      const atPreferred = fitText(bodyParas, { ...bodyStyle, fontSize: preferred }, { w: wide.w, h: 1e6 }, preferred);
-      const need = atPreferred.wrapped.length * preferred * bodyStyle.lineHeight + preferred * 0.4;
-      const maxGrow = Math.max(0, 1080 * LT_MAX_HEIGHT - designHeight(elements)) * ky;
-      const grow = Math.min(maxGrow, Math.max(0, need - wide.h)) / ky;
+    if (fitText(bodyParas, bodyStyle, wide, growAt, LT_BLANK_LINE).overflow) {
+      const at = fitText(bodyParas, { ...bodyStyle, fontSize: growAt }, { w: wide.w, h: 1e6 }, growAt, LT_BLANK_LINE);
+      const need = lineCount(at.wrapped, LT_BLANK_LINE) * growAt * bodyStyle.lineHeight + growAt * 0.4;
+      const grow = growRoom(elements, placed(bodyEl)!, Math.max(0, need - wide.h) / ky);
       if (grow > 0) elements = growDesign(elements, placed(bodyEl)!, grow);
     }
   }
 
   if (bodyParas.length) {
-    s.text = makeText(bodyParas, bodyStyle, toCanvas(placed(bodyEl)!), floor);
+    s.text = makeText(bodyParas, bodyStyle, toCanvas(placed(bodyEl)!), floor, LT_BLANK_LINE);
     if (s.text.overflow) s.warnings.push("Text is too long for this lower third — split the slide or choose a larger design");
   }
   const small = (el: LowerThirdElement, text: string) => {
@@ -529,7 +543,6 @@ function layoutDesignedLowerThird(s: RenderSlide, es: EditableSlide, band: Lower
     return makeText([text], st, toCanvas(placed(el)!), Math.max(12 * ky, Math.round(st.fontSize * 0.3)));
   };
   if (headingText && slots.heading) s.heading = small(slots.heading, headingText);
-  const refEl = slots.reference ?? (!headingText ? slots.heading : undefined);
   if (es.reference && refEl) {
     // The reference is drawn on one line: size it to the box width, centred in the box height.
     const st = styleOf(refEl);
@@ -556,6 +569,36 @@ function layoutDesignedLowerThird(s: RenderSlide, es: EditableSlide, band: Lower
 export const DEFAULT_LT_MAX_CHARS = 200;
 const LT_SAFE = 0.04; // keep designs this far (of the width) from the canvas edges
 const LT_MAX_HEIGHT = 0.34; // a design never grows taller than this share of the canvas height
+const LT_BLANK_LINE = 0.4; // a blank line in lower-third text is this share of a full line
+const LT_READABLE = 36; // px on the 1080-high canvas: text shrinks to this before a design grows
+
+/**
+ * The body box takes the room of text boxes under it on the same bar that this slide leaves empty
+ * (a sub line with no heading or reference to show), so the text fits before the design grows.
+ */
+function takeEmptyLines(els: LowerThirdElement[], body: LowerThirdElement, unused: LowerThirdElement[]): LowerThirdElement[] {
+  const bottom = body.y + body.h;
+  const bars = els.filter((e) => e.type === "rect" && e.shape !== "ellipse" && e.y <= body.y + 1 && e.y + e.h >= bottom - 1 && e.x <= body.x + 1 && e.x + e.w >= body.x + body.w * 0.5);
+  const under = unused.filter(
+    (e) =>
+      e.id !== body.id &&
+      e.y >= body.y + body.h * 0.5 &&
+      e.x < body.x + body.w &&
+      e.x + e.w > body.x &&
+      bars.some((b) => e.y + e.h <= b.y + b.h + 1),
+  );
+  if (!under.length) return els;
+  const to = Math.max(bottom, ...under.map((e) => e.y + e.h));
+  return els.map((e) => (e.id === body.id ? { ...e, h: to - e.y } : e));
+}
+
+/** Lower-third text: no blank lines at the start or end, and runs of them as one. */
+function tidyBlankLines(paras: string[]) {
+  const out: string[] = [];
+  for (const p of paras) if (p.trim() || (out.length && out[out.length - 1].trim())) out.push(p.trim() ? p : "");
+  while (out.length && !out[out.length - 1].trim()) out.pop();
+  return out;
+}
 
 /**
  * Largest body text size (px on the 1080-high canvas) for a lower third of this many characters:
@@ -608,6 +651,26 @@ function designHeight(els: LowerThirdElement[]) {
   const top = Math.min(...els.map((e) => e.y));
   const bottom = Math.max(...els.map((e) => e.y + e.h));
   return bottom - top;
+}
+
+/**
+ * How much of `want` (px) the body box can grow before the design, as it ends up after growing,
+ * is taller than LT_MAX_HEIGHT of the canvas. A badge taller than the bar stays centred on it, so
+ * it only adds to the height once the bar outgrows it.
+ */
+export function growRoom(els: LowerThirdElement[], body: LowerThirdElement, want: number): number {
+  if (want <= 0) return 0;
+  const limit = Math.max(1080 * LT_MAX_HEIGHT, designHeight(els));
+  const fits = (by: number) => designHeight(growDesign(els, body, by)) <= limit;
+  if (fits(want)) return want;
+  let lo = 0;
+  let hi = want;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) / 2;
+    if (fits(mid)) lo = mid;
+    else hi = mid;
+  }
+  return Math.floor(lo);
 }
 
 /** Taller, with a slanted edge keeping its horizontal offset so the angle does not eat into the text. */

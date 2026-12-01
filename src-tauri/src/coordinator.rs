@@ -112,7 +112,7 @@ pub struct OutputInfo {
 pub struct LiveState {
     pub revision: u64,
     /// Counts every Go Live and slide jump, so outputs can tell a re-take of the slide already on
-    /// screen (a lower third that cleared itself builds on again).
+    /// screen (a lower third in a loop's pause builds on again at once).
     pub take: u64,
     pub preview: Option<Target>,
     pub preview_revision: u64,

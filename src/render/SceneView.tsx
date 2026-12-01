@@ -17,13 +17,13 @@ interface Outgoing {
 let fxSeq = 0;
 let ltSeq = 0;
 
-/** The lower third of the slide on screen: whether it built on, and whether it has cleared itself. */
+/** The lower third of the slide on screen: whether it built on, and whether it is off for a loop's pause. */
 interface LtRun {
   slideId: string;
   key?: string;
   /** Built on with this slide (not carried over from the slide before). */
   enter: boolean;
-  /** Cleared itself (Settings' clear time); a re-take builds it on again. */
+  /** Off for a loop's pause (Settings' clear time); a re-take builds it on again at once. */
   gone: boolean;
   take: number;
   /** Remounts the slide's content for a re-take. */
@@ -54,8 +54,8 @@ export function SceneView({
   const overridden = frame.mode !== "content";
 
   /* ---- lower-third slides ---- */
-  // A lower third builds on unless the slide before had the same one on screen; one that cleared
-  // itself builds on again when its slide is taken again. Worked out while rendering so the new
+  // A lower third builds on unless the slide before had the same one on screen; one in a loop's
+  // pause builds on at once when its slide is taken again. Worked out while rendering so the new
   // slide's first frame already knows.
   const ltRun = React.useRef<LtRun>({ slideId: "", enter: false, gone: true, take: -1, epoch: 0 });
   const ltPrev = React.useRef<{ slide: RenderSlide; run: LtRun } | null>(null);
@@ -74,8 +74,8 @@ export function SceneView({
   }
   ltLastSlide.current = content;
   const run = ltRun.current;
-  const markLtGone = (id: string) => {
-    if (ltRun.current.slideId === id) ltRun.current.gone = true;
+  const markLtGone = (id: string, gone = true) => {
+    if (ltRun.current.slideId === id) ltRun.current.gone = gone;
   };
   // A lower third that Live moves away from (to another item or design) clears and builds off on its own.
   const [ltOut, setLtOut] = React.useState<{ n: number; slide: RenderSlide } | null>(null);
@@ -180,7 +180,7 @@ export function SceneView({
             // A lower third brings its own text animation; other slides fade in.
             className={out || content.ltMotion?.motion.enabled ? "absolute inset-0" : "absolute inset-0 animate-in fade-in-0 duration-150"}
           >
-            <SlideContent slide={content} mode={mode} clearText={frame.clearText} ltEnter={run.slideId === content.id ? run.enter : true} onLtGone={() => markLtGone(content.id)} />
+            <SlideContent slide={content} mode={mode} clearText={frame.clearText} ltEnter={run.slideId === content.id ? run.enter : true} onLtGone={() => markLtGone(content.id)} onLtBack={() => markLtGone(content.id, false)} />
           </div>
         </div>
       )}
