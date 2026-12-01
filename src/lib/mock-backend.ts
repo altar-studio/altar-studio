@@ -183,7 +183,7 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, any>): Promis
 async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
   switch (cmd) {
     case "workspace_info":
-      return { path: "Browser preview (in-memory)", defaultPath: "", firstRun: db.settings.firstRunComplete !== true, version: "0.2.8" };
+      return { path: "Browser preview (in-memory)", defaultPath: "", firstRun: db.settings.firstRunComplete !== true, version: "0.2.9" };
     case "workspace_open":
     case "workspace_reveal":
       return null;
