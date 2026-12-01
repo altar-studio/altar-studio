@@ -205,7 +205,7 @@ function CueControl({ template }: { template: Resource<LowerThirdData> }) {
       keepVisible,
       nonce: onAir?.nonce,
       // Still templates never animate. Overlays kept visible across items, or with their own
-      // auto-hide, don't use the global clear time.
+      // auto-hide, don't use the global clear time: they stay up instead of looping.
       motion: { ...motion, enabled: motion.enabled && !d.still, clearAfterSec: keepVisible || autoHide > 0 ? 0 : motion.clearAfterSec },
     };
   };

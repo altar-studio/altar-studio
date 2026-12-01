@@ -3,7 +3,7 @@ import * as React from "react";
 import { CameraOff, Film, Video } from "lucide-react";
 import type { FeedData, LowerThirdData, LowerThirdElement, LowerThirdMotion, LtTextEffect, OverlayCue, RenderMarquee, RenderSlide, RenderText, ResolvedBackground, SlideObject, TextStyle } from "@/lib/types";
 import { shapeStyles, textureCss } from "./ltShapes";
-import { AnimatedText, designMotion, ltTimings, LtTimelineContext, overlayTexts, useElementMotion, useLtTimeline, type LtTimeline, type TextAnimMode } from "./ltMotion";
+import { AnimatedText, designMotion, ltSchedule, LtTimelineContext, overlayTexts, useElementMotion, useLtTimeline, type LtTimeline, type TextAnimMode } from "./ltMotion";
 import { DEFAULT_LT_MOTION } from "./defaults";
 import { assetUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -95,6 +95,8 @@ function textAnimOf(t: LtTimeline | null): TextAnim | undefined {
 
 export function TextBlock({ text, showOverflow, anim }: { text: RenderText; showOverflow?: boolean; anim?: TextAnim }) {
   if (anim === "hidden") return null;
+  // A shortened blank line, as the layout measured it.
+  const blankEm = text.blankLine !== undefined ? text.blankLine * text.style.lineHeight : undefined;
   const verse = (i: number) => {
     const vn = text.verseNumbers?.find((v) => v.line === i);
     return vn ? <sup style={{ fontSize: "0.5em", opacity: 0.75, marginRight: "0.25em", fontWeight: 600 }}>{vn.n}</sup> : null;
@@ -113,10 +115,10 @@ export function TextBlock({ text, showOverflow, anim }: { text: RenderText; show
     >
       <div style={textCss(text.style, text.fontSize)}>
         {anim ? (
-          <AnimatedText lines={text.lines} effect={anim.effect} mode={anim.mode} delay={anim.delay} speed={anim.speed} nowrap prefix={verse} />
+          <AnimatedText lines={text.lines} effect={anim.effect} mode={anim.mode} delay={anim.delay} speed={anim.speed} nowrap prefix={verse} blankLineEm={blankEm} />
         ) : (
           text.lines.map((l, i) => (
-            <div key={i} style={{ whiteSpace: "pre-wrap", minHeight: "1em" }}>
+            <div key={i} style={blankEm !== undefined && !l.trim() ? { height: `${blankEm}em` } : { whiteSpace: "pre-wrap", minHeight: "1em" }}>
               {verse(i)}
               {l}
             </div>
@@ -432,8 +434,17 @@ function bandDesign(slide: RenderSlide): Pick<LowerThirdData, "elements"> {
   return { elements };
 }
 
-/** The lower-third timeline of a slide on Live: build on, text in, clear after the set time, build off. */
-function useSlideLtTimeline(slide: RenderSlide, mode: RenderMode, still: boolean, enter: boolean, leaving: boolean | undefined, onGone: (() => void) | undefined): LtTimeline | null {
+/** The lower-third timeline of a slide on Live: build on, text in, clear after the set time, build
+ *  off, and back on again after a pause, until Live moves on. */
+function useSlideLtTimeline(
+  slide: RenderSlide,
+  mode: RenderMode,
+  still: boolean,
+  enter: boolean,
+  leaving: boolean | undefined,
+  onGone: (() => void) | undefined,
+  onBack: (() => void) | undefined,
+): LtTimeline | null {
   const motion = slide.ltMotion?.motion ?? DEFAULT_LT_MOTION;
   const active = !!slide.ltMotion && (mode === "live" || mode === "audience") && !still;
   const built = active && motion.enabled && motion.designMotion;
@@ -442,17 +453,31 @@ function useSlideLtTimeline(slide: RenderSlide, mode: RenderMode, still: boolean
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const design = React.useMemo(() => (built ? designMotion(slide.ltDesign?.data ?? bandDesign(slide)) : undefined), [designKey]);
   const texts = [slide.heading?.lines.join(" "), slide.text?.lines.join(" "), slide.footer?.text].filter((t): t is string => !!t?.trim());
-  const enterNow = active && enter && motion.enabled;
+  const enterFirst = active && enter && motion.enabled;
   const anim = slide.ltDesign?.data.animation;
   const wholeOut = slide.ltDesign ? (anim && anim.out !== "cut" ? anim.durationMs : 0) : 300;
-  const t = ltTimings(texts, motion, design, enterNow, wholeOut);
-  const clearAt = active && motion.clearAfterSec > 0 ? t.revealMs + motion.clearAfterSec * 1000 : 0;
-  const phase = useLtTimeline({ active, run: 0, leaving, clearAt, textOutMs: t.textOutMs, outMs: t.outMs, onGone });
+  const sc = ltSchedule(texts, motion, design, enterFirst, wholeOut);
+  const { phase, cycle } = useLtTimeline({
+    active,
+    run: 0,
+    leaving,
+    clearAt: sc.clearAt,
+    loopClearAt: sc.loopClearAt,
+    loop: sc.loop,
+    restartKey: texts.join("\n"),
+    textOutMs: sc.first.textOutMs,
+    outMs: sc.first.outMs,
+    onGone,
+    onBack,
+  });
+  // Every loop builds on again with its entrance, even when the first showing was carried over.
+  const enterNow = enterFirst || cycle > 0;
+  const textDelay = cycle > 0 ? sc.again.textDelay : sc.first.textDelay;
   const motionKey = JSON.stringify(motion);
   return React.useMemo(
-    () => (active ? { phase, enter: enterNow, motion, textDelay: t.textDelay, design, run: 0 } : null),
+    () => (active ? { phase, enter: enterNow, motion, textDelay, design, run: String(cycle) } : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [active, phase, enterNow, motionKey, t.textDelay, design],
+    [active, phase, enterNow, motionKey, textDelay, design, cycle],
   );
 }
 
@@ -466,6 +491,7 @@ export function SlideContent({
   ltEnter = true,
   ltLeaving,
   onLtGone,
+  onLtBack,
 }: {
   slide: RenderSlide;
   mode: RenderMode;
@@ -479,9 +505,12 @@ export function SlideContent({
   ltEnter?: boolean;
   /** Clear the text and build the lower third off now. */
   ltLeaving?: boolean;
+  /** The lower third has gone off: for good, or for a loop's pause. */
   onLtGone?: () => void;
+  /** A looping lower third is building on again. */
+  onLtBack?: () => void;
 }) {
-  const timeline = useSlideLtTimeline(slide, mode, !!still, ltEnter, ltLeaving, onLtGone);
+  const timeline = useSlideLtTimeline(slide, mode, !!still, ltEnter, ltLeaving, onLtGone, onLtBack);
   // Heading, text and reference of a lower-third slide belong to the lower third.
   const isLt = !!slide.ltMotion;
   const showLt = lt !== "skip" && timeline?.phase !== "gone";
@@ -846,7 +875,7 @@ export function LowerThirdLayer({
   visible = true,
   leaving,
   onGone,
-  clearAfterMs = 0,
+  holdMs,
 }: {
   cue: { id: string; data: LowerThirdData; nonce?: number; motion?: LowerThirdMotion };
   mode: RenderMode;
@@ -856,9 +885,8 @@ export function LowerThirdLayer({
   /** Taken off air: clear the text and build off, then call `onGone`. */
   leaving?: boolean;
   onGone?: () => void;
-  /** Clear and build off this long after building on (the Settings preview). Live overlays are
-   *  cleared by the control window taking them off air instead. */
-  clearAfterMs?: number;
+  /** Hold this long instead of Settings' clear time before clearing and looping (the Settings preview). */
+  holdMs?: number;
 }) {
   const anim = cue.data.animation;
   const slide = React.useContext(LtTimelineContext);
@@ -872,30 +900,46 @@ export function LowerThirdLayer({
   const design = React.useMemo(() => (built ? designMotion(cue.data) : undefined), [designKey]);
   const enter = own && motion.enabled;
   const wholeOut = !motion.enabled || anim.out === "cut" ? 0 : anim.durationMs;
-  const t = ltTimings(own ? overlayTexts(cue.data) : [], motion, design, enter, wholeOut);
+  // Overlays loop on their own after Settings' clear time; "keep visible" and auto-hide overlays
+  // are sent with no clear time, so they stay up until taken off.
+  const timed = holdMs === undefined ? motion : { ...motion, clearAfterSec: holdMs / 1000 };
+  const sc = ltSchedule(own ? overlayTexts(cue.data) : [], timed, design, enter, wholeOut);
   const run = cue.nonce ?? 0;
-  const phase = useLtTimeline({ active: own, run, leaving, clearAt: own && clearAfterMs > 0 ? t.revealMs + clearAfterMs : 0, textOutMs: t.textOutMs, outMs: t.outMs, onGone });
+  // New text on an overlay that is up starts its hold again; a ticking clock does not.
+  const restartKey = own ? JSON.stringify(cue.data.fields.filter((f) => f.binding !== "clock.time").map((f) => f.value)) : "";
+  const { phase, cycle } = useLtTimeline({
+    active: own,
+    run,
+    leaving,
+    clearAt: own ? sc.clearAt : 0,
+    loopClearAt: own ? sc.loopClearAt : 0,
+    loop: own && sc.loop,
+    restartKey,
+    textOutMs: sc.first.textOutMs,
+    outMs: sc.first.outMs,
+    onGone,
+  });
   const motionKey = JSON.stringify(motion);
   const ownTimeline = React.useMemo<LtTimeline | null>(
-    () => (own ? { phase, enter, motion, textDelay: t.textDelay, design, run } : null),
+    () => (own ? { phase, enter, motion, textDelay: sc.first.textDelay, design, run: `${run}.${cycle}` } : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [own, phase, enter, motionKey, t.textDelay, design, run],
+    [own, phase, enter, motionKey, sc.first.textDelay, design, run, cycle],
   );
   const timeline = slide ?? ownTimeline;
 
   // The whole layer animates (template Cut/Fade/Slide) unless its elements build one by one.
   const whole = timeline ? !timeline.design && timeline.motion.enabled : mode !== "thumb";
   const wholeEnter = timeline ? timeline.enter : true;
-  const [shown, setShown] = React.useState(!whole || !wholeEnter);
+  // Starts hidden for each showing (Show, Retrigger, every loop) and transitions in two frames later.
+  const instant = !whole || !wholeEnter;
+  const showing = `${cue.nonce ?? 0}|${mode}|${timeline?.run ?? ""}`;
+  const [shownFor, setShownFor] = React.useState<string | null>(instant ? showing : null);
+  const shown = instant || shownFor === showing;
   React.useEffect(() => {
-    if (!whole || !wholeEnter) {
-      setShown(true);
-      return;
-    }
-    setShown(false);
-    const t = requestAnimationFrame(() => requestAnimationFrame(() => setShown(true)));
+    if (instant) return;
+    const t = requestAnimationFrame(() => requestAnimationFrame(() => setShownFor(showing)));
     return () => cancelAnimationFrame(t);
-  }, [cue.nonce, mode, whole, wholeEnter, timeline?.run]);
+  }, [instant, showing]);
   const off = timeline ? timeline.phase === "out" || timeline.phase === "gone" : !visible;
 
   // Fields bound to the clock show the current time wherever the overlay is drawn.

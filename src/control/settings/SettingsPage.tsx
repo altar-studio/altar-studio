@@ -434,12 +434,13 @@ function LowerThirdSettings() {
         </p>
       </Card>
       <Card>
-        <Field label={m.clearAfterSec > 0 ? `Clear text after ${m.clearAfterSec} s` : "Clear text: never"} hint="Counted from when the text has finished coming in.">
+        <Field label={m.clearAfterSec > 0 ? `Replay every ${m.clearAfterSec} s` : "Replay: never"} hint="Counted from when the text has finished coming in.">
           <Slider min={0} max={120} step={5} value={[m.clearAfterSec]} onValueChange={([v]) => set({ clearAfterSec: v })} />
         </Field>
         <p className="-mt-2 text-xs text-muted-foreground">
-          The text clears word by word, then the lower third goes off. Taking a lower-third slide again brings it back. Overlays set to keep visible across items, or with their own auto-hide time,
-          are left alone. 0 keeps lower thirds up until you take them off.
+          After this long the text clears word by word, the lower third builds off, and a moment later it builds on and brings its text in again, over and over until you take it off. Overlays set
+          to keep visible across items, or with their own auto-hide time, stay up instead, as do still templates and lower thirds with animation off. 0 brings lower thirds in once and keeps them
+          up.
         </p>
       </Card>
     </Page>

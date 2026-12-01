@@ -146,9 +146,12 @@ export function AnimatedText({
   speed = 1,
   nowrap,
   prefix,
+  blankLineEm,
 }: {
   text?: string;
   lines?: string[];
+  /** Height of an empty line in em; a full line when not set. */
+  blankLineEm?: number;
   effect: LtTextEffect;
   mode: TextAnimMode;
   delay?: number;
@@ -164,6 +167,7 @@ export function AnimatedText({
   const tout = textOutTiming(effect, all, speed);
   const totalWords = countWords(all);
   const ws = nowrap ? "pre" : "pre-wrap";
+  const blank = (l: string) => blankLineEm !== undefined && !l.trim();
   const anim = (name: string, dur: number, ease: string, at: number) => `${name} ${Math.max(1, Math.round(dur))}ms ${ease} ${Math.round(at)}ms both`;
 
   // No effect, or nothing to animate: the whole block fades (or just shows).
@@ -172,12 +176,16 @@ export function AnimatedText({
       mode === "in" ? { animation: anim("lt-fade-in", tin.dur, EASE.fade, delay) } : mode === "out" ? { animation: anim("lt-fade-out", tout.dur, EASE.out, delay) } : undefined;
     return (
       <div style={block}>
-        {lines.map((l, i) => (
-          <div key={i} style={{ whiteSpace: ws }}>
-            {prefix?.(i)}
-            {l || "​"}
-          </div>
-        ))}
+        {lines.map((l, i) =>
+          blank(l) ? (
+            <div key={i} style={{ height: `${blankLineEm}em` }} />
+          ) : (
+            <div key={i} style={{ whiteSpace: ws }}>
+              {prefix?.(i)}
+              {l || "​"}
+            </div>
+          ),
+        )}
       </div>
     );
   }
@@ -204,6 +212,7 @@ export function AnimatedText({
   return (
     <>
       {lines.map((line, li) => {
+        if (blank(line)) return <div key={li} style={{ height: `${blankLineEm}em` }} />;
         const tokens = line.split(/(\s+)/).filter((t) => t !== "");
         let firstWord: number | undefined;
         const parts = tokens.map((tok, ti) => {
@@ -412,50 +421,76 @@ export const textDelayAfter = (design: DesignMotion | undefined, enter: boolean)
 
 /* ---------------- Timeline ---------------- */
 
-/** on: built on (playing its entrance if `enter`); clear: text clearing; out: building off; gone. */
+/** on: built on (playing its entrance if `enter`); clear: text clearing; out: building off; gone
+ *  (for good, or for a moment before a loop builds it on again). */
 export type LtPhase = "on" | "clear" | "out" | "gone";
+
+/** A looping lower third stays off this long between building off and building on again. */
+export const LT_LOOP_GAP_MS = 1000;
 
 export interface LtTimeline {
   phase: LtPhase;
-  /** Play the build on and text entrance (first show, retrigger, a new design). */
+  /** Play the build on and text entrance (first show, retrigger, a new design, every loop). */
   enter: boolean;
   motion: LowerThirdMotion;
   /** ms before the text starts coming in. */
   textDelay: number;
   /** Per-element build; absent when the design builds as a whole (template Cut/Fade/Slide). */
   design?: DesignMotion;
-  /** Changes on every retrigger so entrances replay. */
-  run: number;
+  /** Changes on every retrigger and every loop, so entrances replay. */
+  run: string;
 }
 
 /** The lower-third timeline of a slide, shared by its artwork, band and text blocks. */
 export const LtTimelineContext = React.createContext<LtTimeline | null>(null);
 
+/**
+ * Build on, hold, clear the text, build off. With `loop` it then builds on again after a short
+ * pause, over and over, until it is taken off (`leaving`). `cycle` counts the loops (0 = the first
+ * showing); a loop always plays the entrance, so it may hold for a different time (`loopClearAt`).
+ */
 export function useLtTimeline({
   active,
   run,
   leaving,
   clearAt,
+  loopClearAt = clearAt,
+  loop = false,
+  restartKey = "",
   textOutMs,
   outMs,
   onGone,
+  onBack,
 }: {
   /** Off: stays "on" (thumbnails, Preview). */
   active: boolean;
   run: number;
   /** Taken off (hidden, or Live moved on): clear the text and build off now. */
   leaving?: boolean;
-  /** ms after mount (or the latest run) to start clearing; 0 = never. */
+  /** ms after building on to start clearing; 0 = never. */
   clearAt: number;
+  /** The same for a loop's later showings. */
+  loopClearAt?: number;
+  /** Build on again after going off, instead of staying off. */
+  loop?: boolean;
+  /** Restarts the hold when it changes (new text on an overlay that is up). */
+  restartKey?: string;
   textOutMs: number;
   outMs: number;
+  /** Gone: for good, or for a loop's pause. */
   onGone?: () => void;
-}): LtPhase {
-  const [state, setState] = React.useState<{ phase: LtPhase; run: number }>({ phase: "on", run });
-  if (state.run !== run) setState({ phase: "on", run });
+  /** A loop building on again after its pause. */
+  onBack?: () => void;
+}): { phase: LtPhase; cycle: number } {
+  const [state, setState] = React.useState<{ phase: LtPhase; run: number; cycle: number }>({ phase: "on", run, cycle: 0 });
+  if (state.run !== run) setState({ phase: "on", run, cycle: 0 });
   const phase = state.run === run ? state.phase : "on";
+  const cycle = state.run === run ? state.cycle : 0;
   const gone = React.useRef(onGone);
   gone.current = onGone;
+  const back = React.useRef(onBack);
+  back.current = onBack;
+  const hold = cycle > 0 ? loopClearAt : clearAt;
   React.useEffect(() => {
     if (!active) {
       if (leaving) gone.current?.();
@@ -467,14 +502,20 @@ export function useLtTimeline({
     };
     if (phase === "on") {
       if (leaving) return go("clear", 0);
-      if (clearAt > 0) return go("clear", clearAt);
+      if (hold > 0) return go("clear", hold);
       return;
     }
     if (phase === "clear") return go("out", textOutMs);
     if (phase === "out") return go("gone", outMs);
     gone.current?.();
-  }, [active, phase, leaving, clearAt, textOutMs, outMs, run]);
-  return phase;
+    if (!loop || leaving) return;
+    const t = setTimeout(() => {
+      back.current?.();
+      setState((s) => (s.run === run && s.phase === "gone" ? { ...s, phase: "on", cycle: s.cycle + 1 } : s));
+    }, LT_LOOP_GAP_MS);
+    return () => clearTimeout(t);
+  }, [active, phase, leaving, hold, loop, restartKey, textOutMs, outMs, run]);
+  return { phase, cycle };
 }
 
 /** Text an overlay's text element shows, for timing (fields resolved). */
@@ -495,12 +536,18 @@ export function ltTimings(texts: string[], motion: LowerThirdMotion, design: Des
   return { textDelay, revealMs, textOutMs, outMs: design ? design.outMs : wholeOutMs };
 }
 
-/** When an overlay has fully built on and its text come in (the control window starts its clear time from here). */
-export function overlayRevealMs(data: LowerThirdData, motion: LowerThirdMotion) {
-  const design = motion.enabled && motion.designMotion && data.source !== "imported" ? designMotion(data) : undefined;
-  return ltTimings(overlayTexts(data), motion, design, true).revealMs;
+/**
+ * When a lower third clears, from Settings' clear time: it holds that long once its text is in,
+ * then clears, builds off and loops back on. A loop always plays the entrance, so its text comes
+ * in later than a first showing carried over from the slide before. Not animated: it stays up.
+ */
+export function ltSchedule(texts: string[], motion: LowerThirdMotion, design: DesignMotion | undefined, enter: boolean, wholeOutMs = 0) {
+  const first = ltTimings(texts, motion, design, enter, wholeOutMs);
+  const again = ltTimings(texts, motion, design, true, wholeOutMs);
+  const loop = motion.enabled && motion.clearAfterSec > 0;
+  const hold = motion.clearAfterSec * 1000;
+  return { first, again, loop, clearAt: loop ? first.revealMs + hold : 0, loopClearAt: loop ? again.revealMs + hold : 0 };
 }
-
 
 const FADE_IN: ElementMotion = { keyframes: [{ opacity: 0 }, { opacity: 1 }], delay: 0, duration: 300, easing: OUT, origin: "center" };
 const FADE_OUT: ElementMotion = { keyframes: [{ opacity: 1 }, { opacity: 0 }], delay: 0, duration: 300, easing: IN, origin: "center" };
@@ -511,7 +558,7 @@ export function useElementMotion(ref: React.RefObject<HTMLElement | null>, id: s
   const m = t?.design;
   const phase = t?.phase;
   const enter = !!t?.enter;
-  const run = t?.run ?? 0;
+  const run = t?.run ?? "";
   const whole = !m && fade && !!t?.motion.enabled;
   React.useLayoutEffect(() => {
     const node = ref.current;
