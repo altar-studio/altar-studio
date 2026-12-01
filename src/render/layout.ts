@@ -453,9 +453,10 @@ export function designTextSlots(d: LowerThirdData, chosen?: { body?: string; hea
 
 /**
  * Lower-third slide drawn with a library lower third. Slide text replaces the template's text: the
- * largest box gets the body, others the heading and reference. Text first shrinks (to about half
- * the template size); if it still doesn't fit, the design grows taller around the body box (bars
- * stretch, circles and things below move) and is lifted so its bottom edge stays where it was.
+ * largest box gets the body, others the heading and reference. Longer body text is set smaller
+ * (see ltBodySizeCap) and shrinks further to fit (to about half the template size); if it still
+ * doesn't fit, the design grows taller around the body box (bars stretch, circles and things below
+ * move), up to LT_MAX_HEIGHT of the canvas, and is lifted so its bottom edge stays where it was.
  */
 function layoutDesignedLowerThird(s: RenderSlide, es: EditableSlide, band: LowerThirdBand, lc: LayoutContext, area?: Box): boolean {
   const design = band.design!.data;
@@ -475,15 +476,18 @@ function layoutDesignedLowerThird(s: RenderSlide, es: EditableSlide, band: Lower
   const bodyParas = titleOnly ? [es.heading?.trim() || ""].filter(Boolean) : paragraphs;
   const headingText = !titleOnly && band.showHeading ? es.heading?.replace(/\n/g, " ").trim() : "";
 
-  // Body: shrink to a readable floor; grow the design for whatever still doesn't fit.
+  // Body: set smaller the longer it is, shrink to a readable floor, then grow the design for
+  // whatever still doesn't fit.
   const bodyEl = slots.body;
-  const bodyStyle = styleOf(bodyEl, true);
-  const floor = Math.max(18 * ky, Math.min(bodyStyle.fontSize, Math.round(bodyStyle.fontSize * 0.5)));
-  const preferred = Math.max(floor, Math.round(bodyStyle.fontSize * 0.7));
+  const chars = bodyParas.join(" ").replace(/\s+/g, " ").trim().length;
+  const templateStyle = styleOf(bodyEl, true);
+  const templateSize = templateStyle.fontSize;
+  const bodyStyle = { ...templateStyle, fontSize: Math.min(templateSize, ltBodySizeCap(chars) * ky) };
+  const floor = Math.max(18 * ky, Math.round(Math.min(templateSize * 0.5, bodyStyle.fontSize * 0.75)));
+  const preferred = Math.max(floor, Math.round(Math.min(templateSize * 0.7, bodyStyle.fontSize)));
   let elements = design.elements;
   const placed = (el?: LowerThirdElement) => (el ? elements.find((e) => e.id === el.id)! : undefined);
   const maxChars = band.design!.maxChars ?? DEFAULT_LT_MAX_CHARS;
-  const chars = bodyParas.join(" ").replace(/\s+/g, " ").trim().length;
   if (maxChars > 0 && chars > maxChars) s.warnings.push(`${chars} characters — over this lower third's limit of ${maxChars}. Split the slide.`);
   if (bodyParas.length) {
     // 1. Width: hug short text, widen for long text (up to the safe area) before growing taller.
@@ -507,7 +511,7 @@ function layoutDesignedLowerThird(s: RenderSlide, es: EditableSlide, band: Lower
     if (fitText(bodyParas, bodyStyle, wide, preferred).overflow) {
       const atPreferred = fitText(bodyParas, { ...bodyStyle, fontSize: preferred }, { w: wide.w, h: 1e6 }, preferred);
       const need = atPreferred.wrapped.length * preferred * bodyStyle.lineHeight + preferred * 0.4;
-      const maxGrow = Math.max(0, 1080 * 0.62 - designHeight(elements)) * ky;
+      const maxGrow = Math.max(0, 1080 * LT_MAX_HEIGHT - designHeight(elements)) * ky;
       const grow = Math.min(maxGrow, Math.max(0, need - wide.h)) / ky;
       if (grow > 0) elements = growDesign(elements, placed(bodyEl)!, grow);
     }
@@ -548,6 +552,17 @@ function layoutDesignedLowerThird(s: RenderSlide, es: EditableSlide, band: Lower
 /** Default limit on body text in a lower third; longer slides get a warning to split them. */
 export const DEFAULT_LT_MAX_CHARS = 200;
 const LT_SAFE = 0.04; // keep designs this far (of the width) from the canvas edges
+const LT_MAX_HEIGHT = 0.34; // a design never grows taller than this share of the canvas height
+
+/**
+ * Largest body text size (px on the 1080-high canvas) for a lower third of this many characters:
+ * progressively smaller as the text gets longer — about 70 px at 100 characters, 50 at 200, 40 at
+ * 300 — so the text block stays about the same height instead of pushing the design up the screen.
+ * Templates set smaller than this keep their own size.
+ */
+export function ltBodySizeCap(chars: number): number {
+  return 700 / Math.sqrt(Math.max(chars, 1));
+}
 
 export function measureTextWidth(text: string, style: TextStyle, size: number) {
   const ctx = ctx2d();
