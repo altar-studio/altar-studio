@@ -1,7 +1,7 @@
 /* Settings: church profile, displays, presentation behaviour, confidence, Bibles, workspace storage
  * and backups, shortcuts and about (spec "Navigation and first run"). */
 import * as React from "react";
-import { Archive, BookOpen, Building2, Download, FileInput, FolderOpen, Info, Keyboard, Monitor, Moon, Paintbrush, Presentation, RotateCcw, ScreenShare, Sun, Trash2, Upload } from "lucide-react";
+import { Archive, BookOpen, Building2, Download, FileInput, FolderOpen, Info, Keyboard, Mic, Monitor, Moon, Paintbrush, Presentation, RotateCcw, ScreenShare, Square, Sun, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,7 +12,9 @@ import { formatBytes, cn } from "@/lib/utils";
 import { BUNDLED_KJV_ID, installBundledKjv } from "@/lib/bundledBible";
 import { FX_OPTIONS } from "@/render/fx";
 import { useWorkspace } from "@/state/workspace";
-import { SECTIONS } from "@/state/ui";
+import { SECTIONS, useUI } from "@/state/ui";
+import { DEFAULT_SPEECH_MODEL, useSpeech } from "@/state/speech";
+import { DownloadProgress, LevelMeter, SilentWarning, downloadSpeechModel, installSpeechModelFromFile, toggleListening } from "../resources/Listening";
 import { OutputsPanel } from "../OutputsDialog";
 import { SHORTCUTS } from "../keyboard";
 import { AssetPicker, AssetThumb, FontChoiceFields } from "../editors/shared";
@@ -28,6 +30,7 @@ const TABS = [
   { id: "presentation", label: "Presentation", icon: Presentation },
   { id: "confidence", label: "Stage display", icon: ScreenShare },
   { id: "bibles", label: "Bibles", icon: BookOpen },
+  { id: "listening", label: "Listening", icon: Mic },
   { id: "import", label: "Document import", icon: FileInput },
   { id: "workspace", label: "Workspace & backups", icon: Archive },
   { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
@@ -35,7 +38,20 @@ const TABS = [
 ] as const;
 
 export function SettingsPage() {
-  const [tab, setTab] = React.useState<(typeof TABS)[number]["id"]>("church");
+  type TabId = (typeof TABS)[number]["id"];
+  const isTab = (t: string | null): t is TabId => TABS.some((x) => x.id === t);
+  const [tab, setTab] = React.useState<TabId>(() => {
+    const requested = useUI.getState().settingsTab;
+    return isTab(requested) ? requested : "church";
+  });
+  // Another part of the app asked for a tab (for example the Listen button's setup link).
+  const requested = useUI((s) => s.settingsTab);
+  React.useEffect(() => {
+    if (!requested) return;
+    if (isTab(requested)) setTab(requested);
+    useUI.setState({ settingsTab: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requested]);
   return (
     <div className="flex h-full">
       <nav className="flex w-60 shrink-0 flex-col gap-0.5 border-r border-hairline bg-panel-sunken/50 p-3">
@@ -62,6 +78,7 @@ export function SettingsPage() {
           {tab === "presentation" && <PresentationSettings />}
           {tab === "confidence" && <ConfidenceSettings />}
           {tab === "bibles" && <BibleSettings />}
+          {tab === "listening" && <ListeningSettings />}
           {tab === "import" && <ImportSettings />}
           {tab === "workspace" && <WorkspaceSettings />}
           {tab === "shortcuts" && <ShortcutSettings />}
@@ -571,6 +588,181 @@ function BibleSettings() {
   "rights": { "copyright": "…", "license": "…", "redistribution": "…", "attribution": "WEB" },
   "books": [ { "id": "GEN", "name": "Genesis", "chapters": [ ["verse 1", "verse 2", …], … ] }, … ] }`}
         </code>
+      </Card>
+    </Page>
+  );
+}
+
+function ListeningSettings() {
+  const models = useSpeech((s) => s.models);
+  const model = useSpeech((s) => s.model);
+  const devices = useSpeech((s) => s.devices);
+  const device = useSpeech((s) => s.device);
+  const download = useSpeech((s) => s.download);
+  const status = useSpeech((s) => s.status);
+  const level = useSpeech((s) => s.level);
+  const lastLine = useSpeech((s) => s.lines[s.lines.length - 1]);
+  const silent = useSpeech((s) => s.silent && s.status.state === "listening");
+  const on = status.state === "listening" || status.state === "loading";
+  React.useEffect(() => void useSpeech.getState().refresh().catch(() => {}), []);
+
+  // A new model or input applies at once while listening.
+  const restart = () => {
+    if (on) void useSpeech.getState().start().catch(() => {});
+  };
+  const defaultName = devices.find((d) => d.isDefault)?.name;
+  const deviceMissing = !!device && !devices.some((d) => d.id === device);
+
+  return (
+    <Page
+      title="Listening"
+      description="Altar Studio can listen to the preacher and list the Bible references it hears in the Scripture panel, ready for you to project. Speech is turned into text on this computer; no audio or text leaves it."
+    >
+      <Card>
+        <div>
+          <div className="font-semibold">Speech model</div>
+          <div className="text-xs text-muted-foreground">Downloaded once and kept on this computer. English only for now.</div>
+        </div>
+        <div className="flex flex-col gap-2" role="radiogroup" aria-label="Speech model">
+          {models.map((m) => {
+            const selected = m.id === model;
+            const busy = download?.id === m.id;
+            return (
+              <div key={m.id} className={cn("flex items-start gap-3 rounded-lg border p-3", selected && m.installed ? "border-primary/50 bg-primary/5" : "border-hairline")}>
+                <input
+                  type="radio"
+                  name="speech-model"
+                  className="mt-1 accent-[var(--color-primary)]"
+                  checked={selected}
+                  disabled={!m.installed}
+                  onChange={() => {
+                    useSpeech.getState().setModel(m.id);
+                    restart();
+                  }}
+                  aria-label={m.name}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">{m.name}</span>
+                    {m.installed ? <Badge variant="success">Installed</Badge> : <Badge variant="secondary">{m.downloadMb} MB</Badge>}
+                    {m.id === DEFAULT_SPEECH_MODEL && <Badge>Recommended</Badge>}
+                  </div>
+                  <div className="text-xs text-muted-foreground">{m.description}</div>
+                  {busy && (
+                    <div className="mt-2">
+                      <DownloadProgress received={download.received} total={download.total} onCancel={() => void useSpeech.getState().cancelDownload()} />
+                    </div>
+                  )}
+                </div>
+                {m.installed ? (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={async () => {
+                      if (!(await confirmDialog(`Remove the ${m.name} speech model from this computer? You can download it again later.`))) return;
+                      try {
+                        await useSpeech.getState().removeModel(m.id);
+                      } catch (e) {
+                        toast.error("Could not remove", { description: errorMessage(e) });
+                      }
+                    }}
+                  >
+                    <Trash2 /> Remove
+                  </Button>
+                ) : (
+                  !busy && (
+                    <Button size="xs" variant="secondary" disabled={!!download} onClick={() => void downloadSpeechModel(m.id)}>
+                      <Download /> Download
+                    </Button>
+                  )
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <div className="flex flex-col gap-2 border-t border-hairline pt-3 text-xs text-muted-foreground">
+          <div className="flex items-center gap-2">
+            <Button size="xs" variant="secondary" onClick={() => void installSpeechModelFromFile()}>
+              <Upload /> Install from file…
+            </Button>
+            <span>For a computer without internet: download a model's file elsewhere, then install it here.</span>
+          </div>
+          {models.some((m) => !m.installed) && (
+            <div className="flex flex-col gap-0.5 font-mono text-[10.5px] break-all select-text">
+              {models
+                .filter((m) => !m.installed)
+                .map((m) => (
+                  <span key={m.id}>{m.url}</span>
+                ))}
+            </div>
+          )}
+        </div>
+      </Card>
+
+      <Card>
+        <div>
+          <div className="font-semibold">Audio input</div>
+          <div className="text-xs text-muted-foreground">
+            Best results come from the sound desk: connect its output to this computer (a USB audio interface or line-in) and choose it here. A laptop microphone also hears the room.
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <SimpleSelect
+            size="default"
+            className="w-96"
+            value={device ?? "__default"}
+            onChange={(v) => {
+              useSpeech.getState().setDevice(v === "__default" ? null : v);
+              restart();
+            }}
+            options={[
+              { value: "__default", label: `System default${defaultName ? ` (${defaultName})` : ""}` },
+              ...devices.map((d) => ({ value: d.id, label: d.name })),
+              ...(deviceMissing ? [{ value: device!, label: "Disconnected input (using the system default)" }] : []),
+            ]}
+          />
+          <Button size="sm" variant="ghost" onClick={() => void useSpeech.getState().refresh()}>
+            <RotateCcw /> Refresh
+          </Button>
+        </div>
+        <div className="flex items-center gap-3 rounded-lg bg-panel-sunken p-3">
+          <Button size="sm" variant={on ? "secondary" : "default"} onClick={() => void toggleListening()}>
+            {on ? (
+              <>
+                <Square /> Stop
+              </>
+            ) : (
+              <>
+                <Mic /> Test
+              </>
+            )}
+          </Button>
+          <LevelMeter level={status.state === "listening" ? level : 0} bars={12} className="h-4" />
+          <span className={cn("min-w-0 flex-1 truncate text-xs", status.state === "error" || silent ? "text-warning" : "text-muted-foreground")} title={lastLine?.text}>
+            {status.state === "loading"
+              ? "Starting…"
+              : silent
+                ? "No sound is arriving from this input."
+                : status.state === "listening"
+                  ? (lastLine?.text ?? "Listening. Say “John three sixteen”.")
+                : status.state === "error"
+                  ? status.message
+                  : "Speak a reference to check the input and the model."}
+          </span>
+        </div>
+        {silent && <SilentWarning compact />}
+      </Card>
+
+      <Card className="text-xs text-muted-foreground">
+        <div className="font-medium text-foreground">Using it</div>
+        <ul className="flex list-disc flex-col gap-1 pl-4">
+          <li>
+            Press <span className="text-foreground">Listen</span> in the Scripture panel, or <Kbd>M</Kbd> outside text fields, to start or stop.
+          </li>
+          <li>References appear under Heard, newest first. Double-click or press Enter twice to project; nothing goes on screen by itself.</li>
+          <li>“Verse 17” after “John 3:16” is read as John 3:17. A chapter heard without a verse opens in the chapter browser.</li>
+          <li>The green light in the control bar shows when the microphone is on.</li>
+        </ul>
       </Card>
     </Page>
   );

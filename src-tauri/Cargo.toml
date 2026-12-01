@@ -33,6 +33,14 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 thiserror = "2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 quick-xml = "0.37"
+# Offline speech-to-text for spoken scripture references (speech.rs). sherpa-onnx links its
+# prebuilt static libraries (downloaded at build time); cpal captures the audio input; ureq, tar
+# and bzip2 download and unpack model archives.
+sherpa-onnx = "2.0.3"
+cpal = "0.18.2"
+ureq = "2.12"
+tar = "0.4"
+bzip2 = "0.4"
 
 # Display names from NSScreen (the same crates and versions tao already uses).
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -33,7 +33,7 @@ type Loaded = Record<string, ScriptureSnapshot | { error: string }>;
 
 const refKey = (r: DocumentReference) => (r.ref ? passageId(r.ref.translation, r.ref.book, r.ref.chapter, passageRanges(r.ref)) : `x:${r.text}`);
 
-export function DocumentScriptures({ entries, pack }: { entries: StagedEntry[]; pack: BiblePack | null }) {
+export function DocumentScriptures({ entries, pack, header = true }: { entries: StagedEntry[]; pack: BiblePack | null; header?: boolean }) {
   const live = usePresent((s) => s.live);
   const docs = React.useMemo(() => entries.map((e) => e.item.snapshot as PresentationData).filter((d) => d && Array.isArray(d.slides)), [entries]);
   const refs = React.useMemo(() => documentReferences(docs, pack), [docs, pack]);
@@ -110,6 +110,7 @@ export function DocumentScriptures({ entries, pack }: { entries: StagedEntry[]; 
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-document-scriptures>
+      {header && (
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-hairline px-3">
         <Icon className="size-3.5 shrink-0 text-brand" />
         <span className="min-w-0 flex-1 truncate text-[12px] font-semibold" title={title}>
@@ -119,6 +120,7 @@ export function DocumentScriptures({ entries, pack }: { entries: StagedEntry[]; 
           {refs.length} {refs.length === 1 ? "scripture" : "scriptures"}
         </span>
       </div>
+      )}
       {refs.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-4 text-center text-[12px] text-muted-foreground">
           <BookMarked className="size-5 opacity-60" />

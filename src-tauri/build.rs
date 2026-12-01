@@ -66,6 +66,16 @@ const COMMANDS: &[&str] = &[
     "output_open",
     "output_close",
     "output_identify",
+    "speech_models",
+    "speech_model_download",
+    "speech_model_cancel",
+    "speech_model_install",
+    "speech_model_remove",
+    "speech_devices",
+    "speech_status",
+    "speech_start",
+    "speech_stop",
+    "speech_open_privacy",
 ];
 
 fn main() {

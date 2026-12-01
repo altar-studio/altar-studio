@@ -46,6 +46,9 @@ interface UIStore {
   liveDetailsRequest: number;
   openLiveDetails: () => void;
   setPage: (p: Page) => void;
+  /** A Settings tab to open, consumed by the Settings page. */
+  settingsTab: string | null;
+  openSettings: (tab: string) => void;
   setSection: (s: SectionId) => void;
   cycleSection: (dir: 1 | -1, hidden: string[]) => void;
   openEditor: (r: EditorRequest | null) => void;
@@ -68,6 +71,8 @@ export const useUI = create<UIStore>((set, get) => ({
   liveDetailsRequest: 0,
   openLiveDetails: () => set((s) => ({ liveDetailsRequest: s.liveDetailsRequest + 1 })),
   setPage: (page) => set({ page }),
+  settingsTab: null,
+  openSettings: (settingsTab) => set({ page: "settings", settingsTab }),
   setSection: (section) =>
     set((s) => ({
       section,
