@@ -1,0 +1,228 @@
+/* Autopilot in the control bar: always visible while it is on ("Autopilot · The Word · slide 4 of
+ * 12"), with its switches per resource type, pause (A), show and the off switch in one popover.
+ * Altar Studio enforces every safety rule itself; this is where the operator sees and controls it. */
+import * as React from "react";
+import { toast } from "sonner";
+import { AlertTriangle, Download, Loader2, Pause, Play, Power, Radio, RotateCcw, SquareArrowOutUpRight } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/misc";
+import { Popover, PopoverContent, PopoverTrigger, Tip } from "@/components/ui/overlay";
+import { errorMessage, inTauri, type AutopilotStatus } from "@/lib/api";
+import { cn } from "@/lib/utils";
+import { autopilotActive, useAutopilot, type AutopilotType, type OnMode } from "@/state/autopilot";
+import { usePresent } from "@/state/present";
+import { Segmented } from "../editors/shared";
+
+const TYPES: { type: AutopilotType; name: string; kinds: string[] }[] = [
+  { type: "word", name: "The Word", kinds: ["sermon"] },
+  { type: "songs", name: "Songs & hymns", kinds: ["song", "hymn"] },
+];
+
+/** A status message as a sentence (Rust's messages have no full stop). */
+const sentence = (m: string) => (/[.!?]$/.test(m) ? m : `${m}.`);
+
+const failed = (s: AutopilotStatus) => s.phase === "stopped" || s.phase === "notInstalled" || s.phase === "error";
+
+/** Pause or resume Autopilot (A, and the popover). */
+export function toggleAutopilotPause() {
+  const s = useAutopilot.getState();
+  if (!autopilotActive(s.status)) return;
+  void s.togglePause().catch((e) => toast.error("Could not pause Autopilot", { description: errorMessage(e) }));
+}
+
+export function AutopilotPill() {
+  const status = useAutopilot((s) => s.status);
+  const live = usePresent((s) => s.live?.live);
+  const [open, setOpen] = React.useState(false);
+  const on = status.types.word !== "off" || status.types.songs !== "off";
+
+  // Say it once when Autopilot stops by itself: the operator is in manual control.
+  const reported = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (status.phase !== "stopped" || reported.current === status.message) return;
+    reported.current = status.message ?? "";
+    toast.error("Autopilot stopped", {
+      description: `${sentence(status.message ?? "It ended unexpectedly")} You are in manual control.`,
+      action: { label: "Restart", onClick: () => void useAutopilot.getState().restart() },
+    });
+  }, [status.phase, status.message]);
+
+  const followed = TYPES.find((t) => live && t.kinds.includes(live.kind) && status.types[t.type] !== "off");
+  const label = !on
+    ? "Autopilot"
+    : status.phase === "starting"
+      ? "Autopilot starting…"
+      : status.phase === "disconnected"
+        ? "Autopilot reconnecting…"
+        : status.phase === "stopped"
+          ? "Autopilot stopped"
+          : status.phase === "notInstalled"
+            ? "Autopilot not installed"
+            : status.phase === "error"
+              ? "Autopilot could not start"
+              : status.paused
+                ? "Autopilot paused"
+                : followed && live
+                  ? `Autopilot · ${followed.name} · slide ${live.index + 1} of ${live.slides.length}`
+                  : "Autopilot · idle";
+  const warn = on && (failed(status) || status.phase === "disconnected" || status.paused || !!status.listening?.silent || status.listening?.state === "error");
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <Tip label={on ? "Autopilot: pause, switches and status" : "Autopilot follows the service by listening"} shortcut={on ? "A = pause or resume" : undefined}>
+        <PopoverTrigger asChild>
+          <Button
+            variant={on ? "outline" : "ghost"}
+            className={cn(
+              "h-9 max-w-80 gap-2 rounded-full px-3 text-[12px]",
+              on && (warn ? "border-warning/50 text-foreground" : "border-success/40 text-foreground"),
+            )}
+            aria-label={label}
+          >
+            {on && status.phase === "starting" ? (
+              <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
+            ) : on && warn ? (
+              status.paused ? <Pause className="size-3.5 text-warning" /> : <AlertTriangle className="size-3.5 text-warning" />
+            ) : on ? (
+              <span className="relative flex size-2">
+                <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60" />
+                <span className="relative inline-flex size-2 rounded-full bg-success" />
+              </span>
+            ) : (
+              <Radio className="size-3.5" />
+            )}
+            <span className="truncate font-medium">{label}</span>
+          </Button>
+        </PopoverTrigger>
+      </Tip>
+      <PopoverContent side="top" align="end" className="w-[22rem] p-0">
+        <AutopilotPanel status={status} />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function AutopilotPanel({ status }: { status: AutopilotStatus }) {
+  const modes = useAutopilot((s) => s.modes);
+  const on = status.types.word !== "off" || status.types.songs !== "off";
+  const active = autopilotActive(status);
+  const act = (what: string, p: Promise<unknown>) => void p.catch((e) => toast.error(`Could not ${what}`, { description: errorMessage(e) }));
+
+  return (
+    <div className="flex flex-col text-[12.5px]">
+      <div className="flex items-center gap-2 border-b border-hairline px-3.5 py-2.5">
+        <Radio className="size-4 text-brand" />
+        <span className="font-semibold">Autopilot</span>
+        <span className="rounded bg-primary/15 px-1.5 py-px text-[10px] font-semibold tracking-wide text-brand uppercase">Beta</span>
+        <span className="ml-auto truncate text-[11px] text-muted-foreground">{statusLine(status)}</span>
+      </div>
+
+      <div className="flex flex-col gap-2.5 px-3.5 py-3">
+        {TYPES.map(({ type, name }) => {
+          const mode = status.types[type];
+          return (
+            <div key={type} className="flex items-center gap-2.5">
+              <Switch checked={mode !== "off"} onCheckedChange={(v) => act("switch Autopilot", useAutopilot.getState().setOn(type, v))} aria-label={`Autopilot for ${name}`} />
+              <span className={cn("flex-1", mode === "off" && "text-muted-foreground")}>{name}</span>
+              <Segmented<OnMode>
+                value={mode === "off" ? modes[type] : mode}
+                onChange={(m) => act("change the mode", useAutopilot.getState().setMode(type, m))}
+                options={[
+                  { value: "suggest", label: "Suggest" },
+                  { value: "auto", label: "Auto" },
+                ]}
+              />
+            </div>
+          );
+        })}
+        <p className="text-[11px] leading-snug text-muted-foreground">
+          Suggest puts Autopilot's next slide in Preview for you to confirm. Auto moves Live within the safety rules: never past the last slide, never during Black, Logo or Clear Text, and it holds back
+          whenever you act. In this beta Autopilot listens and shows what it hears; following the speaker comes next.
+        </p>
+      </div>
+
+      {on && <Listening status={status} />}
+
+      {on && (
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-hairline px-3.5 py-2.5">
+          {status.phase === "notInstalled" ? (
+            <Button size="sm" onClick={() => openDownload(status.downloadUrl)}>
+              <Download /> Get Autopilot
+            </Button>
+          ) : failed(status) ? (
+            <Button size="sm" onClick={() => act("restart Autopilot", useAutopilot.getState().restart())}>
+              <RotateCcw /> Restart
+            </Button>
+          ) : (
+            <>
+              <Button size="sm" variant="secondary" disabled={!active} onClick={toggleAutopilotPause}>
+                {status.paused ? <Play /> : <Pause />} {status.paused ? "Resume" : "Pause"}
+              </Button>
+              <Button size="sm" variant="secondary" disabled={status.phase !== "connected"} onClick={() => act("show Autopilot", useAutopilot.getState().show())}>
+                <SquareArrowOutUpRight /> Show Autopilot
+              </Button>
+            </>
+          )}
+          <Button size="sm" variant="ghost" className="ml-auto" onClick={() => act("turn Autopilot off", useAutopilot.getState().turnOff())}>
+            <Power /> Turn off
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Listening({ status }: { status: AutopilotStatus }) {
+  const l = status.listening;
+  if (failed(status)) {
+    return (
+      <div className="flex items-start gap-2 border-t border-hairline px-3.5 py-2.5 text-[11.5px] text-warning">
+        <AlertTriangle className="mt-px size-3.5 shrink-0" />
+        <span>{sentence(status.message ?? "Autopilot is not running")} You are in manual control.</span>
+      </div>
+    );
+  }
+  const text = !l
+    ? status.phase === "connected"
+      ? "Waiting for Autopilot to start listening…"
+      : "Autopilot is starting…"
+    : l.state === "listening"
+      ? l.silent
+        ? `No sound from ${l.input ?? "the input"}`
+        : `Listening on ${l.input ?? "the default input"}${l.model ? ` · ${l.model}` : ""}`
+      : l.state === "loading"
+        ? "Starting to listen…"
+        : l.state === "error"
+          ? (l.message ?? "Not listening")
+          : "Not listening";
+  const bad = l?.silent || l?.state === "error";
+  return <div className={cn("border-t border-hairline px-3.5 py-2.5 text-[11.5px]", bad ? "text-warning" : "text-muted-foreground")}>{text}</div>;
+}
+
+function statusLine(s: AutopilotStatus): string {
+  switch (s.phase) {
+    case "off":
+      return "Off";
+    case "starting":
+      return "Starting…";
+    case "connected":
+      return s.paused ? "Paused" : s.peer?.local ? "Running on this computer" : `Running on ${s.peer?.host ?? "another computer"}`;
+    case "disconnected":
+      return "Reconnecting…";
+    case "stopped":
+      return "Stopped";
+    case "notInstalled":
+      return "Not installed";
+    case "error":
+      return "Could not start";
+  }
+}
+
+function openDownload(url: string) {
+  if (!url) return;
+  if (!inTauri) {
+    window.open(url, "_blank");
+    return;
+  }
+  void import("@tauri-apps/plugin-opener").then(({ openUrl }) => openUrl(url)).catch((e) => toast.error("Could not open the download page", { description: errorMessage(e) }));
+}

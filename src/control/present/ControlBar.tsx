@@ -11,6 +11,7 @@ import { breakerSlide } from "@/render/layout";
 import { uid } from "@/lib/utils";
 import { Logo } from "../ControlApp";
 import { ListeningPill } from "../resources/Listening";
+import { AutopilotPill } from "./AutopilotPill";
 
 export function ControlBar() {
   const live = usePresent((s) => s.live);
@@ -109,6 +110,7 @@ export function ControlBar() {
       </Tip>
 
       <div className="ml-auto flex items-center gap-2">
+        <AutopilotPill />
         <ListeningPill />
         <StatusText />
         <Tip label="Clear live content to black">

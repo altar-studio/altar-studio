@@ -1,0 +1,11 @@
+{
+  "name": "altar-autopilot",
+  "private": true,
+  "version": "0.1.0-beta.1",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "tauri": "tauri"
+  }
+}

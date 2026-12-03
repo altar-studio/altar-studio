@@ -1,0 +1,97 @@
+/* Autopilot's commands and events (src-tauri/src/lib.rs, link.rs, listen.rs). */
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
+export type TypeMode = "off" | "suggest" | "auto";
+export interface Types {
+  word: TypeMode;
+  songs: TypeMode;
+}
+
+export interface LiveInfo {
+  revision: number;
+  itemId: string | null;
+  kind: string | null;
+  title: string | null;
+  index: number;
+  count: number;
+  output: "content" | "black" | "logo";
+  clearText: boolean;
+  transition: boolean;
+}
+
+export interface SlideText {
+  label: string;
+  section: string | null;
+  text: string;
+}
+
+export interface ItemText {
+  itemId: string;
+  kind: string;
+  title: string;
+  sourceRevision: number;
+  slides: SlideText[];
+}
+
+export interface View {
+  link: "standalone" | "connecting" | "connected" | "disconnected" | "refused";
+  message: string | null;
+  studioVersion: string | null;
+  types: Types;
+  paused: boolean;
+  live: LiveInfo | null;
+  item: ItemText | null;
+  holdUntil: number | null;
+  lastResult: { accepted: boolean; message: string; at: number } | null;
+  model: string;
+  device: string | null;
+  version: string;
+}
+
+export interface SpeechStatus {
+  session: number;
+  state: "off" | "loading" | "listening" | "error";
+  model: string | null;
+  device: string | null;
+  input: string | null;
+  message: string | null;
+}
+
+export interface Transcript {
+  session: number;
+  utterance: number;
+  text: string;
+  final: boolean;
+}
+
+export interface SpeechModel {
+  id: string;
+  name: string;
+  description: string;
+  downloadMb: number;
+  installed: boolean;
+}
+
+export interface InputDevice {
+  id: string;
+  name: string;
+  isDefault: boolean;
+}
+
+export const api = {
+  view: () => invoke<View>("view"),
+  step: () => invoke<void>("step"),
+  hide: () => invoke<void>("hide"),
+  listenStatus: () => invoke<SpeechStatus>("listen_status"),
+  models: () => invoke<SpeechModel[]>("speech_models"),
+  devices: () => invoke<InputDevice[]>("speech_devices"),
+  download: (id: string) => invoke<SpeechModel[]>("speech_model_download", { id }),
+  setListenChoice: (model: string, device: string | null) => invoke<void>("set_listen_choice", { model, device }),
+};
+
+export { listen };
+
+export function errorMessage(e: unknown): string {
+  return typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
+}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-autopilot-show"
+description = "Enables the autopilot_show command without any pre-configured scope."
+commands.allow = ["autopilot_show"]
+
+[[permission]]
+identifier = "deny-autopilot-show"
+description = "Denies the autopilot_show command without any pre-configured scope."
+commands.deny = ["autopilot_show"]

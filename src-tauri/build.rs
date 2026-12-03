@@ -76,6 +76,11 @@ const COMMANDS: &[&str] = &[
     "speech_start",
     "speech_stop",
     "speech_open_privacy",
+    "autopilot_status",
+    "autopilot_set",
+    "autopilot_pause",
+    "autopilot_show",
+    "autopilot_restart",
 ];
 
 fn main() {

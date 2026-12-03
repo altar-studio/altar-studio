@@ -533,6 +533,23 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "speech_stop":
       mockSpeechStop();
       return null;
+    /* ---------------- Autopilot (needs the desktop app) ---------------- */
+    case "autopilot_status":
+    case "autopilot_pause":
+    case "autopilot_restart":
+      return { phase: "off", types: { word: "off", songs: "off" }, paused: false, message: null, peer: null, listening: null, downloadUrl: "" };
+    case "autopilot_set":
+      return {
+        phase: a.types.word === "off" && a.types.songs === "off" ? "off" : "notInstalled",
+        types: a.types,
+        paused: false,
+        message: "Autopilot needs the desktop app",
+        peer: null,
+        listening: null,
+        downloadUrl: "",
+      };
+    case "autopilot_show":
+      return null;
     case "speech_model_install":
     case "package_export":
     case "package_inspect":

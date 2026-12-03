@@ -1,0 +1,17 @@
+[package]
+name = "altar-speech"
+version = "0.1.0"
+description = "Offline speech-to-text shared by Altar Studio and the Autopilot app"
+license = "MIT"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# sherpa-onnx links its prebuilt static libraries (downloaded at build time); cpal captures the
+# audio input; ureq, tar and bzip2 download and unpack model archives.
+sherpa-onnx = "2.0.3"
+cpal = "0.18.2"
+ureq = "2.12"
+tar = "0.4"
+bzip2 = "0.4"

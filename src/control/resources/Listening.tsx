@@ -5,7 +5,7 @@
 import * as React from "react";
 import { create } from "zustand";
 import { toast } from "sonner";
-import { AlertTriangle, BookMarked, Download, Loader2, Mic, RotateCcw, Upload, X } from "lucide-react";
+import { AlertTriangle, BookMarked, Download, Loader2, Mic, Radio, RotateCcw, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/misc";
 import { Popover, PopoverAnchor, PopoverContent, Tip } from "@/components/ui/overlay";
@@ -15,6 +15,7 @@ import { loadPassage, passageItem, startScriptureDrag, type PassageRef } from "@
 import type { BiblePack, ScriptureSnapshot } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { targetForItem, usePresent } from "@/state/present";
+import { autopilotActive, useAutopilot } from "@/state/autopilot";
 import { useSpeech, type HeardReference } from "@/state/speech";
 import { useUI } from "@/state/ui";
 
@@ -25,7 +26,8 @@ const isOn = (state: string) => state === "listening" || state === "loading";
 
 /** True while there is something to show in the Heard list. */
 export function useShowHeard() {
-  return useSpeech((s) => s.status.state !== "off" || s.heard.length > 0 || s.lines.length > 0);
+  const autopilot = useAutopilot((s) => autopilotActive(s.status));
+  return useSpeech((s) => autopilot || s.status.state !== "off" || s.heard.length > 0 || s.lines.length > 0);
 }
 
 /* ---------------- Actions ---------------- */
@@ -81,6 +83,10 @@ export function SilentWarning({ compact = false }: { compact?: boolean }) {
 export async function toggleListening() {
   const s = useSpeech.getState();
   if (isOn(s.status.state)) return s.stop().catch((e) => toast.error("Could not stop listening", { description: errorMessage(e) }));
+  if (autopilotActive(useAutopilot.getState().status)) {
+    toast.message("Autopilot is listening", { description: "Its Heard list shows here. Turn Autopilot off to use Listen." });
+    return;
+  }
   const model = s.models.find((m) => m.id === s.model);
   if (model && !model.installed) {
     toast.message(`Listening needs the ${model.name} speech model`, {
@@ -168,6 +174,26 @@ export function DownloadProgress({ received, total, onCancel }: { received: numb
 /* ---------------- Listen button ---------------- */
 
 export function ListenButton() {
+  const autopilot = useAutopilot((s) => autopilotActive(s.status));
+  if (autopilot) return <AutopilotListening />;
+  return <ListenToggle />;
+}
+
+/** While Autopilot is on, it does the listening: Listen is off and says why. */
+function AutopilotListening() {
+  return (
+    <Tip label="Autopilot is listening. Turn Autopilot off in the control bar to use Listen.">
+      <span className="inline-flex">
+        <Button variant="secondary" disabled aria-label="Autopilot is listening" className="gap-1.5 px-2 @[37rem]:px-3">
+          <Radio />
+          <span className="hidden @[37rem]:inline">Autopilot is listening</span>
+        </Button>
+      </span>
+    </Tip>
+  );
+}
+
+function ListenToggle() {
   const status = useSpeech((s) => s.status);
   const level = useSpeech((s) => s.level);
   const silent = useSpeech((s) => s.silent && s.status.state === "listening");
@@ -307,6 +333,8 @@ function ago(at: number, now: number) {
 type Loaded = Record<string, ScriptureSnapshot | { error: string }>;
 
 export function HeardScriptures({ pack, header = true, onOpenChapter }: { pack: BiblePack | null; header?: boolean; onOpenChapter: (text: string) => void }) {
+  const viaAutopilot = useAutopilot((s) => autopilotActive(s.status));
+  const autopilotListening = useAutopilot((s) => s.status.listening?.state);
   const heard = useSpeech((s) => s.heard);
   const status = useSpeech((s) => s.status);
   const lines = useSpeech((s) => s.lines);
@@ -380,7 +408,7 @@ export function HeardScriptures({ pack, header = true, onOpenChapter }: { pack: 
 
   const liveId = live?.live?.itemId;
   const previewId = live?.preview?.itemId;
-  const on = isOn(status.state);
+  const on = isOn(status.state) || (viaAutopilot && isOn(autopilotListening ?? "off"));
   const latest = lines[lines.length - 1];
 
   return (
@@ -389,7 +417,17 @@ export function HeardScriptures({ pack, header = true, onOpenChapter }: { pack: 
         <div className="flex h-9 shrink-0 items-center gap-2 border-b border-hairline px-3">
           <Mic className={cn("size-3.5 shrink-0", on ? "text-success" : "text-muted-foreground")} />
           <span className="text-[12px] font-semibold">Heard</span>
-          <span className="text-[10.5px] text-muted-foreground">{status.state === "listening" ? "listening" : status.state === "loading" ? "starting…" : "stopped"}</span>
+          <span className="text-[10.5px] text-muted-foreground">
+            {viaAutopilot
+              ? autopilotListening === "listening"
+                ? "Autopilot is listening"
+                : "Autopilot is starting…"
+              : status.state === "listening"
+                ? "listening"
+                : status.state === "loading"
+                  ? "starting…"
+                  : "stopped"}
+          </span>
           <span className="ml-auto shrink-0 text-[10.5px] text-muted-foreground">
             {rows.length} {rows.length === 1 ? "scripture" : "scriptures"}
           </span>

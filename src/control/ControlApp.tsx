@@ -24,6 +24,7 @@ import { OutputsDialog } from "./OutputsDialog";
 import { EditorHost } from "./editors/EditorHost";
 import { DocumentImportDialog } from "./import/DocumentImportDialog";
 import { useSpeech } from "@/state/speech";
+import { useAutopilot } from "@/state/autopilot";
 
 export function ControlApp() {
   const ready = useWorkspace((s) => s.ready);
@@ -44,6 +45,7 @@ export function ControlApp() {
       if (!ws.ready) return;
       cleanup = await usePresent.getState().init();
       void useSpeech.getState().init().catch((e) => console.error("Listening unavailable:", errorMessage(e)));
+      void useAutopilot.getState().init().catch((e) => console.error("Autopilot unavailable:", errorMessage(e)));
       await useService.getState().loadList();
       if (ws.info?.firstRun) {
         setFirstRun(true);

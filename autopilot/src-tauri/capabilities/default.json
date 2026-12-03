@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "Autopilot's window: its own state, listening settings and test controls.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

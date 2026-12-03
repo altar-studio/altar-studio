@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-autopilot-set"
+description = "Enables the autopilot_set command without any pre-configured scope."
+commands.allow = ["autopilot_set"]
+
+[[permission]]
+identifier = "deny-autopilot-set"
+description = "Denies the autopilot_set command without any pre-configured scope."
+commands.deny = ["autopilot_set"]

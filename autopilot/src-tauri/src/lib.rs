@@ -1,0 +1,191 @@
+//! Altar Studio Autopilot (Phase 0: the app shell).
+//!
+//! Autopilot connects to Altar Studio over the Autopilot Link, listens to the service with the
+//! same speech engine as Altar Studio's Listen, and sends small, specific commands back. Altar
+//! Studio decides whether to carry them out. In this phase Autopilot only listens, shows what is
+//! live and what it hears, forwards the text to Altar Studio's Heard list, and has a test button
+//! that steps Live forward; following the speaker comes in Phase 1.
+//!
+//! Launched by Altar Studio (mode A), it starts hidden, reads the Link address and its one-time
+//! key from standard input, and exits when standard input closes (Altar Studio has gone). Closing
+//! its window only hides it.
+
+mod link;
+mod listen;
+
+use std::io::BufRead;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use autopilot_link::{self as wire, Launch};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+/// Everything the window shows, sent whole on every change (it is small).
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct View {
+    /// "standalone" | "connecting" | "connected" | "disconnected" | "refused"
+    pub link: &'static str,
+    pub message: Option<String>,
+    pub studio_version: Option<String>,
+    pub types: wire::Types,
+    pub paused: bool,
+    pub live: Option<wire::LiveInfo>,
+    pub item: Option<wire::ItemText>,
+    /// Altar Studio said the operator is acting; Autopilot holds back until then (ms since epoch).
+    pub hold_until: Option<u64>,
+    pub last_result: Option<CommandResult>,
+    pub model: String,
+    pub device: Option<String>,
+    pub version: String,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandResult {
+    pub accepted: bool,
+    pub message: String,
+    pub at: u64,
+}
+
+pub struct App {
+    pub launch: Option<Launch>,
+    pub models_dir: PathBuf,
+    pub view: Mutex<View>,
+    /// Messages for Altar Studio while connected.
+    pub out: Mutex<Option<tokio::sync::mpsc::UnboundedSender<wire::ToStudio>>>,
+}
+
+impl App {
+    pub fn send(&self, msg: wire::ToStudio) {
+        if let Some(tx) = self.out.lock().ok().and_then(|o| o.clone()) {
+            let _ = tx.send(msg);
+        }
+    }
+}
+
+/// Change the view and tell the window.
+pub fn update(app: &AppHandle, f: impl FnOnce(&mut View)) {
+    let state = app.state::<Arc<App>>();
+    let Ok(mut v) = state.view.lock() else { return };
+    f(&mut v);
+    let _ = app.emit("autopilot:view", v.clone());
+}
+
+pub fn show(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+/// Launched by Altar Studio: the first line on standard input says where to connect.
+fn read_launch() -> Option<Launch> {
+    if !std::env::args().any(|a| a == wire::LAUNCH_ARG) {
+        return None;
+    }
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line).ok()?;
+    wire::decode::<Launch>(line.trim()).ok()
+}
+
+/// Mode A: when Altar Studio goes away its end of standard input closes, and Autopilot goes too.
+fn exit_with_studio(app: AppHandle) {
+    std::thread::spawn(move || {
+        let stdin = std::io::stdin();
+        let mut lines = stdin.lock().lines();
+        while let Some(Ok(_)) = lines.next() {}
+        app.exit(0);
+    });
+}
+
+/* ---------------- Commands from the window ---------------- */
+
+#[tauri::command]
+fn view(state: State<'_, Arc<App>>) -> View {
+    state.view.lock().map(|v| v.clone()).unwrap_or_default()
+}
+
+/// Test control for Phase 0: ask Altar Studio to move Live forward one slide.
+#[tauri::command]
+fn step(state: State<'_, Arc<App>>) -> Result<(), String> {
+    let revision = state.view.lock().ok().and_then(|v| v.live.as_ref().map(|l| l.revision)).ok_or("Nothing is live")?;
+    if state.out.lock().map(|o| o.is_none()).unwrap_or(true) {
+        return Err("Not connected to Altar Studio".into());
+    }
+    state.send(wire::ToStudio::Command { id: wire::new_key()[..16].to_string(), expected_revision: revision, command: wire::Command::Step });
+    Ok(())
+}
+
+#[tauri::command]
+fn hide(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let launch = read_launch();
+    let background = launch.as_ref().is_some_and(|l| l.background);
+    let launched = launch.is_some();
+    tauri::Builder::default()
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let models_dir = match launch.as_ref().and_then(|l| l.models_dir.clone()) {
+                Some(dir) => PathBuf::from(dir),
+                None => app.path().app_local_data_dir()?.join("speech-models"),
+            };
+            let model = launch.as_ref().and_then(|l| l.model.clone()).unwrap_or_else(|| altar_speech::DEFAULT_MODEL.to_string());
+            let device = launch.as_ref().and_then(|l| l.device.clone());
+            let view = View {
+                link: if launched { "connecting" } else { "standalone" },
+                message: (!launched).then(|| "Turn Autopilot on in Altar Studio to start it.".to_string()),
+                model,
+                device,
+                version: app.package_info().version.to_string(),
+                ..View::default()
+            };
+            app.manage(Arc::new(App { launch: launch.clone(), models_dir, view: Mutex::new(view), out: Mutex::new(None) }));
+            app.manage(listen::ListenState::default());
+
+            if background {
+                #[cfg(target_os = "macos")]
+                let _ = handle.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            } else {
+                show(&handle);
+            }
+            if launched {
+                exit_with_studio(handle.clone());
+                tauri::async_runtime::spawn(link::run(handle.clone()));
+            }
+            Ok(())
+        })
+        .on_window_event(move |window, event| {
+            // Launched by Altar Studio, closing the window only hides it: Autopilot keeps running.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if launched {
+                    api.prevent_close();
+                    hide(window.app_handle().clone());
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            view,
+            step,
+            hide,
+            listen::speech_models,
+            listen::speech_devices,
+            listen::speech_model_download,
+            listen::set_listen_choice,
+            listen::listen_status,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Altar Studio Autopilot");
+}

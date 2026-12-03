@@ -5,6 +5,7 @@
 //! committed audience state.
 
 mod assets;
+mod autopilot;
 mod backup;
 mod bible;
 mod coordinator;
@@ -56,11 +57,14 @@ pub fn run() {
         .manage(AppState::default())
         .manage(coordinator::Coordinator::default())
         .manage(speech::SpeechState::default())
+        .manage(autopilot::AutopilotState::default())
         .setup(move |app| {
             if let Err(e) = workspace::open_initial(app.handle()) {
                 eprintln!("Failed to open workspace: {e}");
             }
             outputs::spawn_display_watch(app.handle().clone());
+            #[cfg(debug_assertions)]
+            autopilot::dev_autostart(app.handle());
             // Splash window first; it opens the control window after two seconds.
             splash::start(app.handle(), launched);
             Ok(())
@@ -140,12 +144,18 @@ pub fn run() {
             speech::speech_start,
             speech::speech_stop,
             speech::speech_open_privacy,
+            autopilot::autopilot_status,
+            autopilot::autopilot_set,
+            autopilot::autopilot_pause,
+            autopilot::autopilot_show,
+            autopilot::autopilot_restart,
         ])
         .on_window_event(|window, event| {
             // Closing the control window ends the session: close every output window too.
             if window.label() == "control" {
                 if let tauri::WindowEvent::CloseRequested { .. } = event {
                     use tauri::Manager;
+                    autopilot::shutdown(window.app_handle());
                     for (label, w) in window.app_handle().webview_windows() {
                         if label != "control" {
                             let _ = w.destroy();

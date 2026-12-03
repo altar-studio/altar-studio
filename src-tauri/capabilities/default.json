@@ -92,6 +92,11 @@
     "allow-speech-status",
     "allow-speech-start",
     "allow-speech-stop",
-    "allow-speech-open-privacy"
+    "allow-speech-open-privacy",
+    "allow-autopilot-status",
+    "allow-autopilot-set",
+    "allow-autopilot-pause",
+    "allow-autopilot-show",
+    "allow-autopilot-restart"
   ]
 }

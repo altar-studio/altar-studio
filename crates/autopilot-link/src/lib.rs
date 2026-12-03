@@ -1,0 +1,427 @@
+//! The Autopilot Link: the socket connection between Altar Studio and the Autopilot app.
+//!
+//! Altar Studio runs a WebSocket server and Autopilot connects to it, on the same computer (mode A:
+//! loopback only, with a one-time key handed over at launch) or from another computer on the same
+//! network (mode B: paired and encrypted). The messages are the same in both modes: JSON objects
+//! tagged by `type`, one per WebSocket message.
+//!
+//! Commands describe intent ("step one slide forward"), never key presses, and every command names
+//! the Live revision Autopilot based its decision on. Altar Studio carries a command out only when
+//! Live is still at that revision and its own safety rules allow it; otherwise it answers with a
+//! [`Refusal`].
+
+use serde::{Deserialize, Serialize};
+
+/// Bumped whenever a message changes incompatibly. Both sides refuse a different number.
+pub const PROTOCOL: u32 = 1;
+/// How often each side sends a heartbeat.
+pub const HEARTBEAT_MS: u64 = 2_000;
+/// Silence after which the other side counts as gone (Wi-Fi drop, crash, sleep).
+pub const TIMEOUT_MS: u64 = 7_000;
+/// The first message must arrive this soon after connecting.
+pub const HELLO_TIMEOUT_MS: u64 = 5_000;
+/// The largest message either side accepts (a long sermon's text fits many times over).
+pub const MAX_MESSAGE_BYTES: usize = 4 << 20;
+/// The argument Altar Studio starts Autopilot with; the launch details follow on standard input.
+pub const LAUNCH_ARG: &str = "--altar-studio";
+
+/* ---------------- Resource types ---------------- */
+
+/// What Autopilot may do for one resource type.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum TypeMode {
+    /// Autopilot stays idle while this type is live.
+    #[default]
+    Off,
+    /// Autopilot puts its next slide in Preview; the operator confirms.
+    Suggest,
+    /// Autopilot moves Live itself, within the safety rules.
+    Auto,
+}
+
+/// The resource types Autopilot can follow in version 1.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ResourceType {
+    /// The Word (sermon presentations), with the scriptures opened during them.
+    Word,
+    /// Songs and hymns.
+    Songs,
+}
+
+impl ResourceType {
+    /// The resource type of a schedule item kind, if Autopilot can follow it at all.
+    pub fn of_kind(kind: &str) -> Option<Self> {
+        match kind {
+            "sermon" => Some(ResourceType::Word),
+            "song" | "hymn" => Some(ResourceType::Songs),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ResourceType::Word => "The Word",
+            ResourceType::Songs => "Songs & hymns",
+        }
+    }
+}
+
+/// The mode for each resource type. Autopilot listens while any of them is on.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Types {
+    pub word: TypeMode,
+    pub songs: TypeMode,
+}
+
+impl Types {
+    pub fn get(&self, t: ResourceType) -> TypeMode {
+        match t {
+            ResourceType::Word => self.word,
+            ResourceType::Songs => self.songs,
+        }
+    }
+
+    /// The mode for a schedule item kind; `Off` for kinds Autopilot does not follow.
+    pub fn for_kind(&self, kind: &str) -> TypeMode {
+        ResourceType::of_kind(kind).map(|t| self.get(t)).unwrap_or(TypeMode::Off)
+    }
+
+    pub fn any_on(&self) -> bool {
+        self.word != TypeMode::Off || self.songs != TypeMode::Off
+    }
+}
+
+/* ---------------- Autopilot → Altar Studio ---------------- */
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ToStudio {
+    /// The first message on every connection.
+    Hello(Hello),
+    /// Ask Altar Studio to act. Answered by [`ToAutopilot::Result`] with the same `id`.
+    Command {
+        /// Unique per command; a repeated id is carried out once.
+        id: String,
+        /// The Live revision the decision was based on. Altar Studio refuses the command if Live
+        /// has changed since.
+        expected_revision: u64,
+        command: Command,
+    },
+    /// Speech heard, so Altar Studio's Heard list keeps working while Autopilot listens. Partial
+    /// text repeats the utterance number until `final`.
+    Transcript {
+        utterance: u64,
+        text: String,
+        #[serde(rename = "final")]
+        is_final: bool,
+    },
+    /// Autopilot's listening state, shown in Altar Studio's status pill.
+    Listening(ListeningStatus),
+    Ping { at: u64 },
+    Pong { at: u64 },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Hello {
+    /// The app's name, for messages ("Altar Studio Autopilot").
+    pub app: String,
+    /// The app's version (shown to the operator; compatibility is decided by `protocol`).
+    pub version: String,
+    pub protocol: u32,
+    /// The computer's name, shown in Altar Studio ("Autopilot on SOUND-DESK").
+    pub host: String,
+    pub auth: Auth,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "method", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Auth {
+    /// Mode A: the one-time key Altar Studio handed over when it launched Autopilot.
+    Key { key: String },
+    /// Mode B: a computer paired earlier. The encrypted channel has already proved who it is.
+    Paired { device_id: String },
+}
+
+/// What Autopilot asks for. A deliberately narrow list: nothing here edits or deletes anything.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Command {
+    /// Move the live item forward by one slide. Holds at the last slide.
+    Step,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum ListenState {
+    #[default]
+    Off,
+    Loading,
+    Listening,
+    Error,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ListeningStatus {
+    pub state: ListenState,
+    /// The speech model in use.
+    pub model: Option<String>,
+    /// The name of the audio input in use.
+    pub input: Option<String>,
+    /// Why listening stopped, when `state` is `Error`.
+    pub message: Option<String>,
+    /// Nothing at all has arrived from the input for a few seconds.
+    #[serde(default)]
+    pub silent: bool,
+}
+
+/* ---------------- Altar Studio → Autopilot ---------------- */
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ToAutopilot {
+    /// The Hello was accepted. Live state and the live item's text follow at once.
+    Welcome {
+        studio_version: String,
+        protocol: u32,
+        types: Types,
+        paused: bool,
+    },
+    /// The Hello was refused; the connection closes after this.
+    Refused { reason: String },
+    /// Live changed (sent on every change that matters to Autopilot).
+    Live(LiveInfo),
+    /// The text of the live item, slide by slide, exactly as laid out on screen. Sent before the
+    /// first [`ToAutopilot::Live`] that names a new item, and again when its content changes.
+    ItemText(ItemText),
+    /// The operator acted on Live. Autopilot holds back; Altar Studio also refuses its commands
+    /// for `hold_ms`.
+    OperatorActivity { hold_ms: u64 },
+    /// The operator switched types or modes, or paused or resumed Autopilot.
+    Settings { types: Types, paused: bool },
+    /// The answer to a [`ToStudio::Command`].
+    Result {
+        id: String,
+        accepted: bool,
+        refusal: Option<Refusal>,
+        /// Live's revision after the command (the new one when accepted).
+        revision: u64,
+    },
+    /// The operator asked to see Autopilot's window.
+    Show,
+    /// Altar Studio is ending the connection on purpose (Autopilot turned off, or quitting).
+    Bye { reason: String },
+    Ping { at: u64 },
+    Pong { at: u64 },
+}
+
+/// What is on Live, as far as Autopilot needs to know.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveInfo {
+    pub revision: u64,
+    pub item_id: Option<String>,
+    /// The schedule item kind ("sermon", "song", "hymn", "scripture", …).
+    pub kind: Option<String>,
+    pub title: Option<String>,
+    pub index: usize,
+    pub count: usize,
+    /// "content", "black" or "logo".
+    pub output: String,
+    pub clear_text: bool,
+    /// A timed breaker is running before the next item goes live.
+    pub transition: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemText {
+    pub item_id: String,
+    pub kind: String,
+    pub title: String,
+    pub source_revision: i64,
+    pub slides: Vec<SlideText>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SlideText {
+    /// The slide's label in Altar Studio ("Verse 1", "Point 2", …).
+    pub label: String,
+    /// The song section or Word part it belongs to, when there is one.
+    pub section: Option<String>,
+    /// The words on the slide.
+    pub text: String,
+}
+
+/// Why Altar Studio did not carry out a command.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Refusal {
+    /// Live changed after Autopilot decided.
+    Stale,
+    /// The command id was seen before; it was carried out (or refused) the first time.
+    Duplicate,
+    /// The operator paused Autopilot.
+    Paused,
+    /// The live item's type is off, or not one Autopilot follows.
+    NotEnabled,
+    /// The live item's type is in Suggest mode, so Autopilot may not move Live.
+    SuggestOnly,
+    /// The operator acted on Live a moment ago.
+    OperatorActive,
+    /// Too soon after Autopilot's last move.
+    TooSoon,
+    Black,
+    Logo,
+    ClearText,
+    /// A timed breaker is running.
+    Transition,
+    NothingLive,
+    /// The live item is on its last slide. Autopilot never moves to the next schedule item.
+    LastSlide,
+    /// The next slide's content is not ready (a missing font or file).
+    NotReady,
+}
+
+impl Refusal {
+    /// A sentence for the operator and Autopilot's window.
+    pub fn message(self) -> &'static str {
+        match self {
+            Refusal::Stale => "Live changed before the command arrived",
+            Refusal::Duplicate => "Already handled",
+            Refusal::Paused => "Autopilot is paused",
+            Refusal::NotEnabled => "Autopilot is off for this item",
+            Refusal::SuggestOnly => "Autopilot only suggests for this item",
+            Refusal::OperatorActive => "The operator is controlling Live",
+            Refusal::TooSoon => "Too soon after the last move",
+            Refusal::Black => "The screen is black",
+            Refusal::Logo => "The logo is showing",
+            Refusal::ClearText => "Clear Text is on",
+            Refusal::Transition => "A breaker is running",
+            Refusal::NothingLive => "Nothing is live",
+            Refusal::LastSlide => "This is the last slide",
+            Refusal::NotReady => "The next slide is not ready",
+        }
+    }
+}
+
+/* ---------------- Launch (mode A) ---------------- */
+
+/// What Altar Studio writes to Autopilot's standard input, as one JSON line, when it launches it
+/// with [`LAUNCH_ARG`]. Standard input then stays open: when it closes, Altar Studio has gone, and
+/// Autopilot exits.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Launch {
+    /// The loopback address to connect to (`ws://127.0.0.1:<port>`).
+    pub url: String,
+    /// The one-time key for [`Auth::Key`].
+    pub key: String,
+    /// Altar Studio's speech-model folder, so models are not downloaded twice.
+    pub models_dir: Option<String>,
+    /// The speech model and input Altar Studio's Listen used, as a starting choice.
+    pub model: Option<String>,
+    pub device: Option<String>,
+    /// Start without showing the window.
+    pub background: bool,
+}
+
+/* ---------------- Helpers ---------------- */
+
+pub fn encode<T: Serialize>(msg: &T) -> String {
+    serde_json::to_string(msg).expect("link messages always serialise")
+}
+
+pub fn decode<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T, serde_json::Error> {
+    serde_json::from_str(text)
+}
+
+/// A fresh random key (256 bits, hex).
+pub fn new_key() -> String {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).expect("the system random source is available");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Compares keys in time that does not depend on where they differ.
+pub fn same_key(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Milliseconds since the Unix epoch, for heartbeats.
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_have_a_stable_shape() {
+        let cmd = ToStudio::Command { id: "c1".into(), expected_revision: 12, command: Command::Step };
+        assert_eq!(encode(&cmd), r#"{"type":"command","id":"c1","expectedRevision":12,"command":{"kind":"step"}}"#);
+
+        let hello = ToStudio::Hello(Hello {
+            app: "Altar Studio Autopilot".into(),
+            version: "0.1.0".into(),
+            protocol: PROTOCOL,
+            host: "desk".into(),
+            auth: Auth::Key { key: "k".into() },
+        });
+        let text = encode(&hello);
+        assert!(text.starts_with(r#"{"type":"hello","app":"#), "{text}");
+        assert!(text.contains(r#""auth":{"method":"key","key":"k"}"#), "{text}");
+        assert_eq!(decode::<ToStudio>(&text).unwrap(), hello);
+
+        let t = ToStudio::Transcript { utterance: 3, text: "John 3:16".into(), is_final: true };
+        assert_eq!(encode(&t), r#"{"type":"transcript","utterance":3,"text":"John 3:16","final":true}"#);
+
+        let r = ToAutopilot::Result { id: "c1".into(), accepted: false, refusal: Some(Refusal::LastSlide), revision: 4 };
+        assert_eq!(encode(&r), r#"{"type":"result","id":"c1","accepted":false,"refusal":"lastSlide","revision":4}"#);
+
+        let w = ToAutopilot::Welcome { studio_version: "0.3.0".into(), protocol: 1, types: Types { word: TypeMode::Auto, songs: TypeMode::Off }, paused: false };
+        assert_eq!(
+            encode(&w),
+            r#"{"type":"welcome","studioVersion":"0.3.0","protocol":1,"types":{"word":"auto","songs":"off"},"paused":false}"#
+        );
+        assert_eq!(decode::<ToAutopilot>(&encode(&ToAutopilot::Show)).unwrap(), ToAutopilot::Show);
+    }
+
+    #[test]
+    fn unknown_messages_are_errors_not_panics() {
+        assert!(decode::<ToStudio>(r#"{"type":"deleteEverything"}"#).is_err());
+        assert!(decode::<ToStudio>(r#"{"type":"command","id":"x","expectedRevision":1,"command":{"kind":"goLive"}}"#).is_err());
+        assert!(decode::<ToStudio>("not json").is_err());
+    }
+
+    #[test]
+    fn kinds_map_to_resource_types() {
+        let t = Types { word: TypeMode::Auto, songs: TypeMode::Suggest };
+        assert_eq!(t.for_kind("sermon"), TypeMode::Auto);
+        assert_eq!(t.for_kind("song"), TypeMode::Suggest);
+        assert_eq!(t.for_kind("hymn"), TypeMode::Suggest);
+        assert_eq!(t.for_kind("scripture"), TypeMode::Off);
+        assert_eq!(t.for_kind("breaker"), TypeMode::Off);
+        assert!(t.any_on());
+        assert!(!Types::default().any_on());
+        // Missing fields read as off, so an older peer's settings still parse.
+        assert_eq!(decode::<Types>(r#"{"word":"auto"}"#).unwrap(), Types { word: TypeMode::Auto, songs: TypeMode::Off });
+    }
+
+    #[test]
+    fn keys_are_random_and_compared_exactly() {
+        let (a, b) = (new_key(), new_key());
+        assert_eq!(a.len(), 64);
+        assert_ne!(a, b);
+        assert!(same_key(&a, &a.clone()));
+        assert!(!same_key(&a, &b));
+        assert!(!same_key(&a, &a[..63]));
+    }
+}

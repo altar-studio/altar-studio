@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use autopilot_link::{ItemText, LiveInfo, Refusal, SlideText, TypeMode, Types};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -130,6 +131,12 @@ pub struct LiveState {
     pub message: Option<String>,
     #[serde(skip)]
     pub recent_commands: VecDeque<String>,
+    /// When the operator last acted on Live; Autopilot holds back for a few seconds after it.
+    #[serde(skip)]
+    pub operator_at: Option<Instant>,
+    /// When Autopilot last moved Live, for the minimum gap between its moves.
+    #[serde(skip)]
+    pub autopilot_at: Option<Instant>,
 }
 
 impl Default for LiveState {
@@ -153,6 +160,8 @@ impl Default for LiveState {
             countdown_end: None,
             message: None,
             recent_commands: VecDeque::new(),
+            operator_at: None,
+            autopilot_at: None,
         }
     }
 }
@@ -232,11 +241,139 @@ impl LiveState {
     fn cancel_transition(&mut self) -> bool {
         self.transition.take().is_some()
     }
+
+    /// Autopilot's move one slide forward, carried out only if every safety rule allows it. Checked
+    /// and applied under the coordinator lock, so nothing can change Live in between.
+    fn autopilot_step(&mut self, command_id: &str, expected_revision: u64, gate: &AutopilotGate, now: Instant) -> Result<(), Refusal> {
+        if !self.accept_command(command_id) {
+            return Err(Refusal::Duplicate);
+        }
+        if self.revision != expected_revision {
+            return Err(Refusal::Stale);
+        }
+        match self.mode {
+            OutputMode::Black => return Err(Refusal::Black),
+            OutputMode::Logo => return Err(Refusal::Logo),
+            OutputMode::Content => {}
+        }
+        if self.clear_text {
+            return Err(Refusal::ClearText);
+        }
+        if self.transition.is_some() {
+            return Err(Refusal::Transition);
+        }
+        let Some(live) = self.live.as_ref() else { return Err(Refusal::NothingLive) };
+        match gate.types.for_kind(&live.kind) {
+            TypeMode::Off => return Err(Refusal::NotEnabled),
+            TypeMode::Suggest => return Err(Refusal::SuggestOnly),
+            TypeMode::Auto => {}
+        }
+        if self.operator_at.is_some_and(|t| now.duration_since(t) < gate.operator_hold) {
+            return Err(Refusal::OperatorActive);
+        }
+        if self.autopilot_at.is_some_and(|t| now.duration_since(t) < gate.min_gap) {
+            return Err(Refusal::TooSoon);
+        }
+        let next = live.index + 1;
+        let Some(slide) = live.slides.get(next) else { return Err(Refusal::LastSlide) };
+        if slide.get("ready").and_then(|v| v.as_bool()) == Some(false) {
+            return Err(Refusal::NotReady);
+        }
+        self.live.as_mut().unwrap().index = next;
+        self.autopilot_at = Some(now);
+        self.revision += 1;
+        Ok(())
+    }
+}
+
+/// The rules Altar Studio holds Autopilot's commands to, besides the state of Live itself.
+pub struct AutopilotGate {
+    pub types: Types,
+    /// How long Autopilot holds back after the operator acts on Live.
+    pub operator_hold: Duration,
+    /// The minimum gap between two of Autopilot's moves.
+    pub min_gap: Duration,
 }
 
 pub fn broadcast(app: &AppHandle, st: &LiveState) {
     let _ = app.emit("live:frame", st.frame());
     let _ = app.emit("live:state", st);
+    crate::autopilot::on_live(app, st);
+}
+
+/// The operator acted on Live: Autopilot holds back (it is told so, and its commands are refused
+/// for a few seconds).
+fn operator_acted(app: &AppHandle, st: &mut LiveState) {
+    st.operator_at = Some(Instant::now());
+    crate::autopilot::operator_acted(app);
+}
+
+/// Carry out Autopilot's step if Live is still at `expected_revision` and the rules allow it.
+/// Returns Live's revision afterwards.
+pub fn autopilot_step(app: &AppHandle, command_id: &str, expected_revision: u64, gate: &AutopilotGate) -> AppResult<(u64, Option<Refusal>)> {
+    let coord = coordinator(app);
+    let mut st = lock(&coord)?;
+    match st.autopilot_step(command_id, expected_revision, gate, Instant::now()) {
+        Ok(()) => {
+            let rev = st.revision;
+            let service = st.live.as_ref().and_then(|l| l.service_id.clone());
+            broadcast(app, &st);
+            drop(st);
+            log(app, service.as_deref(), "autopilot:step", rev, "ok");
+            Ok((rev, None))
+        }
+        Err(refusal) => Ok((st.revision, Some(refusal))),
+    }
+}
+
+/// What Autopilot needs to know about Live right now.
+pub fn autopilot_live(st: &LiveState) -> LiveInfo {
+    LiveInfo {
+        revision: st.revision,
+        item_id: st.live.as_ref().map(|l| l.item_id.clone()),
+        kind: st.live.as_ref().map(|l| l.kind.clone()),
+        title: st.live.as_ref().map(|l| l.title.clone()),
+        index: st.live.as_ref().map(|l| l.index).unwrap_or(0),
+        count: st.live.as_ref().map(|l| l.slides.len()).unwrap_or(0),
+        output: match st.mode {
+            OutputMode::Content => "content",
+            OutputMode::Black => "black",
+            OutputMode::Logo => "logo",
+        }
+        .into(),
+        clear_text: st.clear_text,
+        transition: st.transition.is_some(),
+    }
+}
+
+/// Which version of the live item's content is on screen: the text is sent again when it changes.
+pub fn autopilot_item_key(st: &LiveState) -> Option<(String, i64, usize)> {
+    st.live.as_ref().map(|l| (l.item_id.clone(), l.source_revision, l.slides.len()))
+}
+
+/// The live item's text, slide by slide.
+pub fn autopilot_item_text(st: &LiveState) -> Option<ItemText> {
+    st.live.as_ref().map(|l| ItemText {
+        item_id: l.item_id.clone(),
+        kind: l.kind.clone(),
+        title: l.title.clone(),
+        source_revision: l.source_revision,
+        slides: l
+            .slides
+            .iter()
+            .map(|s| {
+                let field = |k: &str| s.get(k).and_then(|v| v.as_str()).map(str::to_string);
+                SlideText { label: field("label").unwrap_or_default(), section: field("section"), text: field("plain").unwrap_or_default() }
+            })
+            .collect(),
+    })
+}
+
+/// Current Live, for a newly connected Autopilot.
+pub fn autopilot_snapshot(app: &AppHandle) -> AppResult<(LiveInfo, Option<ItemText>)> {
+    let coord = coordinator(app);
+    let st = lock(&coord)?;
+    Ok((autopilot_live(&st), autopilot_item_text(&st)))
 }
 
 fn coordinator(app: &AppHandle) -> State<'_, Coordinator> {
@@ -294,6 +431,7 @@ pub async fn live_go(
     if !st.accept_command(&command_id) {
         return Ok(st.revision);
     }
+    operator_acted(&app, &mut st);
     // Any newer live command cancels a pending transition.
     st.cancel_transition();
     st.take += 1;
@@ -407,6 +545,7 @@ pub async fn live_step(app: AppHandle, coord: State<'_, Coordinator>, command_id
     if !st.accept_command(&command_id) {
         return Ok(serde_json::json!({ "moved": false, "revision": st.revision }));
     }
+    operator_acted(&app, &mut st);
     if st.transition.is_some() {
         return Ok(serde_json::json!({ "moved": false, "revision": st.revision, "reason": "transition" }));
     }
@@ -437,6 +576,7 @@ pub async fn live_goto(app: AppHandle, coord: State<'_, Coordinator>, command_id
     if !st.accept_command(&command_id) {
         return Ok(st.revision);
     }
+    operator_acted(&app, &mut st);
     let Some(live) = st.live.as_mut() else { return Err(AppError::invalid("Nothing is live")) };
     if live.item_id != item_id {
         return Err(AppError::invalid("That slide belongs to a different item; use Go Live"));
@@ -456,6 +596,7 @@ pub async fn live_goto(app: AppHandle, coord: State<'_, Coordinator>, command_id
 #[tauri::command]
 pub async fn live_mode(app: AppHandle, coord: State<'_, Coordinator>, mode: OutputMode) -> AppResult<u64> {
     let mut st = lock(&coord)?;
+    operator_acted(&app, &mut st);
     if mode != OutputMode::Content {
         // Black and Logo cancel pending transitions and their queued completion.
         st.cancel_transition();
@@ -475,6 +616,7 @@ pub async fn live_mode(app: AppHandle, coord: State<'_, Coordinator>, mode: Outp
 #[tauri::command]
 pub async fn live_clear_text(app: AppHandle, coord: State<'_, Coordinator>, on: bool) -> AppResult<u64> {
     let mut st = lock(&coord)?;
+    operator_acted(&app, &mut st);
     st.clear_text = on;
     st.revision += 1;
     let rev = st.revision;
@@ -498,6 +640,7 @@ pub async fn live_set_logo(app: AppHandle, coord: State<'_, Coordinator>, slide:
 #[tauri::command]
 pub async fn live_transition(app: AppHandle, coord: State<'_, Coordinator>, action: String) -> AppResult<u64> {
     let mut st = lock(&coord)?;
+    operator_acted(&app, &mut st);
     let Some(t) = st.transition.as_mut() else { return Ok(st.revision) };
     match action.as_str() {
         "skip" => {
@@ -633,6 +776,7 @@ pub async fn live_stage_message(app: AppHandle, coord: State<'_, Coordinator>, m
 #[tauri::command]
 pub async fn live_clear(app: AppHandle, coord: State<'_, Coordinator>) -> AppResult<u64> {
     let mut st = lock(&coord)?;
+    operator_acted(&app, &mut st);
     st.cancel_transition();
     st.live = None;
     st.overlays.clear();
@@ -678,4 +822,117 @@ pub async fn output_ack(app: AppHandle, coord: State<'_, Coordinator>, role: Str
         start_transition_timer(&app, &id);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn target(kind: &str, slides: usize, index: usize) -> Target {
+        Target {
+            item_id: "item".into(),
+            service_id: None,
+            section_id: None,
+            title: "Item".into(),
+            kind: kind.into(),
+            source_revision: 1,
+            slides: (0..slides).map(|i| json!({ "id": i, "label": format!("Slide {}", i + 1), "plain": format!("text {i}"), "ready": true })).collect(),
+            index,
+        }
+    }
+
+    fn live(kind: &str, slides: usize, index: usize) -> LiveState {
+        LiveState { live: Some(target(kind, slides, index)), revision: 5, ..LiveState::default() }
+    }
+
+    fn gate(word: TypeMode) -> AutopilotGate {
+        AutopilotGate { types: Types { word, songs: TypeMode::Off }, operator_hold: Duration::from_secs(4), min_gap: Duration::from_secs(1) }
+    }
+
+    #[test]
+    fn autopilot_steps_only_from_the_revision_it_decided_on() {
+        let now = Instant::now();
+        let mut st = live("sermon", 3, 0);
+        assert_eq!(st.autopilot_step("a", 5, &gate(TypeMode::Auto), now), Ok(()));
+        assert_eq!((st.live.as_ref().unwrap().index, st.revision), (1, 6));
+        // Decided before that move: Live has changed since.
+        assert_eq!(st.autopilot_step("b", 5, &gate(TypeMode::Auto), now + Duration::from_secs(2)), Err(Refusal::Stale));
+        // The same command delivered twice is carried out once.
+        assert_eq!(st.autopilot_step("a", 6, &gate(TypeMode::Auto), now + Duration::from_secs(2)), Err(Refusal::Duplicate));
+        assert_eq!(st.autopilot_step("c", 6, &gate(TypeMode::Auto), now + Duration::from_secs(2)), Ok(()));
+        // Holds at the last slide: never moves on to the next schedule item.
+        assert_eq!(st.autopilot_step("d", 7, &gate(TypeMode::Auto), now + Duration::from_secs(4)), Err(Refusal::LastSlide));
+        assert_eq!((st.live.as_ref().unwrap().index, st.revision), (2, 7));
+    }
+
+    #[test]
+    fn autopilot_respects_black_logo_clear_text_and_breakers() {
+        let now = Instant::now();
+        let g = gate(TypeMode::Auto);
+        let mut st = live("sermon", 3, 0);
+        st.mode = OutputMode::Black;
+        assert_eq!(st.autopilot_step("a", 5, &g, now), Err(Refusal::Black));
+        st.mode = OutputMode::Logo;
+        assert_eq!(st.autopilot_step("b", 5, &g, now), Err(Refusal::Logo));
+        st.mode = OutputMode::Content;
+        st.clear_text = true;
+        assert_eq!(st.autopilot_step("c", 5, &g, now), Err(Refusal::ClearText));
+        st.clear_text = false;
+        st.transition = Some(TransitionState {
+            id: "t".into(),
+            slide: json!({}),
+            duration_ms: 1000,
+            queued_title: "Next".into(),
+            revision: 5,
+            queued: None,
+            started: None,
+            held: false,
+        });
+        assert_eq!(st.autopilot_step("d", 5, &g, now), Err(Refusal::Transition));
+        st.transition = None;
+        st.live = None;
+        assert_eq!(st.autopilot_step("e", 5, &g, now), Err(Refusal::NothingLive));
+        assert_eq!(st.revision, 5, "nothing moved");
+    }
+
+    #[test]
+    fn autopilot_acts_only_for_types_in_auto_mode() {
+        let now = Instant::now();
+        let mut st = live("sermon", 3, 0);
+        assert_eq!(st.autopilot_step("a", 5, &gate(TypeMode::Off), now), Err(Refusal::NotEnabled));
+        assert_eq!(st.autopilot_step("b", 5, &gate(TypeMode::Suggest), now), Err(Refusal::SuggestOnly));
+        let mut song = live("song", 3, 0);
+        assert_eq!(song.autopilot_step("c", 5, &gate(TypeMode::Auto), now), Err(Refusal::NotEnabled), "songs are off");
+        let mut scripture = live("scripture", 3, 0);
+        assert_eq!(scripture.autopilot_step("d", 5, &gate(TypeMode::Auto), now), Err(Refusal::NotEnabled));
+    }
+
+    #[test]
+    fn the_operator_wins_and_moves_are_spaced() {
+        let now = Instant::now();
+        let g = gate(TypeMode::Auto);
+        let mut st = live("sermon", 5, 0);
+        st.operator_at = Some(now);
+        assert_eq!(st.autopilot_step("a", 5, &g, now + Duration::from_secs(3)), Err(Refusal::OperatorActive));
+        assert_eq!(st.autopilot_step("b", 5, &g, now + Duration::from_secs(4)), Ok(()));
+        assert_eq!(st.autopilot_step("c", 6, &g, now + Duration::from_millis(4500)), Err(Refusal::TooSoon));
+        assert_eq!(st.autopilot_step("d", 6, &g, now + Duration::from_secs(5)), Ok(()));
+    }
+
+    #[test]
+    fn autopilot_does_not_step_onto_a_slide_that_is_not_ready() {
+        let mut st = live("sermon", 3, 0);
+        st.live.as_mut().unwrap().slides[1]["ready"] = json!(false);
+        assert_eq!(st.autopilot_step("a", 5, &gate(TypeMode::Auto), Instant::now()), Err(Refusal::NotReady));
+    }
+
+    #[test]
+    fn autopilot_reads_the_slide_text() {
+        let st = live("song", 2, 1);
+        let info = autopilot_live(&st);
+        assert_eq!((info.kind.as_deref(), info.index, info.count, info.output.as_str()), (Some("song"), 1, 2, "content"));
+        let text = autopilot_item_text(&st).unwrap();
+        assert_eq!(text.slides[1], SlideText { label: "Slide 2".into(), section: None, text: "text 1".into() });
+    }
 }

@@ -113,6 +113,11 @@ const order = (t: SpeechTranscript) => t.session * 1_000_000 + t.utterance;
 export const useSpeech = create<SpeechStore>((set, get) => {
   const onTranscript = (t: SpeechTranscript) => {
     if (t.session !== get().status.session) return;
+    heardText(t);
+  };
+  /* Text from Listen, or from Autopilot while it does the listening (session numbers below zero
+   * keep its utterances apart from Listen's). */
+  const heardText = (t: SpeechTranscript) => {
     const at = Date.now();
     const u = order(t);
     if (!contextFor.has(u)) contextFor.set(u, lastContext);
@@ -149,6 +154,9 @@ export const useSpeech = create<SpeechStore>((set, get) => {
           set({ status, ...(status.state === "listening" ? {} : { level: 0, silent: false }) });
         });
         await listen<SpeechTranscript>("speech:transcript", onTranscript);
+        // While Autopilot listens, its text fills the Heard list instead.
+        // Ordered after the Listen session it took over from, and before the next one.
+        await listen<{ utterance: number; text: string; final: boolean }>("autopilot:transcript", (t) => heardText({ ...t, session: get().status.session + 0.5 }));
         await listen<{ session: number; level: number; silent: boolean }>("speech:level", (l) => {
           if (l.session === get().status.session && get().status.state === "listening") set({ level: l.level, silent: !!l.silent });
         });

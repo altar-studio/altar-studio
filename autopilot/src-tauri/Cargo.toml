@@ -1,0 +1,32 @@
+[package]
+name = "altar-autopilot"
+version = "0.1.0-beta.1"
+description = "Altar Studio Autopilot — follows the service by listening, and moves Altar Studio's slides"
+authors = ["Milton Black"]
+license = "MIT"
+edition = "2024"
+
+[lib]
+name = "altar_autopilot_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The Autopilot Link to Altar Studio, and the speech engine Altar Studio's Listen uses.
+autopilot-link = { path = "../../crates/autopilot-link" }
+altar-speech = { path = "../../crates/altar-speech" }
+tokio = { version = "1", features = ["net", "sync", "time", "macros", "rt"] }
+tokio-tungstenite = "0.30"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

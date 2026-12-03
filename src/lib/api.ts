@@ -175,7 +175,34 @@ export const api = {
   speechStop: () => invoke<void>("speech_stop"),
   /** The system's microphone privacy settings (macOS, Windows). */
   speechOpenPrivacy: () => invoke<void>("speech_open_privacy"),
+
+  /* Autopilot: the separate app that follows the service (state/autopilot.ts) */
+  autopilotStatus: () => invoke<AutopilotStatus>("autopilot_status"),
+  /** `model` and `device` are Listen's choices, offered to Autopilot when it starts. */
+  autopilotSet: (types: AutopilotTypes, model: string | null, device: string | null) => invoke<AutopilotStatus>("autopilot_set", { types, model, device }),
+  autopilotPause: (paused: boolean) => invoke<AutopilotStatus>("autopilot_pause", { paused }),
+  autopilotShow: () => invoke<void>("autopilot_show"),
+  autopilotRestart: () => invoke<AutopilotStatus>("autopilot_restart"),
 };
+
+/* ---------------- Autopilot ---------------- */
+export type AutopilotMode = "off" | "suggest" | "auto";
+/** The mode per resource type Autopilot can follow. */
+export interface AutopilotTypes {
+  word: AutopilotMode;
+  songs: AutopilotMode;
+}
+
+export interface AutopilotStatus {
+  phase: "off" | "starting" | "connected" | "disconnected" | "stopped" | "notInstalled" | "error";
+  types: AutopilotTypes;
+  paused: boolean;
+  message?: string | null;
+  /** The computer Autopilot runs on, while connected. */
+  peer?: { host: string; version: string; local: boolean } | null;
+  listening?: { state: "off" | "loading" | "listening" | "error"; model?: string | null; input?: string | null; message?: string | null; silent: boolean } | null;
+  downloadUrl: string;
+}
 
 /* ---------------- Listening ---------------- */
 export interface SpeechModel {
