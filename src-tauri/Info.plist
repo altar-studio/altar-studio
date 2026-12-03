@@ -2,8 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_altar-autopilot._tcp</string>
+	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Altar Studio shows cameras and capture devices you add as feeds on the audience screens.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Altar Studio accepts Autopilot from another computer on this network, when you choose that in Settings → Autopilot.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Altar Studio listens for Bible references while you preach, on this computer only, when you turn on Listen.</string>
 </dict>

@@ -11,6 +11,7 @@ import { errorMessage, inTauri, type AutopilotStatus } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { autopilotActive, useAutopilot, type AutopilotType, type OnMode } from "@/state/autopilot";
 import { usePresent } from "@/state/present";
+import { useUI } from "@/state/ui";
 import { Segmented } from "../editors/shared";
 
 const TYPES: { type: AutopilotType; name: string; kinds: string[] }[] = [
@@ -52,6 +53,8 @@ export function AutopilotPill() {
     ? "Autopilot"
     : status.phase === "starting"
       ? "Autopilot starting…"
+      : status.phase === "waiting"
+        ? "Autopilot waiting to connect…"
       : status.phase === "disconnected"
         ? "Autopilot reconnecting…"
         : status.phase === "stopped"
@@ -79,7 +82,7 @@ export function AutopilotPill() {
             )}
             aria-label={label}
           >
-            {on && status.phase === "starting" ? (
+            {on && (status.phase === "starting" || status.phase === "waiting") ? (
               <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
             ) : on && warn ? (
               status.paused ? <Pause className="size-3.5 text-warning" /> : <AlertTriangle className="size-3.5 text-warning" />
@@ -141,6 +144,8 @@ function AutopilotPanel({ status }: { status: AutopilotStatus }) {
         </p>
       </div>
 
+      <RunsOn status={status} />
+
       {on && <Listening status={status} />}
 
       {on && (
@@ -149,7 +154,7 @@ function AutopilotPanel({ status }: { status: AutopilotStatus }) {
             <Button size="sm" onClick={() => openDownload(status.downloadUrl)}>
               <Download /> Get Autopilot
             </Button>
-          ) : failed(status) ? (
+          ) : failed(status) && !status.remote ? (
             <Button size="sm" onClick={() => act("restart Autopilot", useAutopilot.getState().restart())}>
               <RotateCcw /> Restart
             </Button>
@@ -172,6 +177,42 @@ function AutopilotPanel({ status }: { status: AutopilotStatus }) {
   );
 }
 
+/** Where Autopilot runs, and in network mode how the other computer reaches this one. */
+function RunsOn({ status }: { status: AutopilotStatus }) {
+  const net = status.network;
+  const act = (what: string, p: Promise<unknown>) => void p.catch((e) => toast.error(`Could not ${what}`, { description: errorMessage(e) }));
+  const openSettings = () => useUI.getState().openSettings("autopilot");
+  return (
+    <div className="flex flex-col gap-2 border-t border-hairline px-3.5 py-2.5 text-[11.5px]">
+      <div className="flex items-center gap-2">
+        <span className="flex-1 text-muted-foreground">Runs on</span>
+        <Segmented<"here" | "network">
+          value={status.remote ? "network" : "here"}
+          onChange={(v) => act("change where Autopilot runs", useAutopilot.getState().setRemote(v === "network"))}
+          options={[
+            { value: "here", label: "This computer" },
+            { value: "network", label: "Another computer" },
+          ]}
+        />
+      </div>
+      {status.remote && net && (
+        <div className="flex items-center gap-2 text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate">
+            {net.pairing
+              ? `Pairing code ${net.pairing.code.slice(0, 3)} ${net.pairing.code.slice(3)}`
+              : !net.listening
+                ? "Not listening on the network"
+                : `${net.addresses[0] ?? net.name}${net.port ? `:${net.port}` : ""} · ${net.paired.length} paired`}
+          </span>
+          <Button size="xs" variant="ghost" onClick={openSettings}>
+            {net.paired.length === 0 ? "Pair a computer…" : "Network…"}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Listening({ status }: { status: AutopilotStatus }) {
   const l = status.listening;
   if (failed(status)) {
@@ -185,7 +226,9 @@ function Listening({ status }: { status: AutopilotStatus }) {
   const text = !l
     ? status.phase === "connected"
       ? "Waiting for Autopilot to start listening…"
-      : "Autopilot is starting…"
+      : status.phase === "waiting" || status.phase === "disconnected"
+        ? "Waiting for Autopilot on the other computer to connect…"
+        : "Autopilot is starting…"
     : l.state === "listening"
       ? l.silent
         ? `No sound from ${l.input ?? "the input"}`
@@ -205,6 +248,8 @@ function statusLine(s: AutopilotStatus): string {
       return "Off";
     case "starting":
       return "Starting…";
+    case "waiting":
+      return "Waiting for the other computer";
     case "connected":
       return s.paused ? "Paused" : s.peer?.local ? "Running on this computer" : `Running on ${s.peer?.host ?? "another computer"}`;
     case "disconnected":

@@ -5,10 +5,9 @@ speaker. Altar Studio stays in charge of Live: it runs the Autopilot Link (a Web
 tells Autopilot what is live and what the live item says, and carries out Autopilot's commands only
 when its own safety rules allow them.
 
-Status: **Phase 0 (beta branch)**. The Link, the app's lifecycle and listening work; Autopilot shows
-what is live and what it hears, feeds Altar Studio's Heard list, and has a test button that steps
-Live forward. Following the speaker comes in Phase 1. Network mode (Autopilot on another computer)
-is still to come.
+Status: **Phase 0 (beta branch)**. The Link (on one computer and across the network), the app's
+lifecycle and listening work; Autopilot shows what is live and what it hears, feeds Altar Studio's
+Heard list, and has a test button that steps Live forward. Following the speaker comes in Phase 1.
 
 ## Layout
 
@@ -17,7 +16,10 @@ is still to come.
 | `autopilot/` | This app (Tauri 2 + React). It has no npm packages of its own: it uses Altar Studio's `node_modules` and, through the `@` alias, Altar Studio's interface styles and components. |
 | `crates/autopilot-link/` | The Link's messages, shared by both apps. Bump `PROTOCOL` on any incompatible change. |
 | `crates/altar-speech/` | Offline speech-to-text, shared with Altar Studio's Listen. |
+| `crates/autopilot-link/src/secure.rs` | Network mode: pairing (SPAKE2 with the six-digit code) and the encrypted channel (Noise NNpsk0, ChaCha20-Poly1305). |
 | `src-tauri/src/autopilot.rs` | Altar Studio's side: Link server, launching and watching Autopilot. |
+| `src-tauri/src/autopilot_net.rs` | Network mode: listening on the network, the Bonjour announcement, pairing, paired computers. |
+| `autopilot/src-tauri/src/net.rs` | Autopilot's network side: discovery, pairing, remembered Altar Studios. |
 | `src-tauri/src/coordinator.rs` | `autopilot_step` and the safety rules, applied under the coordinator lock. |
 | `src/state/autopilot.ts`, `src/control/present/AutopilotPill.tsx` | The control bar pill, switches per resource type, pause (A) and the off switch. |
 
@@ -31,6 +33,27 @@ is still to come.
    Standard input stays open; when it closes, Altar Studio has gone and Autopilot exits.
 4. Autopilot connects, says hello with the key, and gets the Live state and the live item's text.
    Every command names the Live revision it was based on; anything else is refused.
+
+## Network mode (mode B, another computer)
+
+For a sound-desk computer with the desk feed plugged in. Off by default: in Altar Studio, Settings →
+Autopilot → "Another computer on this network".
+
+1. Altar Studio listens on port 47820 (another port if it is taken) and announces itself with
+   Bonjour / mDNS as `_altar-autopilot._tcp`. The announcement points at its own host name,
+   `altar-studio-<id>.local`, never the computer's: announcing the computer's own name makes macOS
+   see a conflict and rename the computer.
+2. "Pair a computer" shows a six-digit code for three minutes. Autopilot, started on its own on the
+   other computer, lists the Altar Studios it finds (or takes a typed address), and the operator
+   enters the code. The two run SPAKE2 with it and keep a 256-bit pair key; a wrong code fails
+   without revealing anything, and pairing closes after five wrong attempts.
+3. Every connection after that runs a Noise handshake with the pair key and encrypts every message.
+   Altar Studio does not launch Autopilot in this mode; Autopilot reconnects by itself whenever
+   Altar Studio is back. Paired computers are listed in Settings and can be removed.
+
+Pair keys live in each computer's app data, readable by that user only: Altar Studio's
+`autopilot/paired.json`, Autopilot's `network/studios.json`. Both Info.plists declare the local
+network use and the Bonjour service, which macOS 15 asks about.
 
 Altar Studio looks for the app next to its own executable, in `/Applications` (macOS),
 `%LOCALAPPDATA%` / `%ProgramFiles%` (Windows) or `/usr/bin` (Linux), or at `ALTAR_AUTOPILOT_PATH`.
@@ -53,8 +76,16 @@ itself a few seconds after launch with:
 ALTAR_AUTOPILOT_DEV=word:auto,show npm run tauri dev
 ```
 
-(`word` / `songs` with `auto`, `suggest` or `off`; `show` also brings Autopilot's window up.) Both
-apps print `[autopilot]` and `[speech]` lines to that terminal.
+(`word` / `songs` with `auto`, `suggest` or `off`; `show` also brings Autopilot's window up;
+`network` switches to network mode first, and `pair` opens pairing and prints the code.) Both apps
+print `[autopilot]` and `[speech]` lines to that terminal.
+
+To try network mode on one computer, run Altar Studio with `ALTAR_AUTOPILOT_DEV=network,word:auto,pair`,
+then start Autopilot on its own with the printed code (a development build pairs at launch):
+
+```bash
+ALTAR_AUTOPILOT_DEV_PAIR=<this computer's IP>:47820:<code> ../src-tauri/target/debug/altar-autopilot
+```
 
 If the installed Altar Studio is open, a development build with the same identifier hands over to it
 and exits; add `-- --config '{"identifier":"com.milton-black.altar-studio.dev"}'` to run beside it

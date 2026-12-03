@@ -97,6 +97,10 @@
     "allow-autopilot-set",
     "allow-autopilot-pause",
     "allow-autopilot-show",
-    "allow-autopilot-restart"
+    "allow-autopilot-restart",
+    "allow-autopilot-network",
+    "allow-autopilot-pair-start",
+    "allow-autopilot-pair-cancel",
+    "allow-autopilot-unpair"
   ]
 }

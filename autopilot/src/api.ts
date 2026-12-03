@@ -47,6 +47,33 @@ export interface View {
   model: string;
   device: string | null;
   version: string;
+  /** Network mode (started on its own): paired and discovered Altar Studios. */
+  network: NetworkView | null;
+  studioName: string | null;
+}
+
+export interface SavedStudio {
+  studioId: string;
+  name: string;
+  address: string;
+  port: number;
+  lastConnected: number | null;
+}
+
+export interface FoundStudio {
+  studioId: string;
+  name: string;
+  address: string;
+  port: number;
+  version: string | null;
+}
+
+export interface NetworkView {
+  deviceName: string;
+  studios: SavedStudio[];
+  found: FoundStudio[];
+  /** The paired Altar Studio Autopilot stays connected to. */
+  target: string | null;
 }
 
 export interface SpeechStatus {
@@ -88,6 +115,10 @@ export const api = {
   devices: () => invoke<InputDevice[]>("speech_devices"),
   download: (id: string) => invoke<SpeechModel[]>("speech_model_download", { id }),
   setListenChoice: (model: string, device: string | null) => invoke<void>("set_listen_choice", { model, device }),
+  /** Pair with the Altar Studio at `address` ("192.168.1.20" or "192.168.1.20:47820") using its code. */
+  pair: (address: string, port: number | null, code: string) => invoke<string>("pair", { address, port, code }),
+  connectTo: (studioId: string | null) => invoke<void>("connect_to", { studioId }),
+  forget: (studioId: string) => invoke<void>("forget", { studioId }),
 };
 
 export { listen };

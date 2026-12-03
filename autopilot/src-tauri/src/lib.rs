@@ -9,9 +9,14 @@
 //! Launched by Altar Studio (mode A), it starts hidden, reads the Link address and its one-time
 //! key from standard input, and exits when standard input closes (Altar Studio has gone). Closing
 //! its window only hides it.
+//!
+//! Started on its own (mode B, typically on the sound-desk computer), it lists the Altar Studios
+//! announcing themselves on the network, pairs with one using the code it shows, and stays
+//! connected to it over an encrypted channel, reconnecting whenever Altar Studio comes back.
 
 mod link;
 mod listen;
+mod net;
 
 use std::io::BufRead;
 use std::path::PathBuf;
@@ -39,6 +44,20 @@ pub struct View {
     pub model: String,
     pub device: Option<String>,
     pub version: String,
+    /// Network mode: paired and discovered Altar Studios. None when launched by Altar Studio.
+    pub network: Option<NetworkView>,
+    /// The Altar Studio connected to (or being connected to), in network mode.
+    pub studio_name: Option<String>,
+}
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkView {
+    pub device_name: String,
+    pub studios: Vec<net::StudioView>,
+    pub found: Vec<net::Found>,
+    /// The paired Altar Studio Autopilot stays connected to.
+    pub target: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -146,7 +165,6 @@ pub fn run() {
             let device = launch.as_ref().and_then(|l| l.device.clone());
             let view = View {
                 link: if launched { "connecting" } else { "standalone" },
-                message: (!launched).then(|| "Turn Autopilot on in Altar Studio to start it.".to_string()),
                 model,
                 device,
                 version: app.package_info().version.to_string(),
@@ -164,6 +182,14 @@ pub fn run() {
             if launched {
                 exit_with_studio(handle.clone());
                 tauri::async_runtime::spawn(link::run(handle.clone()));
+            } else {
+                // Network mode: find Altar Studio, pair, and stay connected to the chosen one.
+                app.manage(net::Net::load(app.path().app_local_data_dir()?.join("network")));
+                net::refresh(&handle);
+                net::discover(handle.clone());
+                tauri::async_runtime::spawn(link::run_network(handle.clone()));
+                #[cfg(debug_assertions)]
+                net::dev_pair(&handle);
             }
             Ok(())
         })
@@ -185,6 +211,9 @@ pub fn run() {
             listen::speech_model_download,
             listen::set_listen_choice,
             listen::listen_status,
+            net::pair,
+            net::connect_to,
+            net::forget,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Altar Studio Autopilot");

@@ -183,6 +183,11 @@ export const api = {
   autopilotPause: (paused: boolean) => invoke<AutopilotStatus>("autopilot_pause", { paused }),
   autopilotShow: () => invoke<void>("autopilot_show"),
   autopilotRestart: () => invoke<AutopilotStatus>("autopilot_restart"),
+  /** Where Autopilot runs: on another computer on the network (true) or on this one. */
+  autopilotNetwork: (enabled: boolean) => invoke<AutopilotStatus>("autopilot_network", { enabled }),
+  autopilotPairStart: () => invoke<AutopilotStatus>("autopilot_pair_start"),
+  autopilotPairCancel: () => invoke<AutopilotStatus>("autopilot_pair_cancel"),
+  autopilotUnpair: (deviceId: string) => invoke<AutopilotStatus>("autopilot_unpair", { deviceId }),
 };
 
 /* ---------------- Autopilot ---------------- */
@@ -194,14 +199,31 @@ export interface AutopilotTypes {
 }
 
 export interface AutopilotStatus {
-  phase: "off" | "starting" | "connected" | "disconnected" | "stopped" | "notInstalled" | "error";
+  phase: "off" | "starting" | "waiting" | "connected" | "disconnected" | "stopped" | "notInstalled" | "error";
   types: AutopilotTypes;
   paused: boolean;
   message?: string | null;
   /** The computer Autopilot runs on, while connected. */
-  peer?: { host: string; version: string; local: boolean } | null;
+  peer?: { host: string; version: string; local: boolean; deviceId?: string | null } | null;
   listening?: { state: "off" | "loading" | "listening" | "error"; model?: string | null; input?: string | null; message?: string | null; silent: boolean } | null;
   downloadUrl: string;
+  /** Autopilot runs on another computer on the network. */
+  remote: boolean;
+  network?: AutopilotNetwork | null;
+}
+
+/** Network mode: how Autopilot on another computer finds and trusts this one. */
+export interface AutopilotNetwork {
+  listening: boolean;
+  port?: number | null;
+  /** This computer's name, as Autopilot lists it. */
+  name: string;
+  addresses: string[];
+  /** Announced on the network, so Autopilot finds it without an address. */
+  discoverable: boolean;
+  pairing?: { code: string; expiresAt: number } | null;
+  paired: { deviceId: string; name: string; pairedAt: number; lastSeen?: number | null; connected: boolean }[];
+  message?: string | null;
 }
 
 /* ---------------- Listening ---------------- */

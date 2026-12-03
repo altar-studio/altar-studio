@@ -537,17 +537,33 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "autopilot_status":
     case "autopilot_pause":
     case "autopilot_restart":
-      return { phase: "off", types: { word: "off", songs: "off" }, paused: false, message: null, peer: null, listening: null, downloadUrl: "" };
-    case "autopilot_set":
-      return {
-        phase: a.types.word === "off" && a.types.songs === "off" ? "off" : "notInstalled",
-        types: a.types,
-        paused: false,
-        message: "Autopilot needs the desktop app",
-        peer: null,
-        listening: null,
-        downloadUrl: "",
+      return mockAutopilot;
+    case "autopilot_network":
+      mockAutopilot = {
+        ...mockAutopilot,
+        remote: !!a.enabled,
+        phase: a.enabled && (mockAutopilot.types.word !== "off" || mockAutopilot.types.songs !== "off") ? "waiting" : mockAutopilot.phase,
+        network: a.enabled ? { listening: true, port: 47820, name: "Projection Mac", addresses: ["192.168.1.20"], discoverable: true, pairing: null, paired: [], message: null } : null,
       };
+      return mockAutopilot;
+    case "autopilot_pair_start":
+      if (mockAutopilot.network) mockAutopilot = { ...mockAutopilot, network: { ...mockAutopilot.network, pairing: { code: "482913", expiresAt: Date.now() + 180_000 } } };
+      return mockAutopilot;
+    case "autopilot_pair_cancel":
+      if (mockAutopilot.network) mockAutopilot = { ...mockAutopilot, network: { ...mockAutopilot.network, pairing: null } };
+      return mockAutopilot;
+    case "autopilot_unpair":
+      return mockAutopilot;
+    case "autopilot_set": {
+      const on = a.types.word !== "off" || a.types.songs !== "off";
+      mockAutopilot = {
+        ...mockAutopilot,
+        types: a.types,
+        phase: !on ? "off" : mockAutopilot.remote ? "waiting" : "notInstalled",
+        message: on && !mockAutopilot.remote ? "Autopilot needs the desktop app" : null,
+      };
+      return mockAutopilot;
+    }
     case "autopilot_show":
       return null;
     case "speech_model_install":
@@ -559,6 +575,9 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
   }
   throw `Unknown command ${cmd}`;
 }
+
+/** Autopilot in a browser preview: never installed, but the switches and network screens work. */
+let mockAutopilot: any = { phase: "off", types: { word: "off", songs: "off" }, paused: false, message: null, peer: null, listening: null, downloadUrl: "", remote: false, network: null };
 
 /** Browser-preview stand-in for the Rust DOCX reader (text, headings, lists, blank paragraphs). */
 async function mockDocx(bytes: Uint8Array, keepEmpty: boolean) {

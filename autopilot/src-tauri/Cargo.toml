@@ -23,6 +23,8 @@ altar-speech = { path = "../../crates/altar-speech" }
 tokio = { version = "1", features = ["net", "sync", "time", "macros", "rt"] }
 tokio-tungstenite = "0.30"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# Network mode: find Altar Studio on the local network (Bonjour / mDNS).
+mdns-sd = "0.22"
 
 [profile.release]
 codegen-units = 1

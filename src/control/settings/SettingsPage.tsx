@@ -1,7 +1,7 @@
 /* Settings: church profile, displays, presentation behaviour, confidence, Bibles, workspace storage
  * and backups, shortcuts and about (spec "Navigation and first run"). */
 import * as React from "react";
-import { Archive, BookOpen, Building2, Download, FileInput, FolderOpen, Info, Keyboard, Mic, Monitor, Moon, Paintbrush, PanelBottom, Presentation, RotateCcw, ScreenShare, Square, Sun, Trash2, Upload } from "lucide-react";
+import { Archive, BookOpen, Building2, Download, FileInput, FolderOpen, Info, Keyboard, Mic, Monitor, Moon, Paintbrush, PanelBottom, Presentation, Radio, RotateCcw, ScreenShare, Square, Sun, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,6 +17,7 @@ import { LtMotionPreview } from "./LtMotionPreview";
 import { useWorkspace } from "@/state/workspace";
 import { SECTIONS, useUI } from "@/state/ui";
 import { DEFAULT_SPEECH_MODEL, useSpeech } from "@/state/speech";
+import { useAutopilot } from "@/state/autopilot";
 import { DownloadProgress, LevelMeter, SilentWarning, downloadSpeechModel, installSpeechModelFromFile, toggleListening } from "../resources/Listening";
 import { OutputsPanel } from "../OutputsDialog";
 import { SHORTCUTS } from "../keyboard";
@@ -35,6 +36,7 @@ const TABS = [
   { id: "confidence", label: "Stage display", icon: ScreenShare },
   { id: "bibles", label: "Bibles", icon: BookOpen },
   { id: "listening", label: "Listening", icon: Mic },
+  { id: "autopilot", label: "Autopilot", icon: Radio },
   { id: "import", label: "Document import", icon: FileInput },
   { id: "workspace", label: "Workspace & backups", icon: Archive },
   { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
@@ -84,6 +86,7 @@ export function SettingsPage() {
           {tab === "confidence" && <ConfidenceSettings />}
           {tab === "bibles" && <BibleSettings />}
           {tab === "listening" && <ListeningSettings />}
+          {tab === "autopilot" && <AutopilotSettings />}
           {tab === "import" && <ImportSettings />}
           {tab === "workspace" && <WorkspaceSettings />}
           {tab === "shortcuts" && <ShortcutSettings />}
@@ -817,6 +820,156 @@ function ListeningSettings() {
         </ul>
       </Card>
     </Page>
+  );
+}
+
+/* ---------------- Autopilot ---------------- */
+
+function AutopilotSettings() {
+  const status = useAutopilot((s) => s.status);
+  const net = status.network;
+  const act = (what: string, p: Promise<unknown>) => void p.catch((e) => toast.error(`Could not ${what}`, { description: errorMessage(e) }));
+  const remove = async (deviceId: string, name: string) => {
+    const ok = await confirmDialog("Autopilot on that computer will no longer be able to connect. Pairing it again needs a new code.", `Remove ${name}?`);
+    if (ok) act("remove the computer", useAutopilot.getState().unpair(deviceId));
+  };
+
+  return (
+    <Page
+      title="Autopilot"
+      description="Autopilot is a separate app that listens to the service and follows it. Switch it on for The Word or songs and hymns in the control bar. Altar Studio stays in charge of Live and applies its safety rules to everything Autopilot asks."
+    >
+      <Card>
+        <div>
+          <div className="font-semibold">Where Autopilot runs</div>
+          <div className="text-xs text-muted-foreground">Only one computer listens during a service, so Listen here stops while Autopilot is on.</div>
+        </div>
+        <div className="flex flex-col gap-2" role="radiogroup" aria-label="Where Autopilot runs">
+          {[
+            { remote: false, title: "This computer", detail: "Altar Studio starts Autopilot in the background when you switch it on, using this computer's microphone or audio input." },
+            {
+              remote: true,
+              title: "Another computer on this network",
+              detail: "For example the sound-desk computer with the desk feed plugged in. Pair it once with a code; everything between the two computers is encrypted.",
+            },
+          ].map((o) => (
+            <label key={o.title} className={cn("flex cursor-default items-start gap-3 rounded-lg border p-3", status.remote === o.remote ? "border-primary/50 bg-primary/5" : "border-hairline")}>
+              <input
+                type="radio"
+                name="autopilot-where"
+                className="mt-1 accent-[var(--color-primary)]"
+                checked={status.remote === o.remote}
+                onChange={() => act("change where Autopilot runs", useAutopilot.getState().setRemote(o.remote))}
+              />
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium">{o.title}</div>
+                <div className="text-xs leading-snug text-muted-foreground">{o.detail}</div>
+              </div>
+            </label>
+          ))}
+        </div>
+      </Card>
+
+      {status.remote && net && (
+        <>
+          <Card>
+            <div>
+              <div className="font-semibold">This computer on the network</div>
+              <div className="text-xs text-muted-foreground">
+                {net.discoverable
+                  ? `Autopilot lists it as “${net.name}”. If it does not appear, type one of these addresses into Autopilot.`
+                  : "Type one of these addresses into Autopilot."}
+              </div>
+            </div>
+            {net.listening ? (
+              <div className="flex flex-wrap gap-2">
+                {net.addresses.length === 0 && <span className="text-xs text-warning">This computer is not connected to a network.</span>}
+                {net.addresses.map((a) => (
+                  <code key={a} className="rounded-md bg-panel-sunken px-2.5 py-1.5 font-mono text-[13px]">
+                    {a}:{net.port}
+                  </code>
+                ))}
+              </div>
+            ) : (
+              <div className="text-xs text-warning">Not listening on the network.</div>
+            )}
+            {net.message && <div className="text-xs text-warning">{net.message}</div>}
+            <div className="text-xs text-muted-foreground">
+              The first time, Windows or macOS may ask whether Altar Studio may accept incoming network connections. Allow it on private networks; Autopilot cannot connect otherwise.
+            </div>
+          </Card>
+
+          <Card>
+            <div className="flex items-start gap-3">
+              <div className="flex-1">
+                <div className="font-semibold">Pair a computer</div>
+                <div className="text-xs text-muted-foreground">On the other computer, open Altar Studio Autopilot, choose this computer and enter the code shown here.</div>
+              </div>
+              {!net.pairing && (
+                <Button size="sm" disabled={!net.listening} onClick={() => act("start pairing", useAutopilot.getState().pairStart())}>
+                  Pair a computer
+                </Button>
+              )}
+            </div>
+            {net.pairing && <PairingCode code={net.pairing.code} expiresAt={net.pairing.expiresAt} />}
+          </Card>
+
+          <Card>
+            <div className="font-semibold">Paired computers</div>
+            {net.paired.length === 0 ? (
+              <div className="text-xs text-muted-foreground">None yet.</div>
+            ) : (
+              <div className="flex flex-col divide-y divide-hairline">
+                {net.paired.map((d) => (
+                  <div key={d.deviceId} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 text-[13px] font-medium">
+                        {d.name}
+                        {d.connected && <Badge className="bg-success/15 text-success">Connected</Badge>}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        Paired {new Date(d.pairedAt).toLocaleDateString()}
+                        {d.lastSeen && !d.connected ? ` · last connected ${new Date(d.lastSeen).toLocaleString()}` : ""}
+                      </div>
+                    </div>
+                    <Button size="sm" variant="ghost" onClick={() => void remove(d.deviceId, d.name)}>
+                      <Trash2 /> Remove
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </>
+      )}
+    </Page>
+  );
+}
+
+/** The pairing code, large enough to read across a room, with the time left. */
+function PairingCode({ code, expiresAt }: { code: string; expiresAt: number }) {
+  const [now, setNow] = React.useState(Date.now());
+  React.useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const left = Math.max(0, Math.round((expiresAt - now) / 1000));
+  React.useEffect(() => {
+    // The code has expired: Altar Studio no longer accepts it, so stop showing it.
+    if (left === 0) void useAutopilot.getState().pairCancel().catch(() => {});
+  }, [left]);
+  return (
+    <div className="flex items-center gap-4 rounded-lg border border-primary/40 bg-primary/5 px-4 py-3">
+      <div className="font-mono text-3xl font-semibold tracking-[0.3em] tabular-nums" aria-label={`Pairing code ${code.split("").join(" ")}`}>
+        {code.slice(0, 3)} {code.slice(3)}
+      </div>
+      <div className="flex-1 text-xs text-muted-foreground">
+        Valid for {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}. It works once.
+      </div>
+      <Button size="sm" variant="ghost" onClick={() => void useAutopilot.getState().pairCancel()}>
+        Cancel
+      </Button>
+    </div>
   );
 }
 

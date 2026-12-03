@@ -7,7 +7,8 @@
  * before Autopilot opens the microphone) and Autopilot's text feeds the Heard list instead. When
  * Autopilot turns off, stops or cannot start, Listen resumes if it was on before. */
 import { create } from "zustand";
-import { api, listen, type AutopilotMode, type AutopilotStatus, type AutopilotTypes } from "@/lib/api";
+import { toast } from "sonner";
+import { api, errorMessage, listen, type AutopilotMode, type AutopilotStatus, type AutopilotTypes } from "@/lib/api";
 import { useSpeech } from "./speech";
 
 export type AutopilotType = keyof AutopilotTypes;
@@ -17,9 +18,20 @@ type Modes = Record<AutopilotType, OnMode>;
 
 const OFF: AutopilotTypes = { word: "off", songs: "off" };
 const MODES_KEY = "autopilot.modes";
+/** Autopilot runs on another computer on the network: a choice for this computer, off by default. */
+const NETWORK_KEY = "autopilot.network";
 
 /** Running or about to: Autopilot is the one listening. */
-export const autopilotActive = (s: AutopilotStatus) => (s.types.word !== "off" || s.types.songs !== "off") && (s.phase === "starting" || s.phase === "connected" || s.phase === "disconnected");
+export const autopilotActive = (s: AutopilotStatus) =>
+  (s.types.word !== "off" || s.types.songs !== "off") && (s.phase === "starting" || s.phase === "waiting" || s.phase === "connected" || s.phase === "disconnected");
+
+function rememberedNetwork(): boolean {
+  try {
+    return localStorage.getItem(NETWORK_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 /** The mode a type gets when switched on, remembered on this computer (Suggest until changed). */
 function rememberedModes(): Modes {
@@ -56,6 +68,11 @@ interface AutopilotStore {
   togglePause: () => Promise<void>;
   show: () => Promise<void>;
   restart: () => Promise<void>;
+  /** Where Autopilot runs: on another computer on the network, or on this one. */
+  setRemote: (remote: boolean) => Promise<void>;
+  pairStart: () => Promise<void>;
+  pairCancel: () => Promise<void>;
+  unpair: (deviceId: string) => Promise<void>;
 }
 
 let initialised: Promise<void> | null = null;
@@ -84,14 +101,22 @@ export const useAutopilot = create<AutopilotStore>((set, get) => {
   };
 
   return {
-    status: { phase: "off", types: OFF, paused: false, message: null, peer: null, listening: null, downloadUrl: "" },
+    status: { phase: "off", types: OFF, paused: false, message: null, peer: null, listening: null, downloadUrl: "", remote: false, network: null },
     resumeListen: false,
     modes: rememberedModes(),
 
     init: () => {
       initialised ??= (async () => {
         await listen<AutopilotStatus>("autopilot:status", apply);
+        await listen<string>("autopilot:paired", (name) => toast.success(`Paired with ${name}`, { description: "Autopilot on that computer can now connect." }));
         set({ status: await api.autopilotStatus() });
+        // Network mode was chosen on this computer: listen on the network from the start.
+        if (rememberedNetwork() && !get().status.remote) {
+          apply(await api.autopilotNetwork(true).catch((e) => {
+            toast.error("Autopilot could not listen on the network", { description: errorMessage(e) });
+            return get().status;
+          }));
+        }
       })().catch((e) => {
         initialised = null;
         throw e;
@@ -119,5 +144,17 @@ export const useAutopilot = create<AutopilotStore>((set, get) => {
     show: () => api.autopilotShow(),
 
     restart: async () => apply(await api.autopilotRestart()),
+
+    setRemote: async (remote) => {
+      try {
+        localStorage.setItem(NETWORK_KEY, remote ? "1" : "0");
+      } catch {
+        /* preference only */
+      }
+      apply(await api.autopilotNetwork(remote));
+    },
+    pairStart: async () => apply(await api.autopilotPairStart()),
+    pairCancel: async () => apply(await api.autopilotPairCancel()),
+    unpair: async (deviceId) => apply(await api.autopilotUnpair(deviceId)),
   };
 });

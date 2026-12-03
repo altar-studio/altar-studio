@@ -5,6 +5,7 @@ import * as React from "react";
 import { AlertTriangle, ChevronRight, Download, EyeOff, Loader2, Mic, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { ConnectPanel } from "./Connect";
 import { api, errorMessage, listen, type InputDevice, type SpeechModel, type SpeechStatus, type Transcript, type TypeMode, type View } from "./api";
 
 const KIND: Record<string, string> = { sermon: "The Word", song: "Song", hymn: "Hymn", scripture: "Scripture" };
@@ -25,6 +26,11 @@ export function App() {
   const [devices, setDevices] = React.useState<InputDevice[]>([]);
   const [error, setError] = React.useState<string | null>(null);
   const [downloading, setDownloading] = React.useState<{ id: string; received: number; total: number } | null>(null);
+  /** Network mode: the connect panel is open while connected. */
+  const [choosing, setChoosing] = React.useState(false);
+  // A new connection closes the panel.
+  const target = view?.network?.target;
+  React.useEffect(() => setChoosing(false), [target]);
 
   React.useEffect(() => {
     const offs = [
@@ -79,7 +85,12 @@ export function App() {
         <LinkPill view={view} />
         <div className="ml-auto flex items-center gap-3 text-[11.5px] text-muted-foreground">
           <span>Version {view.version}</span>
-          {view.link !== "standalone" && (
+          {view.network && view.link !== "standalone" && (
+            <Button size="sm" variant="ghost" onClick={() => setChoosing((c) => !c)}>
+              {choosing ? "Back to Live" : "Change Altar Studio"}
+            </Button>
+          )}
+          {!view.network && (
             <Button size="sm" variant="ghost" onClick={() => void api.hide()}>
               <EyeOff /> Hide
             </Button>
@@ -89,8 +100,17 @@ export function App() {
 
       <main className="grid min-h-0 flex-1 grid-cols-[1.25fr_1fr] gap-3 p-3">
         <section className="flex min-h-0 flex-col rounded-xl border border-hairline bg-panel">
-          <CardTitle>Live in Altar Studio</CardTitle>
-          <LiveCard view={view} />
+          {view.network && (choosing || view.link === "standalone" || view.link === "refused") ? (
+            <>
+              <CardTitle>Connect to Altar Studio</CardTitle>
+              <ConnectPanel view={view} network={view.network} />
+            </>
+          ) : (
+            <>
+              <CardTitle>Live in Altar Studio</CardTitle>
+              <LiveCard view={view} />
+            </>
+          )}
         </section>
 
         <div className="flex min-h-0 flex-col gap-3">
@@ -199,21 +219,28 @@ function CardTitle({ children }: { children: React.ReactNode }) {
 function LinkPill({ view }: { view: View }) {
   const tone =
     view.link === "connected" ? "border-success/40 text-success" : view.link === "refused" || view.link === "disconnected" ? "border-warning/50 text-warning" : "border-hairline-strong text-muted-foreground";
+  const studio = view.network && view.studioName ? view.studioName : "Altar Studio";
   const label =
     view.link === "connected"
-      ? `Connected to Altar Studio ${view.studioVersion ?? ""}`
+      ? view.network
+        ? `Connected to ${studio} · Altar Studio ${view.studioVersion ?? ""}`
+        : `Connected to Altar Studio ${view.studioVersion ?? ""}`
       : view.link === "connecting"
-        ? "Connecting to Altar Studio…"
+        ? `Connecting to ${studio}…`
         : view.link === "disconnected"
-          ? "Reconnecting…"
+          ? view.network
+            ? `Waiting for ${studio}…`
+            : "Reconnecting…"
           : view.link === "refused"
             ? "Not allowed to connect"
-            : "Not started by Altar Studio";
+            : view.network
+              ? "Not connected"
+              : "Not started by Altar Studio";
   return (
     <div className="flex min-w-0 items-center gap-2">
-      <span className={cn("flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-medium", tone)}>
-        {view.link === "connecting" || view.link === "disconnected" ? <Loader2 className="size-3 animate-spin" /> : <span className="size-1.5 rounded-full bg-current" />}
-        {label}
+      <span className={cn("flex h-7 max-w-[24rem] shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-medium whitespace-nowrap", tone)} title={label}>
+        {view.link === "connecting" || view.link === "disconnected" ? <Loader2 className="size-3 shrink-0 animate-spin" /> : <span className="size-1.5 shrink-0 rounded-full bg-current" />}
+        <span className="truncate">{label}</span>
       </span>
       {view.message && <span className="truncate text-[11.5px] text-muted-foreground">{view.message}</span>}
     </div>

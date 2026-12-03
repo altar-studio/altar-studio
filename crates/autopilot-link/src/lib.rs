@@ -12,6 +12,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod secure;
+
 /// Bumped whenever a message changes incompatibly. Both sides refuse a different number.
 pub const PROTOCOL: u32 = 1;
 /// How often each side sends a heartbeat.
@@ -24,6 +26,12 @@ pub const HELLO_TIMEOUT_MS: u64 = 5_000;
 pub const MAX_MESSAGE_BYTES: usize = 4 << 20;
 /// The argument Altar Studio starts Autopilot with; the launch details follow on standard input.
 pub const LAUNCH_ARG: &str = "--altar-studio";
+/// Network mode: the port Altar Studio listens on (another one if it is taken).
+pub const DEFAULT_PORT: u16 = 47_820;
+/// Network mode: how Altar Studio announces itself on the local network (Bonjour / mDNS).
+pub const SERVICE_TYPE: &str = "_altar-autopilot._tcp.local.";
+/// How long a pairing code shown in Altar Studio stays valid.
+pub const PAIR_CODE_SECONDS: u64 = 180;
 
 /* ---------------- Resource types ---------------- */
 
@@ -122,6 +130,14 @@ pub enum ToStudio {
     Listening(ListeningStatus),
     Ping { at: u64 },
     Pong { at: u64 },
+    /// Network mode, first message of a pairing connection: Autopilot's half of the key exchange
+    /// made with the code the operator typed ([`secure::PairClient`]).
+    Pair { device_id: String, device_name: String, spake: String },
+    /// Network mode: Autopilot proves it used the same code.
+    PairConfirm { confirm: String },
+    /// Network mode, first message of every later connection: which paired computer this is. The
+    /// encrypted handshake follows as binary messages, and then everything else, encrypted.
+    Secure { device_id: String },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -217,6 +233,11 @@ pub enum ToAutopilot {
     Bye { reason: String },
     Ping { at: u64 },
     Pong { at: u64 },
+    /// Network mode: Altar Studio's half of the key exchange, and its proof that it used the same
+    /// code. Its id and name let Autopilot remember it.
+    PairReply { studio_id: String, studio_name: String, spake: String, confirm: String },
+    /// Network mode: pairing is complete. Autopilot connects again, encrypted.
+    Paired,
 }
 
 /// What is on Live, as far as Autopilot needs to know.
@@ -354,6 +375,31 @@ pub fn same_key(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// This computer's name as people know it ("Sound desk", "MacBook Pro"), for the other app's
+/// screens and for network discovery.
+pub fn computer_name() -> String {
+    let from = |cmd: &str, args: &[&str]| {
+        std::process::Command::new(cmd)
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    if cfg!(windows) {
+        if let Ok(name) = std::env::var("COMPUTERNAME") {
+            return name;
+        }
+    }
+    if cfg!(target_os = "macos") {
+        if let Some(name) = from("scutil", &["--get", "ComputerName"]) {
+            return name;
+        }
+    }
+    from("hostname", &[]).map(|h| h.trim_end_matches(".local").to_string()).unwrap_or_else(|| "This computer".into())
+}
+
 /// Milliseconds since the Unix epoch, for heartbeats.
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -392,6 +438,11 @@ mod tests {
             r#"{"type":"welcome","studioVersion":"0.3.0","protocol":1,"types":{"word":"auto","songs":"off"},"paused":false}"#
         );
         assert_eq!(decode::<ToAutopilot>(&encode(&ToAutopilot::Show)).unwrap(), ToAutopilot::Show);
+
+        let pair = ToStudio::Pair { device_id: "d".into(), device_name: "Sound desk".into(), spake: "ab".into() };
+        assert_eq!(encode(&pair), r#"{"type":"pair","deviceId":"d","deviceName":"Sound desk","spake":"ab"}"#);
+        assert_eq!(encode(&ToStudio::Secure { device_id: "d".into() }), r#"{"type":"secure","deviceId":"d"}"#);
+        assert_eq!(encode(&ToAutopilot::Paired), r#"{"type":"paired"}"#);
     }
 
     #[test]

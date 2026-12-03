@@ -5,13 +5,17 @@
 //! the live item says, and carries out Autopilot's commands only when its own safety rules allow
 //! them (coordinator::autopilot_step).
 //!
-//! Mode A (this module, today): Altar Studio launches Autopilot on this computer in the background
-//! when the operator turns it on for any resource type. The server listens on the loopback address
-//! only, and the one-time key, address and speech-model folder go to Autopilot on its standard
-//! input. Standard input stays open, so Autopilot exits when Altar Studio goes away.
+//! Mode A (the default): Altar Studio launches Autopilot on this computer in the background when the
+//! operator turns it on for any resource type. The server listens on the loopback address only, and
+//! the one-time key, address and speech-model folder go to Autopilot on its standard input.
+//! Standard input stays open, so Autopilot exits when Altar Studio goes away.
+//!
+//! Mode B (autopilot_net.rs): Autopilot runs on another computer on the network, paired once with a
+//! code and encrypted on every connection. The messages are the same; only how the apps find and
+//! trust each other differs.
 //!
 //! Only one Autopilot is connected at a time, and only one app listens: Altar Studio stops its own
-//! Listen (and releases the microphone) before Autopilot starts.
+//! Listen (and releases the microphone) while Autopilot is on, in both modes.
 
 use std::io::Write;
 use std::net::SocketAddr;
@@ -22,12 +26,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use autopilot_link::secure::Channel;
 use autopilot_link::{self as link, Auth, Command, ListeningStatus, ToAutopilot, ToStudio, Types};
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
@@ -52,6 +58,8 @@ pub enum Phase {
     Off,
     /// Launched, not connected yet.
     Starting,
+    /// Network mode: on, waiting for Autopilot on another computer to connect.
+    Waiting,
     Connected,
     /// On, but the connection dropped; Autopilot reconnects by itself.
     Disconnected,
@@ -71,6 +79,8 @@ pub struct Peer {
     pub version: String,
     /// On this computer (mode A).
     pub local: bool,
+    /// The paired computer's id (mode B).
+    pub device_id: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -83,6 +93,10 @@ pub struct AutopilotStatus {
     pub peer: Option<Peer>,
     pub listening: Option<ListeningStatus>,
     pub download_url: &'static str,
+    /// Autopilot runs on another computer (mode B).
+    pub remote: bool,
+    /// Network mode's server, pairing and paired computers, while `remote`.
+    pub network: Option<crate::autopilot_net::NetworkStatus>,
 }
 
 struct ChildProc {
@@ -103,11 +117,14 @@ struct Conn {
 }
 
 #[derive(Default)]
-struct Inner {
-    types: Types,
+pub struct Inner {
+    pub types: Types,
     paused: bool,
-    phase: Phase,
-    message: Option<String>,
+    pub phase: Phase,
+    pub message: Option<String>,
+    /// Autopilot runs on another computer (mode B).
+    pub remote: bool,
+    pub net: crate::autopilot_net::NetState,
     /// The speech model and input Altar Studio's Listen uses, offered to Autopilot at launch.
     model: Option<String>,
     device: Option<String>,
@@ -121,7 +138,7 @@ struct Inner {
 }
 
 impl Inner {
-    fn status(&self) -> AutopilotStatus {
+    pub fn status(&self) -> AutopilotStatus {
         AutopilotStatus {
             phase: self.phase,
             types: self.types,
@@ -130,7 +147,14 @@ impl Inner {
             peer: self.conn.as_ref().map(|c| c.peer.clone()),
             listening: self.conn.as_ref().and_then(|c| c.listening.clone()),
             download_url: DOWNLOAD_URL,
+            remote: self.remote,
+            network: self.net.status(self.remote, self.connected_device()),
         }
+    }
+
+    /// The paired computer connected now, in network mode.
+    pub fn connected_device(&self) -> Option<&str> {
+        self.conn.as_ref().and_then(|c| c.peer.device_id.as_deref())
     }
 
     fn send(&self, msg: ToAutopilot) {
@@ -140,7 +164,7 @@ impl Inner {
     }
 
     /// End the connection. A `Bye` goes first, so Autopilot knows it was on purpose.
-    fn disconnect(&mut self, reason: &str) {
+    pub fn disconnect(&mut self, reason: &str) {
         if let Some(c) = self.conn.take() {
             let _ = c.tx.send(ToAutopilot::Bye { reason: reason.into() });
         }
@@ -150,7 +174,7 @@ impl Inner {
 
     /// End the Autopilot app: closing its standard input tells it to quit; it is killed if it has
     /// not gone a few seconds later.
-    fn end_child(&mut self) {
+    pub fn end_child(&mut self) {
         let Some(mut p) = self.child.take() else { return };
         p.stopping.store(true, Ordering::SeqCst);
         drop(p.stdin.take());
@@ -173,15 +197,15 @@ impl Inner {
 
 #[derive(Default)]
 pub struct AutopilotState {
-    inner: Mutex<Inner>,
+    pub inner: Mutex<Inner>,
 }
 
-fn inner(app: &AppHandle) -> Option<MutexGuard<'_, Inner>> {
+pub fn inner(app: &AppHandle) -> Option<MutexGuard<'_, Inner>> {
     let state: &AutopilotState = app.try_state::<AutopilotState>()?.inner();
     state.inner.lock().ok()
 }
 
-fn emit_status(app: &AppHandle, inner: &Inner) {
+pub fn emit_status(app: &AppHandle, inner: &Inner) {
     let _ = app.emit("autopilot:status", inner.status());
 }
 
@@ -219,11 +243,13 @@ pub fn operator_acted(app: &AppHandle) {
 /// Autopilot is on and running (or starting), so it does the listening and Altar Studio's Listen
 /// stays off. When it stopped, is not installed or could not start, Listen is free again.
 pub fn is_listening(app: &AppHandle) -> bool {
-    inner(app).is_some_and(|s| s.types.any_on() && matches!(s.phase, Phase::Starting | Phase::Connected | Phase::Disconnected))
+    inner(app).is_some_and(|s| s.types.any_on() && matches!(s.phase, Phase::Starting | Phase::Waiting | Phase::Connected | Phase::Disconnected))
 }
 
 /// Development only: `ALTAR_AUTOPILOT_DEV=word:auto,songs:suggest` switches Autopilot on a few
 /// seconds after launch, so the Link can be tried from a terminal without the control window.
+/// `network` first moves Autopilot to another computer, and `pair` then opens pairing (the code is
+/// printed).
 #[cfg(debug_assertions)]
 pub fn dev_autostart(app: &AppHandle) {
     let Ok(spec) = std::env::var("ALTAR_AUTOPILOT_DEV") else { return };
@@ -244,8 +270,17 @@ pub fn dev_autostart(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(3)).await;
+        let has = |token: &str| spec.split(',').any(|p| p.trim() == token);
+        if has("network") {
+            if let Err(e) = crate::autopilot_net::autopilot_network(app.clone(), true).await {
+                dev_log(&format!("network mode failed: {e}"));
+            }
+        }
         dev_log(&format!("switching on from ALTAR_AUTOPILOT_DEV: {types:?}"));
         let _ = autopilot_set(app.clone(), types, None, None).await;
+        if has("pair") {
+            let _ = crate::autopilot_net::autopilot_pair_start(app.clone());
+        }
         // `show` in the list also brings Autopilot's window up once it has connected.
         if spec.split(',').any(|p| p.trim() == "show") {
             for _ in 0..100 {
@@ -260,16 +295,18 @@ pub fn dev_autostart(app: &AppHandle) {
 }
 
 /// Development builds print the Link's progress to the terminal running `tauri dev`.
-fn dev_log(_message: &str) {
+pub fn dev_log(_message: &str) {
     #[cfg(debug_assertions)]
     eprintln!("[autopilot] {_message}");
 }
 
-/// Altar Studio is closing: end Autopilot with it.
+/// Altar Studio is closing: end Autopilot with it (on this computer), or let it wait for Altar
+/// Studio to come back (on another computer).
 pub fn shutdown(app: &AppHandle) {
     if let Some(mut s) = inner(app) {
         s.disconnect("Altar Studio closed");
         s.end_child();
+        s.net.stop();
     }
 }
 
@@ -289,29 +326,48 @@ fn lock(state: &AutopilotState) -> AppResult<MutexGuard<'_, Inner>> {
 /// Autopilot as its starting point.
 #[tauri::command]
 pub async fn autopilot_set(app: AppHandle, types: Types, model: Option<String>, device: Option<String>) -> AppResult<AutopilotStatus> {
-    let launch = {
+    let (launch, release_mic) = {
         let state = app.state::<AutopilotState>();
         let mut s = lock(&state)?;
+        let was_on = s.types.any_on();
         s.types = types;
         s.model = model.or(s.model.take());
         s.device = device.or(s.device.take());
-        if !types.any_on() {
+        if s.remote {
+            // Network mode: Autopilot connects from another computer; the connection stays while
+            // every type is off, and Autopilot stops listening then.
+            if types.any_on() {
+                s.phase = if s.conn.is_some() { Phase::Connected } else { Phase::Waiting };
+            } else {
+                s.phase = Phase::Off;
+                s.paused = false;
+            }
+            s.message = None;
+            let paused = s.paused;
+            s.send(ToAutopilot::Settings { types, paused });
+            (false, types.any_on() && !was_on)
+        } else if !types.any_on() {
             s.disconnect("Autopilot was turned off");
             s.end_child();
             s.phase = Phase::Off;
             s.message = None;
             s.paused = false;
-            false
+            (false, false)
         } else if s.conn.is_some() || s.child.is_some() {
             let paused = s.paused;
             s.send(ToAutopilot::Settings { types, paused });
-            false
+            (false, false)
         } else {
-            true
+            (true, false)
         }
     };
     if launch {
         start(&app).await;
+    }
+    if release_mic {
+        // One listener per service: Listen stops while Autopilot on the other computer listens.
+        let worker = app.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || crate::speech::stop_and_wait(&worker, Duration::from_secs(3))).await;
     }
     let state = app.state::<AutopilotState>();
     let s = lock(&state)?;
@@ -347,9 +403,14 @@ pub async fn autopilot_restart(app: AppHandle) -> AppResult<AutopilotStatus> {
     let on = {
         let state = app.state::<AutopilotState>();
         let mut s = lock(&state)?;
-        s.disconnect("Restarting Autopilot");
-        s.end_child();
-        s.types.any_on()
+        if s.remote {
+            // On another computer: it reconnects by itself.
+            false
+        } else {
+            s.disconnect("Restarting Autopilot");
+            s.end_child();
+            s.types.any_on()
+        }
     };
     if on {
         start(&app).await;
@@ -372,7 +433,7 @@ fn set_phase(app: &AppHandle, phase: Phase, message: Option<String>) {
 }
 
 /// Launch Autopilot on this computer: stop Listen, start the loopback server, then the app.
-async fn start(app: &AppHandle) {
+pub async fn start(app: &AppHandle) {
     let Some(exe) = find_autopilot() else {
         set_phase(app, Phase::NotInstalled, Some(format!("{APP_NAME} is not installed on this computer")));
         return;
@@ -397,8 +458,8 @@ async fn launch(app: &AppHandle, exe: &std::path::Path) -> AppResult<()> {
         s.phase = Phase::Off;
         return Ok(());
     }
-    if s.child.is_some() {
-        return Ok(()); // started meanwhile
+    if s.child.is_some() || s.remote {
+        return Ok(()); // started meanwhile, or moved to another computer
     }
     let key = link::new_key();
     let mut child = Process::new(exe)
@@ -519,7 +580,7 @@ async fn local_server(app: &AppHandle) -> AppResult<u16> {
     tauri::async_runtime::spawn(async move {
         loop {
             let Ok((stream, addr)) = listener.accept().await else { continue };
-            tauri::async_runtime::spawn(serve(app.clone(), stream, addr));
+            tauri::async_runtime::spawn(serve(app.clone(), stream, addr, false));
         }
     });
     Ok(port)
@@ -529,40 +590,91 @@ fn ws_config() -> WebSocketConfig {
     WebSocketConfig::default().max_message_size(Some(link::MAX_MESSAGE_BYTES)).max_frame_size(Some(link::MAX_MESSAGE_BYTES))
 }
 
-/// One connection, from the Hello to the end.
-async fn serve(app: AppHandle, stream: TcpStream, addr: SocketAddr) {
+pub type Sink = futures_util::stream::SplitSink<WebSocketStream<TcpStream>, Message>;
+pub type Source = futures_util::stream::SplitStream<WebSocketStream<TcpStream>>;
+
+/// Plain text on this computer; encrypted binary messages over the network.
+struct Codec(Option<Channel>);
+
+impl Codec {
+    fn wrap(&mut self, msg: &ToAutopilot) -> Option<Message> {
+        let text = link::encode(msg);
+        match &mut self.0 {
+            None => Some(Message::text(text)),
+            Some(channel) => channel.seal(&text).ok().map(Message::binary),
+        }
+    }
+
+    /// The text of an incoming message: `Ok(None)` for messages to ignore, `Err` when an encrypted
+    /// connection receives something it cannot decrypt (it cannot continue after that).
+    fn unwrap(&mut self, msg: Message) -> Result<Option<String>, ()> {
+        match (&mut self.0, msg) {
+            (None, Message::Text(t)) => Ok(Some(t.to_string())),
+            (Some(channel), Message::Binary(b)) => channel.open(&b).map(Some).map_err(|_| ()),
+            _ => Ok(None),
+        }
+    }
+}
+
+/// One connection, from the first message to the end. `network`: accepted on the network (mode
+/// B), where only paired computers on an encrypted channel get in; otherwise on the loopback
+/// address (mode A), where only the app Altar Studio launched, with its key, does.
+pub async fn serve(app: AppHandle, stream: TcpStream, addr: SocketAddr, network: bool) {
     let _ = stream.set_nodelay(true);
     let Ok(ws) = tokio_tungstenite::accept_async_with_config(stream, Some(ws_config())).await else { return };
     let (mut sink, mut source) = ws.split();
-    let refuse = |reason: String| Message::text(link::encode(&ToAutopilot::Refused { reason }));
+    let refuse = |reason: String| ToAutopilot::Refused { reason };
 
-    // The first message must be a Hello, soon.
-    let hello = match tokio::time::timeout(Duration::from_millis(link::HELLO_TIMEOUT_MS), source.next()).await {
+    // The first message: a Hello (mode A), or pairing or an encrypted connection (mode B), soon.
+    let first = match tokio::time::timeout(Duration::from_millis(link::HELLO_TIMEOUT_MS), source.next()).await {
         Ok(Some(Ok(Message::Text(t)))) => match link::decode::<ToStudio>(t.as_str()) {
-            Ok(ToStudio::Hello(h)) => h,
-            _ => return,
+            Ok(m) => m,
+            Err(_) => return,
         },
         _ => return,
     };
+    let mut codec = Codec(None);
+    let mut secure_device = None;
+    let hello = match first {
+        ToStudio::Hello(h) if !network => h,
+        ToStudio::Pair { device_id, device_name, spake } if network => {
+            crate::autopilot_net::pair(&app, &mut sink, &mut source, device_id, device_name, spake).await;
+            return;
+        }
+        ToStudio::Secure { device_id } if network => match crate::autopilot_net::secure(&app, &device_id, &mut sink, &mut source).await {
+            Some((channel, hello)) => {
+                codec = Codec(Some(channel));
+                secure_device = Some(device_id);
+                hello
+            }
+            None => {
+                dev_log(&format!("refused {addr}: not paired or the handshake failed"));
+                return;
+            }
+        },
+        _ => {
+            let _ = sink.send(Message::text(link::encode(&refuse("This Autopilot is not allowed to connect".into())))).await;
+            return;
+        }
+    };
     if hello.protocol != link::PROTOCOL {
         let ours = app.package_info().version.to_string();
-        let _ = sink
-            .send(refuse(format!(
-                "Autopilot {} does not work with Altar Studio {ours}. Install the Autopilot version made for this Altar Studio.",
-                hello.version
-            )))
-            .await;
+        let msg = refuse(format!("Autopilot {} does not work with Altar Studio {ours}. Install the Autopilot version made for this Altar Studio.", hello.version));
+        if let Some(m) = codec.wrap(&msg) {
+            let _ = sink.send(m).await;
+        }
         return;
     }
 
-    // Mode A: only the app Altar Studio launched, on this computer, with its key.
     let (tx, mut rx) = mpsc::unbounded_channel::<ToAutopilot>();
-    let admitted = admit(&app, &hello, addr, &tx);
+    let admitted = admit(&app, &hello, addr, &tx, network, secure_device.as_deref());
     let id = match admitted {
         Ok(id) => id,
         Err(reason) => {
             dev_log(&format!("refused {addr}: {reason}"));
-            let _ = sink.send(refuse(reason)).await;
+            if let Some(m) = codec.wrap(&refuse(reason)) {
+                let _ = sink.send(m).await;
+            }
             return;
         }
     };
@@ -576,15 +688,18 @@ async fn serve(app: AppHandle, stream: TcpStream, addr: SocketAddr) {
     let ended = loop {
         tokio::select! {
             incoming = source.next() => {
-                let text = match incoming {
-                    Some(Ok(Message::Text(t))) => t,
-                    Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_))) => { last_seen = Instant::now(); continue }
-                    Some(Ok(Message::Binary(_))) => continue,
+                let msg = match incoming {
                     Some(Ok(Message::Close(_))) | None => break "Autopilot disconnected",
+                    Some(Ok(m)) => m,
                     Some(Err(_)) => break "The Autopilot Link failed",
                 };
                 last_seen = Instant::now();
-                match link::decode::<ToStudio>(text.as_str()) {
+                let text = match codec.unwrap(msg) {
+                    Ok(Some(t)) => t,
+                    Ok(None) => continue,
+                    Err(()) => break "A message from Autopilot could not be decrypted",
+                };
+                match link::decode::<ToStudio>(&text) {
                     Ok(msg) => handle(&app, id, msg),
                     Err(_) => continue,
                 }
@@ -592,7 +707,8 @@ async fn serve(app: AppHandle, stream: TcpStream, addr: SocketAddr) {
             outgoing = rx.recv() => {
                 let Some(msg) = outgoing else { let _ = sink.close().await; break "Autopilot disconnected" };
                 let last = matches!(msg, ToAutopilot::Bye { .. });
-                if sink.send(Message::text(link::encode(&msg))).await.is_err() {
+                let Some(frame) = codec.wrap(&msg) else { break "A message to Autopilot could not be encrypted" };
+                if sink.send(frame).await.is_err() {
                     break "The Autopilot Link failed";
                 }
                 if last {
@@ -630,25 +746,38 @@ fn disconnected(app: &AppHandle, id: u64, why: &str) {
 }
 
 /// Accept or refuse a Hello. On success the connection is registered and welcomed.
-fn admit(app: &AppHandle, hello: &link::Hello, addr: SocketAddr, tx: &mpsc::UnboundedSender<ToAutopilot>) -> Result<u64, String> {
+fn admit(
+    app: &AppHandle,
+    hello: &link::Hello,
+    addr: SocketAddr,
+    tx: &mpsc::UnboundedSender<ToAutopilot>,
+    network: bool,
+    secure_device: Option<&str>,
+) -> Result<u64, String> {
     let mut s = inner(app).ok_or_else(|| "Altar Studio is closing".to_string())?;
     let allowed = match &hello.auth {
-        Auth::Key { key } => addr.ip().is_loopback() && s.child.as_ref().is_some_and(|c| link::same_key(&c.key, key)),
-        Auth::Paired { .. } => false,
+        Auth::Key { key } => !network && !s.remote && addr.ip().is_loopback() && s.child.as_ref().is_some_and(|c| link::same_key(&c.key, key)),
+        Auth::Paired { device_id } => network && s.remote && secure_device == Some(device_id.as_str()),
     };
     if !allowed {
         return Err("This Autopilot is not allowed to connect".into());
     }
     if s.conn.is_some() {
-        return Err("Another Autopilot is already connected".into());
+        // The same paired computer coming back (its old connection has not timed out yet after a
+        // Wi-Fi dropout) replaces itself; anyone else waits.
+        if network && s.connected_device().is_some() && s.connected_device() == secure_device {
+            s.disconnect("Replaced by a new connection from the same computer");
+        } else {
+            return Err("Another Autopilot is already connected".into());
+        }
     }
     s.next_id += 1;
     let id = s.next_id;
-    let peer = Peer { host: hello.host.clone(), version: hello.version.clone(), local: true };
+    let peer = Peer { host: hello.host.clone(), version: hello.version.clone(), local: !network, device_id: secure_device.map(str::to_string) };
     s.conn = Some(Conn { id, tx: tx.clone(), peer, listening: None });
     s.sent_live = None;
     s.sent_item = None;
-    s.phase = Phase::Connected;
+    s.phase = if s.types.any_on() { Phase::Connected } else { Phase::Off };
     s.message = None;
     let (types, paused) = (s.types, s.paused);
     let _ = tx.send(ToAutopilot::Welcome { studio_version: app.package_info().version.to_string(), protocol: link::PROTOCOL, types, paused });
@@ -693,7 +822,7 @@ fn handle(app: &AppHandle, id: u64, msg: ToStudio) {
             }
         }
         ToStudio::Ping { at } => reply(app, id, ToAutopilot::Pong { at }),
-        ToStudio::Pong { .. } | ToStudio::Hello(_) => {}
+        ToStudio::Pong { .. } | ToStudio::Hello(_) | ToStudio::Pair { .. } | ToStudio::PairConfirm { .. } | ToStudio::Secure { .. } => {}
     }
 }
 

@@ -81,6 +81,10 @@ const COMMANDS: &[&str] = &[
     "autopilot_pause",
     "autopilot_show",
     "autopilot_restart",
+    "autopilot_network",
+    "autopilot_pair_start",
+    "autopilot_pair_cancel",
+    "autopilot_unpair",
 ];
 
 fn main() {

@@ -6,6 +6,7 @@
 
 mod assets;
 mod autopilot;
+mod autopilot_net;
 mod backup;
 mod bible;
 mod coordinator;
@@ -149,6 +150,10 @@ pub fn run() {
             autopilot::autopilot_pause,
             autopilot::autopilot_show,
             autopilot::autopilot_restart,
+            autopilot_net::autopilot_network,
+            autopilot_net::autopilot_pair_start,
+            autopilot_net::autopilot_pair_cancel,
+            autopilot_net::autopilot_unpair,
         ])
         .on_window_event(|window, event| {
             // Closing the control window ends the session: close every output window too.

@@ -40,6 +40,9 @@ autopilot-link = { path = "../crates/autopilot-link" }
 tokio = { version = "1", features = ["net", "sync", "time", "macros", "rt"] }
 tokio-tungstenite = "0.30"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# Network mode: announce Altar Studio on the local network (Bonjour / mDNS), list its addresses.
+mdns-sd = "0.22"
+if-addrs = "0.15"
 
 # Display names from NSScreen (the same crates and versions tao already uses).
 [target.'cfg(target_os = "macos")'.dependencies]
