@@ -140,3 +140,27 @@ export function documentReferences(docs: PresentationData[], pack: BiblePack | n
   }
   return out;
 }
+
+/* ---------------- Autopilot (passages it asks for) ---------------- */
+
+/** The first slide showing `verse` or a later one, in a passage's slides ("3:16", "3:16a"). */
+export function slideForVerse(target: { slides: { label: string }[] }, verse: number): number {
+  const at = target.slides.findIndex((s) => {
+    const n = Number.parseInt(s.label.split(":")[1] ?? "", 10);
+    return Number.isFinite(n) && n >= verse;
+  });
+  return at < 0 ? 0 : at;
+}
+
+/** A link passage as the scripture code's reference. */
+export function passageRef(translation: string, p: { book: string; chapter: number; verses: [number, number][] }): PassageRef {
+  const ranges = mergeRanges(p.verses.map(([a, b]) => [a, b] as [number, number]));
+  return {
+    translation,
+    book: p.book,
+    chapter: p.chapter,
+    start: ranges[0][0],
+    end: ranges[ranges.length - 1][1],
+    ranges: ranges.length > 1 ? ranges : undefined,
+  };
+}

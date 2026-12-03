@@ -37,6 +37,13 @@ interface ScriptureMemory {
 const useScriptureMemory = create<ScriptureMemory>(() => ({ text: "", mode: "browse", passage: null, query: "" }));
 const remember = (patch: Partial<ScriptureMemory>) => useScriptureMemory.setState(patch);
 
+/** The Bible the Scripture panel shows: chosen there, else the default, else the first installed. */
+export function currentBiblePack(): BiblePack | null {
+  const { bibles, settings } = useWorkspace.getState();
+  const translation = useScriptureMemory.getState().translation ?? settings.defaultTranslation ?? bibles[0]?.id;
+  return bibles.find((b) => b.id === translation) ?? bibles[0] ?? null;
+}
+
 export function ScripturePanel() {
   const bibles = useWorkspace((s) => s.bibles);
   const settings = useWorkspace((s) => s.settings);

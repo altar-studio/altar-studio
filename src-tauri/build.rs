@@ -81,6 +81,8 @@ const COMMANDS: &[&str] = &[
     "autopilot_pause",
     "autopilot_show",
     "autopilot_restart",
+    "autopilot_request_done",
+    "autopilot_planned",
     "autopilot_network",
     "autopilot_pair_start",
     "autopilot_pair_cancel",

@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use autopilot_link::{ItemText, LiveInfo, Refusal, SlideText, TypeMode, Types};
+use autopilot_link::{ItemText, LiveInfo, Refusal, SlideText, TypeMode, Types, WordContext};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -137,6 +137,11 @@ pub struct LiveState {
     /// When Autopilot last moved Live, for the minimum gap between its moves.
     #[serde(skip)]
     pub autopilot_at: Option<Instant>,
+    /// The Word item and slide the scripture on Live was opened from (by anyone). Autopilot may
+    /// step through such a passage and return to that slide; it is kept while the passage and any
+    /// scripture after it are live, and while that Word item is live again.
+    #[serde(skip)]
+    pub word_context: Option<WordContext>,
 }
 
 impl Default for LiveState {
@@ -162,6 +167,7 @@ impl Default for LiveState {
             recent_commands: VecDeque::new(),
             operator_at: None,
             autopilot_at: None,
+            word_context: None,
         }
     }
 }
@@ -242,9 +248,9 @@ impl LiveState {
         self.transition.take().is_some()
     }
 
-    /// Autopilot's move one slide forward, carried out only if every safety rule allows it. Checked
-    /// and applied under the coordinator lock, so nothing can change Live in between.
-    fn autopilot_step(&mut self, command_id: &str, expected_revision: u64, gate: &AutopilotGate, now: Instant) -> Result<(), Refusal> {
+    /// The checks every one of Autopilot's Live moves passes first: carried out once, decided on
+    /// the current Live, nothing covering the screen, the operator not acting, not too soon.
+    fn autopilot_ready(&mut self, command_id: &str, expected_revision: u64, gate: &AutopilotGate, now: Instant) -> Result<(), Refusal> {
         if !self.accept_command(command_id) {
             return Err(Refusal::Duplicate);
         }
@@ -262,11 +268,8 @@ impl LiveState {
         if self.transition.is_some() {
             return Err(Refusal::Transition);
         }
-        let Some(live) = self.live.as_ref() else { return Err(Refusal::NothingLive) };
-        match gate.types.for_kind(&live.kind) {
-            TypeMode::Off => return Err(Refusal::NotEnabled),
-            TypeMode::Suggest => return Err(Refusal::SuggestOnly),
-            TypeMode::Auto => {}
+        if self.live.is_none() {
+            return Err(Refusal::NothingLive);
         }
         if self.operator_at.is_some_and(|t| now.duration_since(t) < gate.operator_hold) {
             return Err(Refusal::OperatorActive);
@@ -274,6 +277,38 @@ impl LiveState {
         if self.autopilot_at.is_some_and(|t| now.duration_since(t) < gate.min_gap) {
             return Err(Refusal::TooSoon);
         }
+        Ok(())
+    }
+
+    /// Scripture opened from The Word follows The Word's mode; everything else its own type's.
+    fn autopilot_mode(&self, types: &Types) -> TypeMode {
+        match self.live.as_ref() {
+            Some(l) if l.kind == "scripture" => {
+                if self.word_context.is_some() {
+                    types.word
+                } else {
+                    TypeMode::Off
+                }
+            }
+            Some(l) => types.for_kind(&l.kind),
+            None => TypeMode::Off,
+        }
+    }
+
+    fn require_auto(&self, types: &Types) -> Result<(), Refusal> {
+        match self.autopilot_mode(types) {
+            TypeMode::Off => Err(Refusal::NotEnabled),
+            TypeMode::Suggest => Err(Refusal::SuggestOnly),
+            TypeMode::Auto => Ok(()),
+        }
+    }
+
+    /// Autopilot's move one slide forward, carried out only if every safety rule allows it. Checked
+    /// and applied under the coordinator lock, so nothing can change Live in between.
+    fn autopilot_step(&mut self, command_id: &str, expected_revision: u64, gate: &AutopilotGate, now: Instant) -> Result<(), Refusal> {
+        self.autopilot_ready(command_id, expected_revision, gate, now)?;
+        self.require_auto(&gate.types)?;
+        let live = self.live.as_ref().unwrap();
         let next = live.index + 1;
         let Some(slide) = live.slides.get(next) else { return Err(Refusal::LastSlide) };
         if slide.get("ready").and_then(|v| v.as_bool()) == Some(false) {
@@ -284,6 +319,90 @@ impl LiveState {
         self.revision += 1;
         Ok(())
     }
+
+    /// Autopilot jumps to a verse of the passage on Live (its number was spoken): only within
+    /// scripture opened from The Word.
+    fn autopilot_goto(&mut self, command_id: &str, expected_revision: u64, index: usize, gate: &AutopilotGate, now: Instant) -> Result<(), Refusal> {
+        self.autopilot_ready(command_id, expected_revision, gate, now)?;
+        let live = self.live.as_ref().unwrap();
+        if live.kind != "scripture" || self.word_context.is_none() {
+            return Err(Refusal::NotInWord);
+        }
+        self.require_auto(&gate.types)?;
+        let Some(slide) = live.slides.get(index) else { return Err(Refusal::NotFound) };
+        if slide.get("ready").and_then(|v| v.as_bool()) == Some(false) {
+            return Err(Refusal::NotReady);
+        }
+        if index == live.index {
+            return Ok(());
+        }
+        self.live.as_mut().unwrap().index = index;
+        self.cancel_transition();
+        self.take += 1;
+        self.autopilot_at = Some(now);
+        self.revision += 1;
+        Ok(())
+    }
+
+    /// Before Autopilot's Go Live (a passage opened from The Word, or the return to it), checked
+    /// against the target Altar Studio's control window built for it.
+    fn autopilot_go_check(&mut self, go: &AutopilotGo, target: &Target, gate: &AutopilotGate, now: Instant) -> Result<(), Refusal> {
+        self.autopilot_ready(&go.command_id, go.expected_revision, gate, now)?;
+        if gate.types.word != TypeMode::Auto {
+            return Err(if gate.types.word == TypeMode::Off { Refusal::NotEnabled } else { Refusal::SuggestOnly });
+        }
+        let live = self.live.as_ref().unwrap();
+        match &go.kind {
+            AutopilotGoKind::Open => {
+                let from_word = live.kind == "sermon" || (live.kind == "scripture" && self.word_context.is_some());
+                if target.kind != "scripture" || !from_word {
+                    return Err(Refusal::NotInWord);
+                }
+            }
+            AutopilotGoKind::Return { item_id, index } => {
+                let Some(ctx) = self.word_context.as_ref() else { return Err(Refusal::NotInWord) };
+                if live.kind != "scripture" || ctx.item_id != *item_id || target.item_id != *item_id {
+                    return Err(Refusal::NotInWord);
+                }
+                if target.index != *index || (*index != ctx.index && *index != ctx.index + 1) {
+                    return Err(Refusal::TooFar);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Keep track of the Word slide scripture was opened from, as Live moves to `next`.
+    fn update_word_context(&mut self, next: &Target) {
+        let prev = self.live.as_ref();
+        if next.kind == "scripture" {
+            match prev {
+                Some(p) if p.kind == "sermon" => self.word_context = Some(WordContext { item_id: p.item_id.clone(), index: p.index }),
+                // Another passage read mid-reading returns to the same Word slide.
+                Some(p) if p.kind == "scripture" => {}
+                _ => self.word_context = None,
+            }
+        } else if self.word_context.as_ref().is_none_or(|c| c.item_id != next.item_id) {
+            self.word_context = None;
+        }
+    }
+}
+
+/// Autopilot's Go Live, carried out by Altar Studio's control window: what was asked, and the
+/// Live it was decided on.
+#[derive(Debug, Clone)]
+pub struct AutopilotGo {
+    pub command_id: String,
+    pub expected_revision: u64,
+    pub kind: AutopilotGoKind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum AutopilotGoKind {
+    /// A passage opened from The Word.
+    Open,
+    /// Back to the Word slide the scripture left, or the next one.
+    Return { item_id: String, index: usize },
 }
 
 /// The rules Altar Studio holds Autopilot's commands to, besides the state of Live itself.
@@ -326,6 +445,28 @@ pub fn autopilot_step(app: &AppHandle, command_id: &str, expected_revision: u64,
     }
 }
 
+/// Carry out Autopilot's jump to a verse of the live passage.
+pub fn autopilot_goto(app: &AppHandle, command_id: &str, expected_revision: u64, index: usize, gate: &AutopilotGate) -> AppResult<(u64, Option<Refusal>)> {
+    let coord = coordinator(app);
+    let mut st = lock(&coord)?;
+    match st.autopilot_goto(command_id, expected_revision, index, gate, Instant::now()) {
+        Ok(()) => {
+            let rev = st.revision;
+            let service = st.live.as_ref().and_then(|l| l.service_id.clone());
+            broadcast(app, &st);
+            drop(st);
+            log(app, service.as_deref(), "autopilot:goto", rev, "ok");
+            Ok((rev, None))
+        }
+        Err(refusal) => Ok((st.revision, Some(refusal))),
+    }
+}
+
+/// Live's revision now.
+pub fn live_revision(app: &AppHandle) -> u64 {
+    lock(&coordinator(app)).map(|st| st.revision).unwrap_or(0)
+}
+
 /// What Autopilot needs to know about Live right now.
 pub fn autopilot_live(st: &LiveState) -> LiveInfo {
     LiveInfo {
@@ -343,6 +484,7 @@ pub fn autopilot_live(st: &LiveState) -> LiveInfo {
         .into(),
         clear_text: st.clear_text,
         transition: st.transition.is_some(),
+        word: st.live.as_ref().filter(|l| l.kind == "scripture").and(st.word_context.clone()),
     }
 }
 
@@ -363,7 +505,12 @@ pub fn autopilot_item_text(st: &LiveState) -> Option<ItemText> {
             .iter()
             .map(|s| {
                 let field = |k: &str| s.get(k).and_then(|v| v.as_str()).map(str::to_string);
-                SlideText { label: field("label").unwrap_or_default(), section: field("section"), text: field("plain").unwrap_or_default() }
+                let label = field("label").unwrap_or_default();
+                // Scripture slides are labelled "3:16", or "3:16a" for part of a long verse.
+                let verse = (l.kind == "scripture")
+                    .then(|| label.split_once(':').and_then(|(_, v)| v.trim_end_matches(|c: char| c.is_ascii_alphabetic()).parse().ok()))
+                    .flatten();
+                SlideText { label, section: field("section"), text: field("plain").unwrap_or_default(), verse }
             })
             .collect(),
     })
@@ -425,13 +572,31 @@ pub async fn live_go(
     command_id: String,
     target: Target,
     transition: Option<TransitionRequest>,
+    autopilot: Option<String>,
 ) -> AppResult<u64> {
     target.validate()?;
+    // Autopilot's request, carried out by the control window: its own rules apply instead of
+    // counting as the operator acting.
+    let request = match autopilot {
+        Some(id) => Some(crate::autopilot::take_request(&app, &id).ok_or_else(|| AppError::invalid("Autopilot's request has expired"))?),
+        None => None,
+    };
     let mut st = lock(&coord)?;
-    if !st.accept_command(&command_id) {
-        return Ok(st.revision);
+    if let Some((go, gate)) = &request {
+        if let Err(refusal) = st.autopilot_go_check(go, &target, gate, Instant::now()) {
+            let rev = st.revision;
+            drop(st);
+            crate::autopilot::request_done(&app, go, rev, Some(refusal), false);
+            return Err(AppError::invalid(refusal.message()));
+        }
+        st.autopilot_at = Some(Instant::now());
+    } else {
+        if !st.accept_command(&command_id) {
+            return Ok(st.revision);
+        }
+        operator_acted(&app, &mut st);
     }
-    operator_acted(&app, &mut st);
+    st.update_word_context(&target);
     // Any newer live command cancels a pending transition.
     st.cancel_transition();
     st.take += 1;
@@ -475,7 +640,10 @@ pub async fn live_go(
             broadcast(&app, &st);
             let has_audience = st.audience.is_some();
             drop(st);
-            log(&app, service.as_deref(), "go-live:transition", rev, "queued");
+            log(&app, service.as_deref(), if request.is_some() { "autopilot:go-live:transition" } else { "go-live:transition" }, rev, "queued");
+            if let Some((go, _)) = &request {
+                crate::autopilot::request_done(&app, go, rev, None, false);
+            }
             if !has_audience {
                 start_transition_timer(&app, &id);
             } else {
@@ -495,7 +663,10 @@ pub async fn live_go(
             let rev = st.revision;
             broadcast(&app, &st);
             drop(st);
-            log(&app, service.as_deref(), "go-live", rev, "ok");
+            log(&app, service.as_deref(), if request.is_some() { "autopilot:go-live" } else { "go-live" }, rev, "ok");
+            if let Some((go, _)) = &request {
+                crate::autopilot::request_done(&app, go, rev, None, false);
+            }
             Ok(rev)
         }
     }
@@ -655,6 +826,7 @@ pub async fn live_transition(app: AppHandle, coord: State<'_, Coordinator>, acti
             let slide = t.slide.clone();
             let title = slide.get("title").and_then(|v| v.as_str()).unwrap_or("Breaker").to_string();
             st.transition = None;
+            st.word_context = None;
             st.live = Some(Target {
                 item_id: format!("held-breaker-{}", uuid::Uuid::new_v4()),
                 service_id: None,
@@ -779,6 +951,7 @@ pub async fn live_clear(app: AppHandle, coord: State<'_, Coordinator>) -> AppRes
     operator_acted(&app, &mut st);
     st.cancel_transition();
     st.live = None;
+    st.word_context = None;
     st.overlays.clear();
     st.mode = OutputMode::Content;
     st.revision += 1;
@@ -933,6 +1106,131 @@ mod tests {
         let info = autopilot_live(&st);
         assert_eq!((info.kind.as_deref(), info.index, info.count, info.output.as_str()), (Some("song"), 1, 2, "content"));
         let text = autopilot_item_text(&st).unwrap();
-        assert_eq!(text.slides[1], SlideText { label: "Slide 2".into(), section: None, text: "text 1".into() });
+        assert_eq!(text.slides[1], SlideText { label: "Slide 2".into(), section: None, text: "text 1".into(), verse: None });
+    }
+
+    fn passage(id: &str, verses: std::ops::RangeInclusive<u32>) -> Target {
+        Target {
+            item_id: id.into(),
+            service_id: None,
+            section_id: None,
+            title: "John 3".into(),
+            kind: "scripture".into(),
+            source_revision: 1,
+            slides: verses.map(|v| json!({ "label": format!("3:{v}"), "plain": format!("John 3:{v} — text"), "ready": true })).collect(),
+            index: 0,
+        }
+    }
+
+    /// The operator (or Autopilot) moves Live to `t`, as live_go does.
+    fn go(st: &mut LiveState, t: Target) {
+        st.update_word_context(&t);
+        st.live = Some(t);
+        st.revision += 1;
+    }
+
+    #[test]
+    fn scripture_opened_from_the_word_remembers_the_slide_it_left() {
+        let mut st = live("sermon", 6, 3);
+        go(&mut st, passage("john3", 16..=18));
+        assert_eq!(st.word_context, Some(WordContext { item_id: "item".into(), index: 3 }));
+        assert_eq!(autopilot_live(&st).word, st.word_context);
+        // Another passage mid-reading keeps the same Word slide to return to.
+        go(&mut st, passage("rom8", 1..=2));
+        assert_eq!(st.word_context.as_ref().map(|c| c.index), Some(3));
+        // Back on the Word item: kept (not shown, since no scripture is live).
+        go(&mut st, target("sermon", 6, 3));
+        assert!(st.word_context.is_some());
+        assert_eq!(autopilot_live(&st).word, None);
+        // Anything else ends it.
+        go(&mut st, Target { item_id: "song".into(), ..target("song", 3, 0) });
+        assert_eq!(st.word_context, None);
+        // Scripture opened from anything but The Word has none.
+        go(&mut st, passage("john3", 16..=18));
+        assert_eq!(st.word_context, None);
+    }
+
+    #[test]
+    fn scripture_slides_carry_their_verse() {
+        let mut t = passage("john3", 16..=17);
+        t.slides.push(json!({ "label": "3:18a", "plain": "x", "ready": true }));
+        let st = LiveState { live: Some(t), ..LiveState::default() };
+        let verses: Vec<_> = autopilot_item_text(&st).unwrap().slides.iter().map(|s| s.verse).collect();
+        assert_eq!(verses, vec![Some(16), Some(17), Some(18)]);
+    }
+
+    #[test]
+    fn autopilot_steps_verses_only_in_scripture_opened_from_the_word() {
+        let now = Instant::now();
+        let g = gate(TypeMode::Auto);
+        let mut st = live("sermon", 6, 3);
+        go(&mut st, passage("john3", 16..=18));
+        let rev = st.revision;
+        assert_eq!(st.autopilot_step("a", rev, &g, now), Ok(()));
+        // The same passage opened outside The Word is not Autopilot's to move.
+        let mut alone = LiveState::default();
+        go(&mut alone, passage("john3", 16..=18));
+        let rev = alone.revision;
+        assert_eq!(alone.autopilot_step("b", rev, &g, now), Err(Refusal::NotEnabled));
+    }
+
+    #[test]
+    fn autopilot_jumps_to_a_spoken_verse_within_the_passage() {
+        let now = Instant::now();
+        let g = gate(TypeMode::Auto);
+        let mut st = live("sermon", 6, 3);
+        go(&mut st, passage("john3", 16..=20));
+        let rev = st.revision;
+        assert_eq!(st.autopilot_goto("a", rev, 3, &g, now), Ok(()));
+        assert_eq!(st.live.as_ref().unwrap().index, 3);
+        let rev = st.revision;
+        // Backwards is allowed for a spoken verse number.
+        assert_eq!(st.autopilot_goto("b", rev, 1, &g, now + Duration::from_secs(2)), Ok(()));
+        let rev = st.revision;
+        assert_eq!(st.autopilot_goto("c", rev, 9, &g, now + Duration::from_secs(4)), Err(Refusal::NotFound));
+        // Not on a Word slide itself.
+        let mut word = live("sermon", 6, 3);
+        let rev = word.revision;
+        assert_eq!(word.autopilot_goto("d", rev, 4, &g, now), Err(Refusal::NotInWord));
+    }
+
+    fn open(id: &str, rev: u64) -> AutopilotGo {
+        AutopilotGo { command_id: id.into(), expected_revision: rev, kind: AutopilotGoKind::Open }
+    }
+
+    fn back(id: &str, rev: u64, index: usize) -> AutopilotGo {
+        AutopilotGo { command_id: id.into(), expected_revision: rev, kind: AutopilotGoKind::Return { item_id: "item".into(), index } }
+    }
+
+    #[test]
+    fn autopilot_opens_scripture_only_from_the_word() {
+        let now = Instant::now();
+        let g = gate(TypeMode::Auto);
+        let mut st = live("sermon", 6, 3);
+        assert_eq!(st.autopilot_go_check(&open("a", 5), &passage("john3", 16..=18), &g, now), Ok(()));
+        assert_eq!(st.autopilot_go_check(&open("b", 5), &target("song", 2, 0), &g, now), Err(Refusal::NotInWord), "only scripture");
+        assert_eq!(st.autopilot_go_check(&open("c", 4), &passage("john3", 16..=18), &g, now), Err(Refusal::Stale));
+        assert_eq!(st.autopilot_go_check(&open("d", 5), &passage("john3", 16..=18), &gate(TypeMode::Suggest), now), Err(Refusal::SuggestOnly));
+        let mut song = live("song", 3, 0);
+        assert_eq!(song.autopilot_go_check(&open("e", 5), &passage("john3", 16..=18), &g, now), Err(Refusal::NotInWord));
+    }
+
+    #[test]
+    fn autopilot_returns_only_to_the_slide_it_left_or_the_next() {
+        let now = Instant::now();
+        let g = gate(TypeMode::Auto);
+        let mut st = live("sermon", 6, 3);
+        go(&mut st, passage("john3", 16..=18));
+        let rev = st.revision;
+        let word_at = |i: usize| Target { index: i, ..target("sermon", 6, 0) };
+        assert_eq!(st.autopilot_go_check(&back("a", rev, 3), &word_at(3), &g, now), Ok(()));
+        assert_eq!(st.autopilot_go_check(&back("b", rev, 4), &word_at(4), &g, now), Ok(()));
+        assert_eq!(st.autopilot_go_check(&back("c", rev, 5), &word_at(5), &g, now), Err(Refusal::TooFar));
+        assert_eq!(st.autopilot_go_check(&back("d", rev, 2), &word_at(2), &g, now), Err(Refusal::TooFar));
+        // The target must be the slide that was asked for.
+        assert_eq!(st.autopilot_go_check(&back("e", rev, 3), &word_at(5), &g, now), Err(Refusal::TooFar));
+        // Black still wins.
+        st.mode = OutputMode::Black;
+        assert_eq!(st.autopilot_go_check(&back("f", rev, 3), &word_at(3), &g, now), Err(Refusal::Black));
     }
 }

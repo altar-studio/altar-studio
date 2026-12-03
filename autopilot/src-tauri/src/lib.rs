@@ -48,6 +48,15 @@ pub struct View {
     pub network: Option<NetworkView>,
     /// The Altar Studio connected to (or being connected to), in network mode.
     pub studio_name: Option<String>,
+    /// The scriptures planned in the live Word item.
+    pub planned: Option<PlannedView>,
+}
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannedView {
+    pub item_id: String,
+    pub scriptures: Vec<wire::PlannedScripture>,
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -63,6 +72,7 @@ pub struct NetworkView {
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandResult {
+    pub id: String,
     pub accepted: bool,
     pub message: String,
     pub at: u64,
@@ -140,6 +150,19 @@ fn step(state: State<'_, Arc<App>>) -> Result<(), String> {
     Ok(())
 }
 
+/// The follower's decision, sent to Altar Studio against the Live it was made on. Returns the
+/// command's id; the answer arrives as `last_result` in the view.
+#[tauri::command]
+fn send_command(state: State<'_, Arc<App>>, command: wire::Command) -> Result<String, String> {
+    let revision = state.view.lock().ok().and_then(|v| v.live.as_ref().map(|l| l.revision)).ok_or("Nothing is live")?;
+    if state.out.lock().map(|o| o.is_none()).unwrap_or(true) {
+        return Err("Not connected to Altar Studio".into());
+    }
+    let id = wire::new_key()[..16].to_string();
+    state.send(wire::ToStudio::Command { id: id.clone(), expected_revision: revision, command });
+    Ok(id)
+}
+
 #[tauri::command]
 fn hide(app: AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -205,6 +228,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             view,
             step,
+            send_command,
             hide,
             listen::speech_models,
             listen::speech_devices,

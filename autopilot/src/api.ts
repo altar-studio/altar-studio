@@ -18,12 +18,16 @@ export interface LiveInfo {
   output: "content" | "black" | "logo";
   clearText: boolean;
   transition: boolean;
+  /** While scripture opened from The Word is live: the Word item and slide it left. */
+  word: { itemId: string; index: number } | null;
 }
 
 export interface SlideText {
   label: string;
   section: string | null;
   text: string;
+  /** Scripture slides: the verse shown. */
+  verse: number | null;
 }
 
 export interface ItemText {
@@ -43,7 +47,9 @@ export interface View {
   live: LiveInfo | null;
   item: ItemText | null;
   holdUntil: number | null;
-  lastResult: { accepted: boolean; message: string; at: number } | null;
+  lastResult: { id: string; accepted: boolean; message: string; at: number } | null;
+  /** The scriptures planned in the live Word item. */
+  planned: { itemId: string; scriptures: { passage: { book: string; chapter: number; verses: [number, number][] }; text: string }[] } | null;
   model: string;
   device: string | null;
   version: string;
@@ -109,6 +115,8 @@ export interface InputDevice {
 export const api = {
   view: () => invoke<View>("view"),
   step: () => invoke<void>("step"),
+  /** Send one of the follower's commands; resolves to its id (the answer comes as `lastResult`). */
+  sendCommand: (command: Record<string, unknown>) => invoke<string>("send_command", { command }),
   hide: () => invoke<void>("hide"),
   listenStatus: () => invoke<SpeechStatus>("listen_status"),
   models: () => invoke<SpeechModel[]>("speech_models"),

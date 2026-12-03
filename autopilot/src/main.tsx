@@ -2,6 +2,10 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import "./styles.css";
 import { App } from "./App";
+import { startFollowing } from "./follow/driver";
+
+// Following starts with the window and runs whether or not it is shown.
+startFollowing();
 
 /** Shows what went wrong instead of an empty window. */
 class ErrorScreen extends React.Component<{ children: React.ReactNode }, { error: Error | null }> {

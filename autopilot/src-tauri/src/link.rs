@@ -241,6 +241,8 @@ async fn session(app: &AppHandle, state: &Arc<App>, mut sink: Sink, mut source: 
                         if let Some(f) = on_welcome.take() {
                             f();
                         }
+                        #[cfg(debug_assertions)]
+                        dev_script(app);
                         *state.out.lock().unwrap() = Some(tx.clone());
                         update(app, |v| {
                             v.link = "connected";
@@ -263,13 +265,15 @@ async fn session(app: &AppHandle, state: &Arc<App>, mut sink: Sink, mut source: 
                         });
                         crate::listen::sync(app);
                     }
-                    ToAutopilot::Result { accepted, refusal, .. } => update(app, |v| {
+                    ToAutopilot::Result { id, accepted, refusal, previewed, .. } => update(app, |v| {
                         v.last_result = Some(CommandResult {
+                            id,
                             accepted,
-                            message: refusal.map(|r| r.message().to_string()).unwrap_or_else(|| "Moved to the next slide".into()),
+                            message: refusal.map(|r| r.message().to_string()).unwrap_or_else(|| if previewed { "Put in Preview".into() } else { "Done".into() }),
                             at: wire::now_ms(),
                         });
                     }),
+                    ToAutopilot::Planned { item_id, scriptures } => update(app, |v| v.planned = Some(crate::PlannedView { item_id, scriptures })),
                     ToAutopilot::Show => show(app),
                     ToAutopilot::Bye { reason } => return Ended::Bye(reason),
                     ToAutopilot::Ping { at } => { let _ = tx.send(ToStudio::Pong { at }); }
@@ -291,4 +295,29 @@ async fn session(app: &AppHandle, state: &Arc<App>, mut sink: Sink, mut source: 
             }
         }
     }
+}
+
+/// Development only: `ALTAR_AUTOPILOT_DEV_SAY=<file>` replays the file's lines ("<seconds>|<text>")
+/// to the window as heard speech, once, after the first welcome: a scripted sermon for trying the
+/// follower without a microphone.
+#[cfg(debug_assertions)]
+fn dev_script(app: &AppHandle) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    let Ok(path) = std::env::var("ALTAR_AUTOPILOT_DEV_SAY") else { return };
+    if STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let Ok(script) = std::fs::read_to_string(&path) else { return };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let start = Instant::now();
+        for (n, line) in script.lines().enumerate() {
+            let Some((at, text)) = line.split_once('|') else { continue };
+            let Ok(at) = at.trim().parse::<f64>() else { continue };
+            tokio::time::sleep(Duration::from_secs_f64(at).saturating_sub(start.elapsed())).await;
+            eprintln!("[autopilot] heard (script): {text}");
+            let _ = tauri::Emitter::emit(&app, "speech:transcript", serde_json::json!({ "session": 99, "utterance": n + 1, "text": text, "final": true }));
+        }
+    });
 }

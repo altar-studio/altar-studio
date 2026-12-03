@@ -1,0 +1,438 @@
+/* The follower (Phase 1: scriptures inside The Word).
+ *
+ * While a Word item is live it listens for announced references: a scripture planned in the Word
+ * item (or one opened earlier and left unfinished) is opened Live, anything else goes to Preview.
+ * While that passage is live it follows the reading word by word and steps to the next verse as the
+ * reader starts it; speech that matches nothing (commentary on a verse) leaves the verse on screen.
+ * It goes back to the Word slide the passage left (or the next one, only on a clear match) when the
+ * reading is finished, when the speech matches The Word again, or on a cue ("as I was saying"). A
+ * passage left unfinished is remembered at its next unread verse while that Word item stays live,
+ * and resumes there when the reader reads on, says the verse, or says "let's continue reading".
+ *
+ * It is pure: transcripts, Live changes and the time go in, the commands to send come out. Altar
+ * Studio decides whether each is carried out. */
+import { BOOK_BY_ID } from "@/lib/bible";
+import { findSpokenReferences, type SpokenContext, type SpokenReference } from "@/lib/spokenRefs";
+import type { ItemText, LiveInfo, SlideText, Types } from "../api";
+import { align, isStop, overlap, slideWords, words } from "./text";
+
+export interface Passage {
+  book: string;
+  chapter: number;
+  verses: [number, number][];
+}
+
+export interface Planned {
+  passage: Passage;
+  text: string;
+}
+
+export type Action =
+  | { kind: "step"; why: string }
+  | { kind: "goto"; index: number; why: string }
+  | { kind: "openScripture"; passage: Passage; fromVerse: number | null; live: boolean; why: string }
+  | { kind: "returnToWord"; itemId: string; index: number; why: string }
+  | { kind: "suggestWord"; itemId: string; index: number; why: string };
+
+export interface FollowerSettings {
+  /** Commentary on a verse longer than this puts the Word slide in Preview (a suggestion). */
+  commentaryMs: number;
+  /** The same passage is not opened twice within this time. */
+  dedupeMs: number;
+  /** After a command, wait this long (or for Live to change) before the next. */
+  busyMs: number;
+}
+
+export const DEFAULT_SETTINGS: FollowerSettings = { commentaryMs: 45_000, dedupeMs: 15_000, busyMs: 2_500 };
+
+export interface FollowerView {
+  /** idle: nothing to follow · word: The Word is live · reading / commenting / finished: a passage from it. */
+  state: "idle" | "word" | "reading" | "commenting" | "finished";
+  passage: string | null;
+  /** The verse being read. */
+  verse: number | null;
+  /** Unfinished passages of the live Word item, and where they resume. */
+  remembered: { title: string; nextVerse: number }[];
+  planned: string[];
+  last: { text: string; at: number } | null;
+}
+
+/** A passage left unfinished, kept while its Word item is live. */
+interface Remembered {
+  key: string;
+  passage: Passage;
+  title: string;
+  nextVerse: number;
+  slides: SlideText[];
+}
+
+/** Following a live passage. */
+interface Reading {
+  itemId: string;
+  passage: Passage | null;
+  title: string;
+  words: string[];
+  /** For each word, its slide. */
+  slideOf: number[];
+  /** For each slide, its first and last word. */
+  starts: number[];
+  ends: number[];
+  /** The last word read (-1: none yet). */
+  cursor: number;
+  lastMatchAt: number;
+  finished: boolean;
+  finishedAt: number;
+  suggested: boolean;
+  commenting: boolean;
+}
+
+const CUE_RETURN =
+  /\b(as i was saying|back to (our|the|my) (message|point|sermon|text|study|topic)|(let us|lets|let me) go back|going back to (our|the|my)|my (first|second|third|fourth|fifth|next|last|final) point|point number|secondly|thirdly|fourthly|in conclusion|to conclude)\b/;
+const CUE_RESUME = /\b(continue reading|continue to read|continue our reading|read on|reading on|(let us|lets) continue|keep reading|read further)\b/;
+
+export const passageKey = (p: Passage) => `${p.book} ${p.chapter}:${p.verses.map(([a, b]) => `${a}-${b}`).join(",")}`;
+
+const overlaps = (a: Passage, b: Passage) =>
+  a.book === b.book && a.chapter === b.chapter && (a.verses.length === 0 || b.verses.length === 0 || a.verses.some(([x, y]) => b.verses.some(([c, d]) => x <= d && c <= y)));
+
+const contains = (p: Passage, verse: number) => p.verses.some(([a, b]) => verse >= a && verse <= b);
+
+/** A passage item's id ("scripture:kjv:JHN:3:16-18,20-20") as a passage. */
+export function passageFromId(id: string): Passage | null {
+  const m = /^scripture:[^:]+:([A-Z0-9]+):(\d+):([\d,-]+)$/.exec(id);
+  if (!m) return null;
+  const verses = m[3].split(",").map((r) => r.split("-").map(Number) as [number, number]);
+  return verses.every(([a, b]) => a > 0 && b >= a) ? { book: m[1], chapter: Number(m[2]), verses } : null;
+}
+
+export class Follower {
+  private settings: FollowerSettings;
+  private live: LiveInfo | null = null;
+  private items = new Map<string, ItemText>();
+  private planned = new Map<string, Planned[]>();
+  private remembered = new Map<string, Remembered[]>();
+  private types: Types = { word: "off", songs: "off" };
+  private paused = false;
+  private holdUntil = 0;
+  private reading: Reading | null = null;
+  private refContext: SpokenContext | null = null;
+  private contextFor = new Map<number, SpokenContext | null>();
+  private partialRefs = new Map<number, string>();
+  private lastOpen = new Map<string, number>();
+  private busyUntil = 0;
+  /** Passages Autopilot asked to open, by key, so the live item can be matched to its passage. */
+  private asked = new Map<string, Passage>();
+  private last: { text: string; at: number } | null = null;
+  /** The latest time given to us (the follower never reads the clock itself). */
+  private now = 0;
+
+  constructor(settings: Partial<FollowerSettings> = {}) {
+    this.settings = { ...DEFAULT_SETTINGS, ...settings };
+  }
+
+  /* ---------------- What Altar Studio tells us ---------------- */
+
+  setTypes(types: Types, paused: boolean) {
+    this.types = types;
+    this.paused = paused;
+  }
+
+  /** The operator acted: Altar Studio refuses commands until then anyway. */
+  setHold(until: number) {
+    this.holdUntil = until;
+  }
+
+  setPlanned(itemId: string, scriptures: Planned[]) {
+    this.planned.set(itemId, scriptures);
+  }
+
+  setItem(text: ItemText) {
+    this.items.set(text.itemId, text);
+    if (this.items.size > 40) this.items.delete(this.items.keys().next().value!);
+    if (this.live?.itemId === text.itemId && this.live.kind === "scripture" && this.live.word && this.reading?.itemId !== text.itemId) this.startReading(this.live, this.now);
+  }
+
+  setLive(info: LiveInfo | null, now: number) {
+    this.now = now;
+    const prev = this.live;
+    this.live = info;
+    if (!info || info.revision !== prev?.revision) this.busyUntil = 0;
+    if (!info?.itemId) {
+      this.reading = null;
+      return;
+    }
+    const changedItem = info.itemId !== prev?.itemId;
+    if (changedItem) {
+      // Leaving a passage for the Word slide it came from: remember it if it was not finished.
+      if (this.reading && prev?.word && info.itemId === prev.word.itemId) this.rememberReading(prev.word.itemId);
+      this.reading = null;
+      if (info.kind === "scripture" && info.word) this.startReading(info, now);
+      // Unfinished passages are kept only while their Word item (or scripture from it) is live.
+      const wordId = info.kind === "sermon" ? info.itemId : info.word?.itemId;
+      for (const id of [...this.remembered.keys()]) if (id !== wordId) this.remembered.delete(id);
+    } else if (this.reading && prev && info.index !== prev.index) {
+      // Moved within the passage (by Autopilot or the operator): follow from that slide.
+      const start = this.reading.starts[info.index];
+      if (start !== undefined && (this.reading.cursor < start - 1 || info.index < prev.index)) this.reading.cursor = start - 1;
+    }
+  }
+
+  /* ---------------- What is heard ---------------- */
+
+  hear(utterance: number, text: string, final: boolean, now: number): Action | null {
+    this.now = now;
+    const live = this.live;
+    if (!live?.itemId || this.types.word === "off") return null;
+    // Scripture references, read with the book and chapter spoken last ("verse 17").
+    if (!this.contextFor.has(utterance)) this.contextFor.set(utterance, this.refContext);
+    const { refs, context } = findSpokenReferences(text, this.contextFor.get(utterance) ?? null);
+    if (final) {
+      this.refContext = context ?? this.refContext;
+      this.contextFor.delete(utterance);
+      if (this.contextFor.size > 20) this.contextFor.clear();
+    }
+    const toks = words(text);
+    const ref = this.stableRef(utterance, refs, final);
+
+    if (live.kind === "sermon") return this.onWord(live, ref, toks, final, now);
+    if (live.kind === "scripture" && live.word && this.reading) return this.onReading(live, ref, toks, final, now);
+    return null;
+  }
+
+  /** Long commentary: suggest the Word slide (Preview only, once per passage). */
+  tick(now: number): Action | null {
+    this.now = now;
+    const r = this.reading;
+    const ctx = this.live?.word;
+    if (!r || !ctx || r.suggested || r.finished || this.types.word === "off") return null;
+    if (now - r.lastMatchAt < this.settings.commentaryMs) return null;
+    r.suggested = true;
+    return this.act({ kind: "suggestWord", itemId: ctx.itemId, index: ctx.index, why: `No reading for ${Math.round(this.settings.commentaryMs / 1000)} s: The Word in Preview` }, now);
+  }
+
+  /** A reference to act on: final text, or the same one in two partials of an utterance. */
+  private stableRef(utterance: number, refs: SpokenReference[], final: boolean): SpokenReference | null {
+    const ref = refs[refs.length - 1];
+    if (!ref) return null;
+    if (final) {
+      this.partialRefs.delete(utterance);
+      return ref;
+    }
+    const seen = this.partialRefs.get(utterance) === ref.text;
+    this.partialRefs.set(utterance, ref.text);
+    return seen && ref.confidence === "high" ? ref : null;
+  }
+
+  /* ---------------- The Word is live ---------------- */
+
+  private onWord(live: LiveInfo, ref: SpokenReference | null, toks: string[], final: boolean, now: number): Action | null {
+    const wordId = live.itemId!;
+    if (ref) {
+      const open = this.openFor(ref, wordId, now);
+      if (open) return open;
+    }
+    // Resuming an unfinished passage: a cue, or the next unread verse read aloud.
+    const memory = this.remembered.get(wordId) ?? [];
+    const latest = memory[memory.length - 1];
+    if (!latest) return null;
+    const joined = toks.join(" ");
+    if (final && CUE_RESUME.test(joined)) return this.open(latest.passage, latest.nextVerse, true, `“Continue reading”: ${latest.title} from verse ${latest.nextVerse}`, now);
+    for (const m of memory) {
+      const slide = m.slides.findIndex((s) => s.verse === m.nextVerse);
+      if (slide < 0) continue;
+      const verseWords = slideWords(m.slides[slide].text).slice(0, 12);
+      const a = align(toks.slice(-14), verseWords);
+      if (a.count >= 4 && a.strong >= 2) return this.open(m.passage, m.nextVerse, true, `Reading on: ${m.title} from verse ${m.nextVerse}`, now);
+    }
+    return null;
+  }
+
+  /** Open a heard reference: planned or remembered ones Live, others to Preview. */
+  private openFor(ref: SpokenReference, wordId: string, now: number): Action | null {
+    const heard: Passage = { book: ref.book.id, chapter: ref.chapter, verses: ref.verses.map(([a, b]) => [a, b] as [number, number]) };
+    const firstVerse = heard.verses[0]?.[0] ?? null;
+    const planned = (this.planned.get(wordId) ?? []).find((p) => overlaps(p.passage, heard));
+    const memory = (this.remembered.get(wordId) ?? []).find((m) => overlaps(m.passage, heard));
+    if (memory) {
+      const from = firstVerse && contains(memory.passage, firstVerse) ? firstVerse : memory.nextVerse;
+      return this.open(memory.passage, from, true, `Heard ${ref.text}: resuming ${memory.title} at verse ${from}`, now);
+    }
+    if (planned) {
+      const from = firstVerse && contains(planned.passage, firstVerse) && firstVerse !== planned.passage.verses[0][0] ? firstVerse : null;
+      return this.open(planned.passage, from, true, `Heard ${ref.text}: planned ${planned.text}`, now);
+    }
+    // Not planned: Preview, and only a clear reference with verses ("John 3" alone is often prose).
+    if (ref.confidence === "low" || !heard.verses.length) return null;
+    return this.open(heard, null, false, `Heard ${ref.text}: not planned, so Preview`, now);
+  }
+
+  private open(passage: Passage, fromVerse: number | null, live: boolean, why: string, now: number): Action | null {
+    const key = `${passageKey(passage)}@${fromVerse ?? ""}`;
+    if (now - (this.lastOpen.get(key) ?? -Infinity) < this.settings.dedupeMs) return null;
+    const action = this.act({ kind: "openScripture", passage, fromVerse, live: live && this.types.word === "auto", why }, now);
+    if (action) {
+      this.lastOpen.set(key, now);
+      this.asked.set(passageKey(passage), passage);
+    }
+    return action;
+  }
+
+  /* ---------------- A passage from The Word is live ---------------- */
+
+  private onReading(live: LiveInfo, ref: SpokenReference | null, toks: string[], final: boolean, now: number): Action | null {
+    const r = this.reading!;
+    const ctx = live.word!;
+    // A spoken reference: a verse of this passage ("verse 18"), or another passage.
+    if (ref) {
+      const verse = ref.verses[0]?.[0];
+      const here = r.passage && ref.book.id === r.passage.book && ref.chapter === r.passage.chapter && verse !== undefined && contains(r.passage, verse);
+      if (here) {
+        const slide = this.items.get(r.itemId)?.slides.findIndex((s) => s.verse === verse) ?? -1;
+        if (slide >= 0 && slide !== live.index && this.types.word === "auto") {
+          r.cursor = r.starts[slide] - 1;
+          return this.act({ kind: "goto", index: slide, why: `Heard verse ${verse}` }, now);
+        }
+      } else if (final || ref.confidence === "high") {
+        const open = this.openFor(ref, ctx.itemId, now);
+        if (open) return open;
+      }
+    }
+
+    // Follow the reading: the last words heard, in order, against the passage from where we are.
+    const a = align(toks.slice(-14), r.words, r.cursor - 4, r.cursor + 70);
+    const span = a.at.length ? a.at[a.at.length - 1] - a.at[0] + 1 : 0;
+    const reading = a.count >= 3 && a.strong >= 2 && a.count / span >= 0.4;
+    if (reading) {
+      r.lastMatchAt = now;
+      r.commenting = false;
+      r.cursor = Math.max(r.cursor, a.at[a.at.length - 1]);
+      if (!r.finished && r.cursor >= r.ends[r.ends.length - 1] - 1) {
+        r.finished = true;
+        r.finishedAt = now;
+      }
+    } else if (final) {
+      r.commenting = true;
+    }
+
+    // Back to The Word: a cue, the Word slide's own words, or speech after the last verse.
+    const back = this.returnFor(ctx, toks, final, reading, now);
+    if (back) return back;
+
+    // The reader has started a later verse: show it (one verse at a time, unless a verse was skipped).
+    if (reading && this.types.word === "auto") {
+      const inNext = (slide: number) => a.at.filter((p) => r.slideOf[p] === slide).length;
+      const next = live.index + 1;
+      const short = (slide: number) => r.ends[slide] - r.starts[slide] + 1 <= 5;
+      if (next < r.starts.length && inNext(next) >= (short(next) ? 2 : 3)) return this.act({ kind: "step", why: `Reading verse ${this.verseOf(next) ?? next + 1}` }, now);
+      const at = r.slideOf[r.cursor];
+      if (at > next && inNext(at) >= 4) return this.act({ kind: "goto", index: at, why: `Reading verse ${this.verseOf(at) ?? at + 1}` }, now);
+    }
+    return null;
+  }
+
+  private returnFor(ctx: { itemId: string; index: number }, toks: string[], final: boolean, reading: boolean, now: number): Action | null {
+    const r = this.reading!;
+    const to = (index: number, why: string) => this.act({ kind: "returnToWord", itemId: ctx.itemId, index, why }, now);
+    if (final && CUE_RETURN.test(toks.join(" "))) return to(ctx.index, "Heard a cue to go back to The Word");
+    if (reading) return null;
+    // The Word slide's own words, leaving out those the passage shares (a slide may quote it).
+    const word = this.items.get(ctx.itemId);
+    if (word && final) {
+      const inPassage = new Set(r.words);
+      const distinct = (i: number) => new Set(slideWords(word.slides[i]?.text ?? "").filter((w) => !isStop(w) && !inPassage.has(w)));
+      const dn = distinct(ctx.index);
+      const dn1 = distinct(ctx.index + 1);
+      const hn = overlap(toks, dn);
+      const hn1 = overlap(toks, dn1);
+      const enough = (h: number, set: Set<string>) => h >= 3 && (h >= 5 || h / Math.max(1, set.size) >= 0.3);
+      if (enough(hn1, dn1) && hn1 > hn + 1) return to(ctx.index + 1, "The Word's next slide heard");
+      if (enough(hn, dn)) return to(ctx.index, "Back on The Word");
+    }
+    // The last verse has been read and the speaker has moved on.
+    if (r.finished && final && now - r.finishedAt > 800) return to(ctx.index, "Reading finished");
+    return null;
+  }
+
+  /* ---------------- Bookkeeping ---------------- */
+
+  private act(action: Action, now: number): Action | null {
+    if (this.paused || now < this.holdUntil || now < this.busyUntil) return null;
+    this.busyUntil = now + this.settings.busyMs;
+    this.last = { text: action.why, at: now };
+    return action;
+  }
+
+  private verseOf(slide: number): number | null {
+    return this.reading ? (this.items.get(this.reading.itemId)?.slides[slide]?.verse ?? null) : null;
+  }
+
+  private startReading(info: LiveInfo, now: number) {
+    const text = this.items.get(info.itemId!);
+    if (!text) return;
+    const out: string[] = [];
+    const slideOf: number[] = [];
+    const starts: number[] = [];
+    const ends: number[] = [];
+    text.slides.forEach((s, i) => {
+      starts.push(out.length);
+      for (const w of slideWords(s.text)) {
+        out.push(w);
+        slideOf.push(i);
+      }
+      ends.push(out.length - 1);
+    });
+    const passage = passageFromId(info.itemId!) ?? [...this.asked.values()].find((p) => text.slides.every((s) => s.verse === null || contains(p, s.verse))) ?? null;
+    // "Verse 18" now means a verse of this passage, however it was opened.
+    const book = passage ? BOOK_BY_ID.get(passage.book) : undefined;
+    if (passage && book) this.refContext = { book, chapter: passage.chapter };
+    this.reading = {
+      itemId: info.itemId!,
+      passage,
+      title: info.title ?? text.title,
+      words: out,
+      slideOf,
+      starts,
+      ends,
+      cursor: (starts[info.index] ?? 0) - 1,
+      lastMatchAt: now,
+      finished: false,
+      finishedAt: 0,
+      suggested: false,
+      commenting: false,
+    };
+  }
+
+  /** Leaving a passage unfinished: keep where it resumes. */
+  private rememberReading(wordId: string) {
+    const r = this.reading;
+    if (!r?.passage) return;
+    const slides = this.items.get(r.itemId)?.slides ?? [];
+    const key = passageKey(r.passage);
+    const list = (this.remembered.get(wordId) ?? []).filter((m) => m.key !== key);
+    if (!r.finished) {
+      const at = r.cursor >= 0 ? r.slideOf[r.cursor] : 0;
+      // A verse read to its end resumes at the next one; one stopped halfway, at itself.
+      const done = r.cursor >= r.ends[at] - 1;
+      const nextSlide = done ? at + 1 : at;
+      const nextVerse = slides[nextSlide]?.verse ?? slides[at]?.verse ?? null;
+      if (nextVerse !== null && nextSlide < slides.length) list.push({ key, passage: r.passage, title: r.title, nextVerse, slides });
+    }
+    this.remembered.set(wordId, list);
+  }
+
+  view(): FollowerView {
+    const live = this.live;
+    const r = this.reading;
+    const wordId = live?.kind === "sermon" ? live.itemId : live?.word?.itemId;
+    const state: FollowerView["state"] =
+      this.types.word === "off" || !live?.itemId ? "idle" : r ? (r.finished ? "finished" : r.commenting ? "commenting" : "reading") : live.kind === "sermon" ? "word" : "idle";
+    return {
+      state,
+      passage: r?.title ?? null,
+      verse: r && live ? (this.items.get(r.itemId)?.slides[live.index]?.verse ?? null) : null,
+      remembered: wordId ? (this.remembered.get(wordId) ?? []).map((m) => ({ title: m.title, nextVerse: m.nextVerse })) : [],
+      planned: wordId ? (this.planned.get(wordId) ?? []).map((p) => p.text) : [],
+      last: this.last,
+    };
+  }
+}

@@ -2,10 +2,11 @@
  * and (Phase 0) a test button that asks Altar Studio to step Live forward. Following the speaker
  * arrives in Phase 1; until then Autopilot listens and shows, and the operator stays in control. */
 import * as React from "react";
-import { AlertTriangle, ChevronRight, Download, EyeOff, Loader2, Mic, Radio } from "lucide-react";
+import { AlertTriangle, Download, EyeOff, Loader2, Mic, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ConnectPanel } from "./Connect";
+import { useFollower } from "./follow/driver";
 import { api, errorMessage, listen, type InputDevice, type SpeechModel, type SpeechStatus, type Transcript, type TypeMode, type View } from "./api";
 
 const KIND: Record<string, string> = { sermon: "The Word", song: "Song", hymn: "Hymn", scripture: "Scripture" };
@@ -178,22 +179,8 @@ export function App() {
           </section>
 
           <section className="rounded-xl border border-hairline bg-panel">
-            <CardTitle>Test the link</CardTitle>
-            <div className="flex flex-col gap-2 px-3.5 pb-3.5 text-[12px]">
-              <p className="leading-snug text-muted-foreground">
-                Autopilot does not move slides by itself yet. This asks Altar Studio to step Live forward one slide, with the same safety rules Autopilot will use: The Word or Songs must be set to Auto in Altar
-                Studio.
-              </p>
-              <div className="flex items-center gap-2">
-                <Button size="sm" disabled={!connected || !view.live?.itemId} onClick={step}>
-                  Next slide <ChevronRight />
-                </Button>
-                {view.lastResult && (
-                  <span className={cn("truncate", view.lastResult.accepted ? "text-success" : "text-warning")}>{view.lastResult.message}</span>
-                )}
-              </div>
-              {error && <div className="text-warning">{error}</div>}
-            </div>
+            <CardTitle>Following</CardTitle>
+            <FollowingCard view={view} connected={connected} onTest={step} error={error} />
           </section>
         </div>
       </main>
@@ -329,6 +316,63 @@ function ListeningLine({ speech, level, connected, types }: { speech: SpeechStat
           <span key={i} className={cn("w-[3px] rounded-sm", level.level * 6 > i ? "bg-success" : "bg-hairline-strong")} style={{ height: `${30 + i * 14}%` }} />
         ))}
       </span>
+    </div>
+  );
+}
+
+/** What the follower is doing, what it remembers, and its recent decisions with Altar Studio's answers. */
+function FollowingCard({ view, connected, onTest, error }: { view: View; connected: boolean; onTest: () => void; error: string | null }) {
+  const follower = useFollower((s) => s.view);
+  const decisions = useFollower((s) => s.decisions);
+  const f = follower;
+  const line =
+    view.types.word === "off"
+      ? "Autopilot is off for The Word in Altar Studio."
+      : !f || f.state === "idle"
+        ? "Waiting for The Word to go Live."
+        : f.state === "word"
+          ? `Following The Word${f.planned.length ? ` · ${f.planned.length} planned ${f.planned.length === 1 ? "scripture" : "scriptures"}` : ""}. Listening for scriptures.`
+          : f.state === "reading"
+            ? `Reading ${f.passage}${f.verse ? ` · verse ${f.verse}` : ""}`
+            : f.state === "commenting"
+              ? `Commentary${f.verse ? ` on verse ${f.verse}` : ""}: the verse stays on screen`
+              : "Reading finished: back to The Word when the speaker moves on";
+  return (
+    <div className="flex flex-col gap-2 px-3.5 pb-3.5 text-[12px]">
+      <div className="flex items-center gap-2">
+        <span className={cn("size-2 shrink-0 rounded-full", f?.state === "reading" ? "bg-success" : f?.state === "commenting" ? "bg-warning" : f && f.state !== "idle" ? "bg-brand" : "bg-hairline-strong")} />
+        <span className="font-medium">{line}</span>
+      </div>
+      {view.types.word === "suggest" && <div className="text-[11px] text-muted-foreground">Suggest mode: scriptures and returns go to Preview for the operator to confirm.</div>}
+      {f && f.remembered.length > 0 && (
+        <div className="text-[11.5px] text-muted-foreground">
+          {f.remembered.map((r) => (
+            <div key={r.title}>
+              Unfinished: <span className="text-foreground">{r.title}</span>, resumes at verse {r.nextVerse}
+            </div>
+          ))}
+        </div>
+      )}
+      {decisions.length > 0 && (
+        <div className="flex max-h-28 flex-col gap-0.5 overflow-y-auto border-t border-hairline pt-2 text-[11.5px]">
+          {decisions.map((d, i) => (
+            <div key={i} className="flex gap-2">
+              <span className="shrink-0 text-muted-foreground tabular-nums">{new Date(d.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span>
+              <span className="min-w-0 flex-1 truncate" title={d.text}>
+                {d.text}
+              </span>
+              <span className={cn("shrink-0", d.ok === false ? "text-warning" : d.ok ? "text-success" : "text-muted-foreground")}>{d.outcome}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="flex items-center gap-2 border-t border-hairline pt-2 text-[11px] text-muted-foreground">
+        <button className="underline-offset-2 hover:text-foreground hover:underline disabled:opacity-50" disabled={!connected || !view.live?.itemId} onClick={onTest}>
+          Test: next slide
+        </button>
+        {view.lastResult && <span className={cn("truncate", view.lastResult.accepted ? "text-success" : "text-warning")}>{view.lastResult.message}</span>}
+        {error && <span className="text-warning">{error}</span>}
+      </div>
     </div>
   );
 }

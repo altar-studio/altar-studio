@@ -5,9 +5,37 @@ speaker. Altar Studio stays in charge of Live: it runs the Autopilot Link (a Web
 tells Autopilot what is live and what the live item says, and carries out Autopilot's commands only
 when its own safety rules allow them.
 
-Status: **Phase 0 (beta branch)**. The Link (on one computer and across the network), the app's
-lifecycle and listening work; Autopilot shows what is live and what it hears, feeds Altar Studio's
-Heard list, and has a test button that steps Live forward. Following the speaker comes in Phase 1.
+Status: **Phase 1 (beta branch)**: scriptures inside The Word. While a Word item is live Autopilot
+opens announced scriptures (planned ones Live, others in Preview), steps verse by verse as they are
+read, holds the verse during commentary, and goes back to the Word slide it left when the reading
+ends, when The Word is heard again or on a cue. A passage left unfinished resumes at its next unread
+verse. Advancing The Word's own slides, songs and Suggest mode come in later phases.
+
+## How the follower decides (Phase 1)
+
+`autopilot/src/follow/follower.ts`, pure and tested (`follower.test.ts`): Live, the live item's
+text, the planned scriptures and every transcript go in; commands come out. It reuses Altar
+Studio's spoken-reference parser (`src/lib/spokenRefs.ts`).
+
+- **Opening:** a reference heard while The Word is live opens Live when it overlaps a scripture
+  planned in the Word item (or one left unfinished), at the spoken verse when one is given; any
+  other clear reference with verses goes to Preview. "John 3" alone (no verse) is ignored unless
+  planned.
+- **Following:** the last words heard are aligned, in order, with the passage from where the reader
+  is; the next verse is shown when its first words are heard. Speech that matches nothing is
+  commentary and leaves the verse on screen; a spoken verse number jumps to it.
+- **Returning:** to Word slide n (the one the passage left) on a cue ("as I was saying", "my second
+  point"), when the slide's own words are heard (words the passage shares do not count, since a slide
+  may quote it), or when the last verse has been read and the speaker moves on; to slide n+1 only
+  when that slide is clearly heard. After 45 s of commentary, slide n goes to Preview once.
+- **Unfinished readings:** remembered at the next unread verse while that Word item stays live;
+  resumed on "let's continue reading", the verse's number, or its first words read aloud.
+
+Altar Studio enforces its own rules on every command (coordinator.rs): the Word context (the Word
+item and slide a passage was opened from), Live only for planned or reopened passages, returns only
+to slide n or n+1, and the Phase 0 rules. Its control window carries out opens and returns through
+the normal Go Live path (src/state/autopilotBridge.ts), so the scripture split, effects and live
+history behave as if the operator had done it.
 
 ## Layout
 
@@ -79,6 +107,11 @@ ALTAR_AUTOPILOT_DEV=word:auto,show npm run tauri dev
 (`word` / `songs` with `auto`, `suggest` or `off`; `show` also brings Autopilot's window up;
 `network` switches to network mode first, and `pair` opens pairing and prints the code.) Both apps
 print `[autopilot]` and `[speech]` lines to that terminal.
+
+To try Phase 1 without speaking: `ALTAR_AUTOPILOT_DEV=word:auto,demo` has the control window put
+the sample sermon Live (and, 27 s later, open 1 Corinthians 13:4-7 as the operator would), and
+`ALTAR_AUTOPILOT_DEV_SAY=<file>` makes Autopilot hear the file's lines (`<seconds>|<text>`) after
+it connects.
 
 To try network mode on one computer, run Altar Studio with `ALTAR_AUTOPILOT_DEV=network,word:auto,pair`,
 then start Autopilot on its own with the printed code (a development build pairs at launch):

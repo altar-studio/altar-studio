@@ -20,7 +20,8 @@
         "minHeight": 520,
         "center": true,
         "visible": false,
-        "backgroundColor": "#191A22"
+        "backgroundColor": "#191A22",
+        "backgroundThrottling": "disabled"
       }
     ],
     "security": {

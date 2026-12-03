@@ -77,7 +77,8 @@ interface PresentStore {
 
   currentTarget: () => LiveTarget | null;
   sendPreview: (target?: LiveTarget | null) => Promise<boolean>;
-  goLive: (target?: LiveTarget | null, opts?: { skipTransition?: boolean; historyIndex?: number }) => Promise<boolean>;
+  /** `autopilot`: the Autopilot request this carries out; Altar Studio applies Autopilot's rules. */
+  goLive: (target?: LiveTarget | null, opts?: { skipTransition?: boolean; historyIndex?: number; autopilot?: string }) => Promise<boolean>;
   /** Enter gesture on the staged selection, or on `target` when given (e.g. a sermon's scripture list). */
   enterGesture: (e: KeyboardEvent, context: string, target?: LiveTarget | null) => Promise<void>;
   cancelGesture: (reason?: string) => void;
@@ -395,7 +396,7 @@ export const usePresent = create<PresentStore>((set, get) => ({
     const breaker = opts?.skipTransition ? null : resolveTransition(pinned, get().live);
     const transition = breaker ? { ...breaker, slide: { ...breaker.slide, fx } } : null;
     try {
-      await api.liveGo(uid(), pinned, transition);
+      await api.liveGo(uid(), pinned, transition, opts?.autopilot);
       recordHistory(t, opts?.historyIndex);
       if (t.kind === "scripture") {
         const passage = scriptureById.get(t.itemId);
@@ -404,7 +405,8 @@ export const usePresent = create<PresentStore>((set, get) => ({
       // A verse range that goes Live is listed beside Main View (LiveScriptureRail); staging stays as it is.
       // Keep Preview in step with what was committed.
       void api.livePreview(pinned).catch(() => {});
-      get().flash(transition ? `Live after ${transition.durationMs} ms transition` : "Live", "live");
+      const what = opts?.autopilot ? `Autopilot: ${t.title}` : "Live";
+      get().flash(transition ? `${what} after ${transition.durationMs} ms transition` : what, "live");
       return true;
     } catch (e) {
       get().flash(errorMessage(e), "error");

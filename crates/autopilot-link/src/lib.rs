@@ -168,6 +168,55 @@ pub enum Auth {
 pub enum Command {
     /// Move the live item forward by one slide. Holds at the last slide.
     Step,
+    /// Jump to a slide of the live passage, because its verse number was spoken. Only for a
+    /// scripture opened from The Word.
+    Goto { index: usize },
+    /// Open a passage announced during The Word: Live when it is planned in The Word (or was
+    /// opened earlier while that Word item was live), Preview otherwise or when `live` is false.
+    /// `from_verse` resumes an unfinished reading at that verse.
+    OpenScripture { passage: Passage, from_verse: Option<u32>, live: bool },
+    /// Go back to The Word: the slide the scripture left, or the next one. Never further.
+    ReturnToWord { item_id: String, index: usize },
+    /// Put a Word slide in Preview as a suggestion (a long commentary on a verse). Never Live.
+    SuggestWord { item_id: String, index: usize },
+}
+
+/// A Bible passage: a chapter and verse ranges in it. The book is the Bible pack's id ("JHN").
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub struct Passage {
+    pub book: String,
+    pub chapter: u32,
+    /// Inclusive ranges, in order: [[16, 18]] for verses 16 to 18.
+    pub verses: Vec<(u32, u32)>,
+}
+
+impl Passage {
+    pub fn contains(&self, verse: u32) -> bool {
+        self.verses.iter().any(|&(a, b)| (a..=b).contains(&verse))
+    }
+
+    /// Whether two passages share a verse.
+    pub fn overlaps(&self, other: &Passage) -> bool {
+        self.book == other.book && self.chapter == other.chapter && self.verses.iter().any(|&(a, b)| other.verses.iter().any(|&(c, d)| a <= d && c <= b))
+    }
+}
+
+/// A scripture planned in a Word item (written in the document or its reference list).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannedScripture {
+    pub passage: Passage,
+    /// As Altar Studio shows it ("John 3:16-18").
+    pub text: String,
+}
+
+/// The Word item and slide a scripture on Live was opened from.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WordContext {
+    pub item_id: String,
+    pub index: usize,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -226,7 +275,13 @@ pub enum ToAutopilot {
         refusal: Option<Refusal>,
         /// Live's revision after the command (the new one when accepted).
         revision: u64,
+        /// The passage or Word slide went to Preview, not Live (unplanned, or Suggest mode).
+        #[serde(default)]
+        previewed: bool,
     },
+    /// The scriptures planned in the live Word item. Sent when a Word item goes live and when
+    /// its document changes.
+    Planned { item_id: String, scriptures: Vec<PlannedScripture> },
     /// The operator asked to see Autopilot's window.
     Show,
     /// Altar Studio is ending the connection on purpose (Autopilot turned off, or quitting).
@@ -256,6 +311,10 @@ pub struct LiveInfo {
     pub clear_text: bool,
     /// A timed breaker is running before the next item goes live.
     pub transition: bool,
+    /// While scripture opened from The Word is live: the Word item and slide it left, where a
+    /// return goes back to.
+    #[serde(default)]
+    pub word: Option<WordContext>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
@@ -277,6 +336,9 @@ pub struct SlideText {
     pub section: Option<String>,
     /// The words on the slide.
     pub text: String,
+    /// Scripture slides: the verse it shows (a long verse spans several slides).
+    #[serde(default)]
+    pub verse: Option<u32>,
 }
 
 /// Why Altar Studio did not carry out a command.
@@ -307,6 +369,15 @@ pub enum Refusal {
     LastSlide,
     /// The next slide's content is not ready (a missing font or file).
     NotReady,
+    /// Not a scripture opened from The Word, or not that Word item.
+    NotInWord,
+    /// A return or suggestion further than the next Word slide.
+    TooFar,
+    /// The passage is not in this Bible, the Word item is not in the service, or no Bible is
+    /// installed.
+    NotFound,
+    /// Altar Studio's control window did not carry it out in time.
+    Unavailable,
 }
 
 impl Refusal {
@@ -327,6 +398,10 @@ impl Refusal {
             Refusal::NothingLive => "Nothing is live",
             Refusal::LastSlide => "This is the last slide",
             Refusal::NotReady => "The next slide is not ready",
+            Refusal::NotInWord => "That only works for scripture opened from The Word",
+            Refusal::TooFar => "Autopilot only returns to the Word slide it left, or the next one",
+            Refusal::NotFound => "Altar Studio could not find that passage or slide",
+            Refusal::Unavailable => "Altar Studio could not do that just now",
         }
     }
 }
@@ -429,8 +504,14 @@ mod tests {
         let t = ToStudio::Transcript { utterance: 3, text: "John 3:16".into(), is_final: true };
         assert_eq!(encode(&t), r#"{"type":"transcript","utterance":3,"text":"John 3:16","final":true}"#);
 
-        let r = ToAutopilot::Result { id: "c1".into(), accepted: false, refusal: Some(Refusal::LastSlide), revision: 4 };
-        assert_eq!(encode(&r), r#"{"type":"result","id":"c1","accepted":false,"refusal":"lastSlide","revision":4}"#);
+        let r = ToAutopilot::Result { id: "c1".into(), accepted: false, refusal: Some(Refusal::LastSlide), revision: 4, previewed: false };
+        assert_eq!(encode(&r), r#"{"type":"result","id":"c1","accepted":false,"refusal":"lastSlide","revision":4,"previewed":false}"#);
+
+        let open = Command::OpenScripture { passage: Passage { book: "JHN".into(), chapter: 3, verses: vec![(16, 18)] }, from_verse: Some(17), live: true };
+        assert_eq!(encode(&open), r#"{"kind":"openScripture","passage":{"book":"JHN","chapter":3,"verses":[[16,18]]},"fromVerse":17,"live":true}"#);
+        assert_eq!(decode::<Command>(&encode(&open)).unwrap(), open);
+        let back = Command::ReturnToWord { item_id: "w".into(), index: 4 };
+        assert_eq!(encode(&back), r#"{"kind":"returnToWord","itemId":"w","index":4}"#);
 
         let w = ToAutopilot::Welcome { studio_version: "0.3.0".into(), protocol: 1, types: Types { word: TypeMode::Auto, songs: TypeMode::Off }, paused: false };
         assert_eq!(
@@ -450,6 +531,16 @@ mod tests {
         assert!(decode::<ToStudio>(r#"{"type":"deleteEverything"}"#).is_err());
         assert!(decode::<ToStudio>(r#"{"type":"command","id":"x","expectedRevision":1,"command":{"kind":"goLive"}}"#).is_err());
         assert!(decode::<ToStudio>("not json").is_err());
+    }
+
+    #[test]
+    fn passages_overlap_by_verse() {
+        let p = |c: u32, v: Vec<(u32, u32)>| Passage { book: "JHN".into(), chapter: c, verses: v };
+        assert!(p(3, vec![(16, 18)]).overlaps(&p(3, vec![(18, 20)])));
+        assert!(!p(3, vec![(16, 18)]).overlaps(&p(3, vec![(19, 20)])));
+        assert!(!p(3, vec![(16, 18)]).overlaps(&p(4, vec![(16, 18)])));
+        assert!(p(3, vec![(1, 2), (5, 6)]).contains(5));
+        assert!(!p(3, vec![(1, 2), (5, 6)]).contains(4));
     }
 
     #[test]

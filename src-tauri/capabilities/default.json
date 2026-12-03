@@ -98,6 +98,8 @@
     "allow-autopilot-pause",
     "allow-autopilot-show",
     "allow-autopilot-restart",
+    "allow-autopilot-request-done",
+    "allow-autopilot-planned",
     "allow-autopilot-network",
     "allow-autopilot-pair-start",
     "allow-autopilot-pair-cancel",

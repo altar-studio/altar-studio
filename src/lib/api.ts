@@ -137,8 +137,9 @@ export const api = {
   liveState: () => invoke<LiveState>("live_state"),
   liveFrame: () => invoke<Frame>("live_frame"),
   livePreview: (target: LiveTarget | null) => invoke<number>("live_preview", { target }),
-  liveGo: (commandId: string, target: LiveTarget, transition?: { slide: RenderSlide; durationMs: number } | null) =>
-    invoke<number>("live_go", { commandId, target, transition: transition ?? null }),
+  /** `autopilot`: the id of the Autopilot request this carries out (its own rules apply then). */
+  liveGo: (commandId: string, target: LiveTarget, transition?: { slide: RenderSlide; durationMs: number } | null, autopilot?: string) =>
+    invoke<number>("live_go", { commandId, target, transition: transition ?? null, autopilot: autopilot ?? null }),
   liveStep: (commandId: string, delta: number) =>
     invoke<{ moved: boolean; revision: number; boundary?: "start" | "end"; reason?: string }>("live_step", { commandId, delta }),
   liveGoto: (commandId: string, itemId: string, index: number) => invoke<number>("live_goto", { commandId, itemId, index }),
@@ -188,7 +189,28 @@ export const api = {
   autopilotPairStart: () => invoke<AutopilotStatus>("autopilot_pair_start"),
   autopilotPairCancel: () => invoke<AutopilotStatus>("autopilot_pair_cancel"),
   autopilotUnpair: (deviceId: string) => invoke<AutopilotStatus>("autopilot_unpair", { deviceId }),
+  /** An Autopilot request finished without going Live: in Preview, or not done (`refusal`). */
+  autopilotRequestDone: (requestId: string, previewed: boolean, refusal?: string) =>
+    invoke<void>("autopilot_request_done", { requestId, previewed, refusal: refusal ?? null }),
+  autopilotPlanned: (itemId: string, scriptures: PlannedScripture[]) => invoke<void>("autopilot_planned", { itemId, scriptures }),
 };
+
+/** A passage: book (pack id, "JHN"), chapter and inclusive verse ranges. */
+export interface AutopilotPassage {
+  book: string;
+  chapter: number;
+  verses: [number, number][];
+}
+
+export interface PlannedScripture {
+  passage: AutopilotPassage;
+  text: string;
+}
+
+/** `autopilot:request`: what Autopilot asks the control window to lay out and send Live (or to Preview). */
+export type AutopilotRequest =
+  | { kind: "open"; requestId: string; passage: AutopilotPassage; fromVerse: number | null; live: boolean }
+  | { kind: "word"; requestId: string; itemId: string; index: number; live: boolean };
 
 /* ---------------- Autopilot ---------------- */
 export type AutopilotMode = "off" | "suggest" | "auto";

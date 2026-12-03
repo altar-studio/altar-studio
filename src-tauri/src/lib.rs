@@ -150,6 +150,8 @@ pub fn run() {
             autopilot::autopilot_pause,
             autopilot::autopilot_show,
             autopilot::autopilot_restart,
+            autopilot::autopilot_request_done,
+            autopilot::autopilot_planned,
             autopilot_net::autopilot_network,
             autopilot_net::autopilot_pair_start,
             autopilot_net::autopilot_pair_cancel,

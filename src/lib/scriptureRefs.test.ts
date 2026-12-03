@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { documentReferences, passageItem, passageNode } from "./scriptureRefs";
+import { documentReferences, passageItem, passageNode, passageRef, slideForVerse } from "./scriptureRefs";
 import type { BiblePack, PresentationData, ScriptureSnapshot } from "./types";
 
 const pack: BiblePack = {
@@ -83,5 +83,31 @@ describe("references in a sermon", () => {
     expect(bad?.ref).toBeUndefined();
     expect(bad?.problem).toBeTruthy();
     expect(refs.filter((r) => r.problem)).toHaveLength(1);
+  });
+});
+
+describe("passages Autopilot asks for", () => {
+  it("reads a link passage as a reference, ranges merged", () => {
+    expect(passageRef("kjv", { book: "JHN", chapter: 3, verses: [[16, 18]] })).toEqual({ translation: "kjv", book: "JHN", chapter: 3, start: 16, end: 18, ranges: undefined });
+    expect(passageRef("kjv", { book: "ROM", chapter: 8, verses: [[1, 2], [3, 4], [28, 28]] })).toEqual({
+      translation: "kjv",
+      book: "ROM",
+      chapter: 8,
+      start: 1,
+      end: 28,
+      ranges: [
+        [1, 4],
+        [28, 28],
+      ],
+    });
+  });
+
+  it("finds the slide to resume an unfinished reading at", () => {
+    const t = { slides: ["3:16", "3:17a", "3:17b", "3:18"].map((label) => ({ label })) };
+    expect(slideForVerse(t, 17)).toBe(1);
+    expect(slideForVerse(t, 18)).toBe(3);
+    expect(slideForVerse(t, 16)).toBe(0);
+    // A verse not in the passage: the next one shown, else the start.
+    expect(slideForVerse(t, 99)).toBe(0);
   });
 });

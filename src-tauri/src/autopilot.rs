@@ -27,7 +27,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use autopilot_link::secure::Channel;
-use autopilot_link::{self as link, Auth, Command, ListeningStatus, ToAutopilot, ToStudio, Types};
+use std::collections::HashMap;
+
+use autopilot_link::{self as link, Auth, Command, ListeningStatus, Passage, PlannedScripture, Refusal, ToAutopilot, ToStudio, TypeMode, Types};
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -37,7 +39,7 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
-use crate::coordinator::{self, AutopilotGate, LiveState};
+use crate::coordinator::{self, AutopilotGate, AutopilotGo, AutopilotGoKind, LiveState};
 use crate::error::{AppError, AppResult};
 
 /// How long Autopilot holds back after the operator acts on Live.
@@ -135,6 +137,14 @@ pub struct Inner {
     /// What Autopilot has been told, so only changes are sent.
     sent_live: Option<link::LiveInfo>,
     sent_item: Option<(String, i64, usize)>,
+    /// Scriptures and returns Autopilot asked for, waiting for the control window to carry them
+    /// out (it lays out the slides), by request id.
+    pending: HashMap<String, Pending>,
+    /// The scriptures planned in the live Word item, as the control window reported them.
+    planned: Option<(String, Vec<PlannedScripture>)>,
+    /// Passages opened while a Word item was live, by Word item: opening one again counts as
+    /// planned (an unfinished reading resumed).
+    opened: HashMap<String, Vec<Passage>>,
 }
 
 impl Inner {
@@ -192,6 +202,37 @@ impl Inner {
                 let _ = c.wait();
             }
         });
+    }
+}
+
+/// How long the control window has to carry out a request before Autopilot is told it could not.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(6);
+
+/// A scripture or return waiting for the control window.
+struct Pending {
+    command_id: String,
+    expected_revision: u64,
+    /// The Word item it was asked from.
+    word_item: Option<String>,
+    request: Request,
+}
+
+/// What the control window is asked to do (event `autopilot:request`).
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum Request {
+    /// Lay out the passage and send it Live (or to Preview when `live` is false), starting at
+    /// `from_verse` when set.
+    Open { request_id: String, passage: Passage, from_verse: Option<u32>, live: bool },
+    /// Send the Word item Live at this slide, or to Preview when `live` is false.
+    Word { request_id: String, item_id: String, index: usize, live: bool },
+}
+
+impl Request {
+    fn live(&self) -> bool {
+        match self {
+            Request::Open { live, .. } | Request::Word { live, .. } => *live,
+        }
     }
 }
 
@@ -782,14 +823,147 @@ fn admit(
     let (types, paused) = (s.types, s.paused);
     let _ = tx.send(ToAutopilot::Welcome { studio_version: app.package_info().version.to_string(), protocol: link::PROTOCOL, types, paused });
     emit_status(app, &s);
+    // Development only: `demo` in ALTAR_AUTOPILOT_DEV has the control window put the sample sermon
+    // Live (see src/state/autopilotBridge.ts), for trying Autopilot without clicking.
+    #[cfg(debug_assertions)]
+    if std::env::var("ALTAR_AUTOPILOT_DEV").is_ok_and(|v| v.split(',').any(|p| p.trim() == "demo")) {
+        // A few seconds later, so the control window has loaded and is listening.
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            let _ = app.emit("autopilot:dev-demo", ());
+        });
+    }
     Ok(id)
+}
+
+/* ---------------- Scriptures and returns (carried out by the control window) ---------------- */
+
+/// Hand a scripture, return or suggestion to the control window. Decides Live or Preview first:
+/// Live only in Auto mode, and for a passage only when it is planned in the Word item or was
+/// opened earlier while that Word item was live; everything else goes to Preview.
+fn request(app: &AppHandle, command_id: String, expected_revision: u64, command: Command, types: Types) -> Result<(), Refusal> {
+    if types.word == TypeMode::Off {
+        return Err(Refusal::NotEnabled);
+    }
+    let auto = types.word == TypeMode::Auto;
+    let (live, _) = coordinator::autopilot_snapshot(app).map_err(|_| Refusal::Unavailable)?;
+    // The Word item this is asked from: the live Word item, or the one a live passage came from.
+    let word_item = match (live.kind.as_deref(), &live.word) {
+        (Some("sermon"), _) => live.item_id.clone(),
+        (Some("scripture"), Some(ctx)) => Some(ctx.item_id.clone()),
+        _ => None,
+    };
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let mut s = inner(app).ok_or(Refusal::Unavailable)?;
+    let request = match command {
+        Command::OpenScripture { passage, from_verse, live: want_live } => {
+            let Some(word) = word_item.as_deref() else { return Err(Refusal::NotInWord) };
+            let planned = s.planned.as_ref().filter(|(item, _)| item == word).is_some_and(|(_, list)| list.iter().any(|p| p.passage.overlaps(&passage)));
+            let opened_before = s.opened.get(word).is_some_and(|list| list.iter().any(|p| p.overlaps(&passage)));
+            let live = want_live && auto && (planned || opened_before);
+            Request::Open { request_id: request_id.clone(), passage, from_verse, live }
+        }
+        Command::ReturnToWord { item_id, index } => {
+            let Some(ctx) = live.word.as_ref() else { return Err(Refusal::NotInWord) };
+            if ctx.item_id != item_id {
+                return Err(Refusal::NotInWord);
+            }
+            if index != ctx.index && index != ctx.index + 1 {
+                return Err(Refusal::TooFar);
+            }
+            // In Suggest mode the return is a suggestion in Preview.
+            Request::Word { request_id: request_id.clone(), item_id, index, live: auto }
+        }
+        Command::SuggestWord { item_id, index } => {
+            if word_item.as_deref() != Some(item_id.as_str()) {
+                return Err(Refusal::NotInWord);
+            }
+            Request::Word { request_id: request_id.clone(), item_id, index, live: false }
+        }
+        Command::Step | Command::Goto { .. } => return Err(Refusal::Unavailable),
+    };
+    let _ = app.emit("autopilot:request", &request);
+    s.pending.insert(request_id.clone(), Pending { command_id, expected_revision, word_item, request });
+    drop(s);
+    // Answer Autopilot even if the control window never does.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(REQUEST_TIMEOUT).await;
+        let expired = inner(&app).and_then(|mut s| s.pending.remove(&request_id));
+        if let Some(p) = expired {
+            dev_log(&format!("request {request_id} timed out"));
+            answer(&app, &p.command_id, coordinator::live_revision(&app), Some(Refusal::Unavailable), false);
+        }
+    });
+    Ok(())
+}
+
+fn answer(app: &AppHandle, command_id: &str, revision: u64, refusal: Option<Refusal>, previewed: bool) {
+    if let Some(s) = inner(app) {
+        s.send(ToAutopilot::Result { id: command_id.to_string(), accepted: refusal.is_none(), refusal, revision, previewed });
+    }
+}
+
+/// The control window is about to send Autopilot's passage or Word slide Live: the request, and
+/// the rules the coordinator checks it against. None if it expired or was not a Live request.
+pub fn take_request(app: &AppHandle, request_id: &str) -> Option<(AutopilotGo, AutopilotGate)> {
+    let mut s = inner(app)?;
+    if !s.pending.get(request_id).is_some_and(|p| p.request.live()) {
+        return None;
+    }
+    let p = s.pending.remove(request_id)?;
+    let kind = match &p.request {
+        Request::Open { passage, .. } => {
+            // Remember it, so reopening it later (an unfinished reading) counts as planned.
+            if let Some(word) = &p.word_item {
+                s.opened.entry(word.clone()).or_default().push(passage.clone());
+            }
+            AutopilotGoKind::Open
+        }
+        Request::Word { item_id, index, .. } => AutopilotGoKind::Return { item_id: item_id.clone(), index: *index },
+    };
+    let gate = AutopilotGate { types: s.types, operator_hold: OPERATOR_HOLD, min_gap: MIN_GAP };
+    Some((AutopilotGo { command_id: p.command_id, expected_revision: p.expected_revision, kind }, gate))
+}
+
+/// Tell Autopilot how its Live request went (called by the coordinator).
+pub fn request_done(app: &AppHandle, go: &AutopilotGo, revision: u64, refusal: Option<Refusal>, previewed: bool) {
+    dev_log(&format!("request {}: {}", go.command_id, refusal.map(|r| r.message()).unwrap_or("carried out")));
+    answer(app, &go.command_id, revision, refusal, previewed);
+}
+
+/// The control window finished a request without sending it Live: it put it in Preview, or could
+/// not do it (no Bible, verses not in it, the Word item no longer in the service).
+#[tauri::command]
+pub fn autopilot_request_done(app: AppHandle, request_id: String, previewed: bool, refusal: Option<Refusal>) {
+    let Some(p) = inner(&app).and_then(|mut s| s.pending.remove(&request_id)) else { return };
+    let refusal = if previewed { None } else { refusal.or(Some(Refusal::Unavailable)) };
+    dev_log(&format!("request {request_id}: {}", if previewed { "in Preview" } else { "not done" }));
+    answer(&app, &p.command_id, coordinator::live_revision(&app), refusal, previewed);
+}
+
+/// The scriptures planned in the live Word item, from the control window (it reads the document
+/// with the Bible in use).
+#[tauri::command]
+pub fn autopilot_planned(app: AppHandle, item_id: String, scriptures: Vec<PlannedScripture>) {
+    let Some(mut s) = inner(&app) else { return };
+    s.send(ToAutopilot::Planned { item_id: item_id.clone(), scriptures: scriptures.clone() });
+    s.planned = Some((item_id, scriptures));
 }
 
 /// Send the live item's text and Live state to a newly connected Autopilot.
 fn push_snapshot(app: &AppHandle) {
-    let coord = app.state::<coordinator::Coordinator>();
-    let Ok(st) = coord.state.lock() else { return };
-    on_live(app, &st);
+    {
+        let coord = app.state::<coordinator::Coordinator>();
+        let Ok(st) = coord.state.lock() else { return };
+        on_live(app, &st);
+    }
+    if let Some(s) = inner(app) {
+        if let Some((item_id, scriptures)) = s.planned.clone() {
+            s.send(ToAutopilot::Planned { item_id, scriptures });
+        }
+    }
 }
 
 fn handle(app: &AppHandle, id: u64, msg: ToStudio) {
@@ -801,14 +975,23 @@ fn handle(app: &AppHandle, id: u64, msg: ToStudio) {
             };
             let gate = AutopilotGate { types, operator_hold: OPERATOR_HOLD, min_gap: MIN_GAP };
             let (revision, refusal) = if paused {
-                (coordinator::autopilot_snapshot(app).map(|(i, _)| i.revision).unwrap_or(0), Some(link::Refusal::Paused))
+                (coordinator::live_revision(app), Some(Refusal::Paused))
             } else {
                 match command {
-                    Command::Step => coordinator::autopilot_step(app, &command_id, expected_revision, &gate).unwrap_or((0, Some(link::Refusal::Stale))),
+                    Command::Step => coordinator::autopilot_step(app, &command_id, expected_revision, &gate).unwrap_or((0, Some(Refusal::Stale))),
+                    Command::Goto { index } => coordinator::autopilot_goto(app, &command_id, expected_revision, index, &gate).unwrap_or((0, Some(Refusal::Stale))),
+                    // Laid out and carried out by the control window; answered when it has.
+                    other => {
+                        dev_log(&format!("command {command_id}: {other:?}"));
+                        if let Err(refusal) = request(app, command_id.clone(), expected_revision, other, types) {
+                            reply(app, id, ToAutopilot::Result { id: command_id, accepted: false, refusal: Some(refusal), revision: coordinator::live_revision(app), previewed: false });
+                        }
+                        return;
+                    }
                 }
             };
             dev_log(&format!("command {command_id} at revision {expected_revision}: {}", refusal.map(|r| r.message()).unwrap_or("carried out")));
-            reply(app, id, ToAutopilot::Result { id: command_id, accepted: refusal.is_none(), refusal, revision });
+            reply(app, id, ToAutopilot::Result { id: command_id, accepted: refusal.is_none(), refusal, revision, previewed: false });
         }
         ToStudio::Transcript { utterance, text, is_final } => {
             let _ = app.emit("autopilot:transcript", serde_json::json!({ "utterance": utterance, "text": text, "final": is_final }));
@@ -831,5 +1014,18 @@ fn reply(app: &AppHandle, id: u64, msg: ToAutopilot) {
         if let Some(c) = s.conn.as_ref().filter(|c| c.id == id) {
             let _ = c.tx.send(msg);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_reach_the_control_window_in_its_field_names() {
+        let open = Request::Open { request_id: "r".into(), passage: Passage { book: "1CO".into(), chapter: 13, verses: vec![(4, 7)] }, from_verse: Some(6), live: true };
+        assert_eq!(serde_json::to_string(&open).unwrap(), r#"{"kind":"open","requestId":"r","passage":{"book":"1CO","chapter":13,"verses":[[4,7]]},"fromVerse":6,"live":true}"#);
+        let word = Request::Word { request_id: "r".into(), item_id: "w".into(), index: 1, live: false };
+        assert_eq!(serde_json::to_string(&word).unwrap(), r#"{"kind":"word","requestId":"r","itemId":"w","index":1,"live":false}"#);
     }
 }
