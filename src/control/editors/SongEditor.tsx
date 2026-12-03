@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import { Badge, Field, ScrollArea } from "@/components/ui/misc";
 import { SimpleSelect } from "@/components/ui/menu";
+import { fail, warnEmpty } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api";
 import { buildSearchText, songSubtitle } from "@/lib/search";
 import type { BackgroundRef, Resource, ScheduleItem, SectionType, SongData, SongSection } from "@/lib/types";
@@ -15,7 +16,7 @@ import { buildItemSlides } from "@/render/layout";
 import { SlideView } from "@/render/SlideRenderer";
 import { useWorkspace } from "@/state/workspace";
 import { notifyLibraryChanged } from "../resources/SongsPanel";
-import { BackgroundPicker, EditorShell, Section, Segmented, useDraft } from "./shared";
+import { BackgroundPicker, EditorShell, Section, Segmented, TITLE_FIELD_ID, useDraft } from "./shared";
 
 const SECTION_TYPES: { value: SectionType; label: string; short: string }[] = [
   { value: "verse", label: "Verse", short: "V" },
@@ -78,8 +79,8 @@ export function SongEditor({ id, onClose, snapshot, onSaveSnapshot }: { id?: str
   }, [d, draft.title]);
 
   const save = async () => {
-    if (!draft.title.trim()) return toast.error("Give the song a title");
-    if (!d.sections.some((s) => s.text.trim())) return toast.error("Add at least one section with lyrics");
+    if (!draft.title.trim()) return warnEmpty("Title", { description: "Give the song a title, then save again.", focus: TITLE_FIELD_ID });
+    if (!d.sections.some((s) => s.text.trim())) return warnEmpty("Lyrics", { description: "Add at least one section with lyrics, then save again." });
     if (onSaveSnapshot) {
       onSaveSnapshot({ title: draft.title.trim(), data: d });
       onClose();
@@ -110,7 +111,7 @@ export function SongEditor({ id, onClose, snapshot, onSaveSnapshot }: { id?: str
       toast.success("Song saved", { description: "Services keep their prepared copy until you choose Update from library." });
       onClose();
     } catch (e) {
-      toast.error("Could not save", { description: errorMessage(e) });
+      fail("Could not save", { description: errorMessage(e) });
     } finally {
       setSaving(false);
     }
@@ -141,7 +142,7 @@ export function SongEditor({ id, onClose, snapshot, onSaveSnapshot }: { id?: str
         <ScrollArea className="border-r border-hairline">
           <Section title="Details">
             <Field label="Title">
-              <Input value={draft.title} onChange={(e) => set((x) => ({ ...x, title: e.target.value }), { merge: true })} autoFocus={!id} />
+              <Input id={TITLE_FIELD_ID} value={draft.title} onChange={(e) => set((x) => ({ ...x, title: e.target.value }), { merge: true })} autoFocus={!id} />
             </Field>
             <Field label="Type">
               <Segmented value={d.contentType} onChange={(v) => setData({ contentType: v })} options={[{ value: "song", label: "Song" }, { value: "hymn", label: "Hymn" }]} />

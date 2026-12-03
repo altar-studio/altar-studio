@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Label, Slider, Switch } from "@/components/ui/misc";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/overlay";
+import { fail } from "@/lib/alerts";
 import { api, errorMessage, inTauri } from "@/lib/api";
 import { analyzeBackground, applyMask, cutout, DEFAULT_TOLERANCE, PLAIN_BACKGROUND_MIN, type CutoutEdit } from "@/lib/bgRemove";
 import type { Asset } from "@/lib/types";
@@ -164,7 +165,7 @@ export function RemoveBackgroundDialog({ hash, onDone, onClose }: { hash: string
       toast.success("Background removed", { description: "Saved as a new image. The original is kept." });
       onDone(result);
     } catch (e) {
-      toast.error("Could not remove the background", { description: errorMessage(e) });
+      fail("Could not remove the background", { description: errorMessage(e) });
       setSaving(false);
     }
   };

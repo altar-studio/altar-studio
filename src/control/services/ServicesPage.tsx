@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/overlay";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/menu";
 import { EmptyState, Field, ScrollArea } from "@/components/ui/misc";
+import { fail, warnEmpty } from "@/lib/alerts";
 import { confirmDialog, errorMessage } from "@/lib/api";
 import type { Service } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -141,6 +142,8 @@ function Section({ title, items, current, onOpen, onRename }: { title: string; i
   );
 }
 
+const SERVICE_NAME_ID = "service-name";
+
 function ServiceDialog({ state, onClose, onOpen }: { state: { mode: "new" | "rename"; service?: Service } | null; onClose: () => void; onOpen: (id: string) => void }) {
   const [name, setName] = React.useState("");
   const [date, setDate] = React.useState("");
@@ -150,21 +153,26 @@ function ServiceDialog({ state, onClose, onOpen }: { state: { mode: "new" | "ren
     setDate(state.service?.serviceDate ?? nextSunday());
   }, [state]);
   const submit = async () => {
-    if (!name.trim()) return;
-    if (state?.mode === "new") {
-      const s = await useService.getState().create(name.trim(), date || undefined);
-      onClose();
-      onOpen(s.id);
-    } else if (state?.service) {
-      const svc = useService.getState();
-      if (svc.current?.id === state.service.id) svc.updateMeta({ name: name.trim(), serviceDate: date || null });
-      else {
-        const { api } = await import("@/lib/api");
-        const full = await api.serviceGet(state.service.id);
-        await api.serviceSave({ ...full, name: name.trim(), serviceDate: date || null });
+    // An empty name used to do nothing at all; say so (and failures used to be silent too).
+    if (!name.trim()) return warnEmpty("Name", { description: "Give the service a name.", focus: SERVICE_NAME_ID });
+    try {
+      if (state?.mode === "new") {
+        const s = await useService.getState().create(name.trim(), date || undefined);
+        onClose();
+        onOpen(s.id);
+      } else if (state?.service) {
+        const svc = useService.getState();
+        if (svc.current?.id === state.service.id) svc.updateMeta({ name: name.trim(), serviceDate: date || null });
+        else {
+          const { api } = await import("@/lib/api");
+          const full = await api.serviceGet(state.service.id);
+          await api.serviceSave({ ...full, name: name.trim(), serviceDate: date || null });
+        }
+        await svc.loadList();
+        onClose();
       }
-      await svc.loadList();
-      onClose();
+    } catch (e) {
+      fail(state?.mode === "new" ? "Could not create the service" : "Could not rename the service", { description: errorMessage(e) });
     }
   };
   return (
@@ -181,7 +189,7 @@ function ServiceDialog({ state, onClose, onOpen }: { state: { mode: "new" | "ren
           }}
         >
           <Field label="Name">
-            <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+            <Input id={SERVICE_NAME_ID} autoFocus value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
           <Field label="Date (optional)">
             <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />

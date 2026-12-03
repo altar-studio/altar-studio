@@ -37,6 +37,9 @@ export function useDraft<T>(initial: T) {
 
 /* ---------------- Editor shell ---------------- */
 
+/** id of an editor's title or name input, so an empty-name warning can focus it. */
+export const TITLE_FIELD_ID = "editor-title";
+
 export function EditorShell({
   open,
   onClose,

@@ -15,8 +15,9 @@ import { LowerThirdLayer, ScaledCanvas } from "@/render/SlideRenderer";
 import { useWorkspace } from "@/state/workspace";
 import { ImageFieldInput } from "./LogoPicker";
 import { ShapeControls } from "./LtShapeControls";
+import { fail, warnEmpty } from "@/lib/alerts";
 import { RemoveBackgroundButton } from "./RemoveBackground";
-import { AssetPicker, ColorInput, EditorShell, Section, TextStyleControls, useDraft } from "./shared";
+import { AssetPicker, ColorInput, EditorShell, Section, TextStyleControls, TITLE_FIELD_ID, useDraft } from "./shared";
 
 export function LowerThirdEditor({ id, subtype, onClose }: { id?: string; subtype?: string; onClose: () => void }) {
   const [loaded, setLoaded] = React.useState<Resource<LowerThirdData> | null>(null);
@@ -54,14 +55,14 @@ export function LowerThirdEditor({ id, subtype, onClose }: { id?: string; subtyp
   };
 
   const save = async () => {
-    if (!draft.title.trim()) return toast.error("Name the template");
+    if (!draft.title.trim()) return warnEmpty("Name", { description: "Name the lower third, then save again.", focus: TITLE_FIELD_ID });
     try {
       await api.librarySave<LowerThirdData>({ id: loaded?.id ?? uid(), kind: "lowerthird", title: draft.title.trim(), subtitle: d.source === "imported" ? "Imported" : "Native", searchText: draft.title, data: d }, loaded?.revision);
       await useWorkspace.getState().reloadKind("lowerthird");
       toast.success("Lower third saved");
       onClose();
     } catch (e) {
-      toast.error("Could not save", { description: errorMessage(e) });
+      fail("Could not save", { description: errorMessage(e) });
     }
   };
 
@@ -149,7 +150,7 @@ export function LowerThirdEditor({ id, subtype, onClose }: { id?: string; subtyp
         <ScrollArea className="border-l border-hairline">
           <Section title="Template">
             <Field label="Name">
-              <Input value={draft.title} onChange={(e) => set((x) => ({ ...x, title: e.target.value }), { merge: true })} />
+              <Input id={TITLE_FIELD_ID} value={draft.title} onChange={(e) => set((x) => ({ ...x, title: e.target.value }), { merge: true })} />
             </Field>
             <Label className="gap-2">
               <Switch checked={!!d.still} onCheckedChange={(v) => setData({ still: v || undefined })} /> Still (never animate)

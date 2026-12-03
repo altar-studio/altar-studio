@@ -17,8 +17,9 @@ import { defaultMarquee } from "@/render/defaults";
 import { SlideView } from "@/render/SlideRenderer";
 import { useWorkspace } from "@/state/workspace";
 import { notifyLibraryChanged } from "../resources/SongsPanel";
+import { fail, warnEmpty } from "@/lib/alerts";
 import { RemoveBackgroundButton } from "./RemoveBackground";
-import { AssetPicker, BackgroundPicker, ColorInput, EditorShell, FONT_WEIGHTS, FontChoiceFields, Section, Segmented, fontOptions, useDraft } from "./shared";
+import { AssetPicker, BackgroundPicker, ColorInput, EditorShell, FONT_WEIGHTS, FontChoiceFields, Section, Segmented, TITLE_FIELD_ID, fontOptions, useDraft } from "./shared";
 import { ThemeSelect } from "./SongEditor";
 import { PresentationLayoutSection, REGION_PRESETS, RegionFields } from "./PresentationLayoutControls";
 
@@ -99,7 +100,7 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
   };
 
   const save = async () => {
-    if (!draft.title.trim()) return toast.error("Give it a title");
+    if (!draft.title.trim()) return warnEmpty("Title", { description: "Give the presentation a title, then save again.", focus: TITLE_FIELD_ID });
     if (onSaveSnapshot) {
       onSaveSnapshot({ title: draft.title.trim(), data: d });
       onClose();
@@ -121,7 +122,7 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
       toast.success("Saved");
       onClose();
     } catch (e) {
-      toast.error("Could not save", { description: errorMessage(e) });
+      fail("Could not save", { description: errorMessage(e) });
     }
   };
 
@@ -265,7 +266,7 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
         <ScrollArea className="border-l border-hairline">
           <Section title="Presentation">
             <Field label="Title">
-              <Input value={draft.title} onChange={(e) => set((x) => ({ ...x, title: e.target.value }), { merge: true })} autoFocus={!id} />
+              <Input id={TITLE_FIELD_ID} value={draft.title} onChange={(e) => set((x) => ({ ...x, title: e.target.value }), { merge: true })} autoFocus={!id} />
             </Field>
             <ThemeSelect value={d.themeId} onChange={(v) => setData({ themeId: v })} kind="presentation" />
             {!marquee && (
