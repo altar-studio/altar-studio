@@ -201,14 +201,21 @@ function keptDir(targetDir) {
 /**
  * A tauri build empties its bundle folders first, so building Autopilot after Altar Studio (same
  * target folder) would delete Altar Studio's installers. Each app's are moved aside right after
- * its build; findInstallers looks there too.
+ * its build; findInstallers looks there too. The fresh build replaces a kept installer of the same
+ * name (an earlier build of this version, say Autopilot's when its version did not change).
  */
 function keepInstallers(targetDir, version, autopilot) {
   const kept = keptDir(targetDir);
   fs.mkdirSync(kept, { recursive: true });
-  for (const f of findInstallers(targetDir, version, autopilot)) {
-    if (path.dirname(f.path) !== kept) fs.renameSync(f.path, path.join(kept, path.basename(f.path)));
+  const built = bundleDirs(targetDir).filter((d) => d !== kept);
+  for (const f of findIn(built, version, autopilot)) {
+    fs.renameSync(f.path, path.join(kept, path.basename(f.path)));
   }
+}
+
+/** Remove kept installers of a version about to be built again, so none from an older build is uploaded. */
+function dropKeptInstallers(targetDir, version, autopilot) {
+  for (const f of findIn([keptDir(targetDir)], version, autopilot)) fs.rmSync(f.path, { force: true });
 }
 
 /** A tauri.conf.json at a commit, or null when the file is not there. */
@@ -274,6 +281,8 @@ function build(tag, commit, targetDir, version, autopilotVersion) {
     for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete env[k];
 
     if (!run('npm', ['ci'], { cwd: dir, env })) throw new ReleaseError('npm ci failed in the release worktree.');
+    dropKeptInstallers(targetDir, version, false);
+    if (autopilotVersion) dropKeptInstallers(targetDir, autopilotVersion, true);
     buildApp('Altar Studio', dir, version, env);
     keepInstallers(targetDir, version, false);
     if (autopilotVersion) {
