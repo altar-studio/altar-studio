@@ -65,7 +65,8 @@ export async function importLtPacks(): Promise<string | undefined> {
   return firstId;
 }
 
-async function assetBytes(hash: string): Promise<{ name: string; bytes: Uint8Array } | null> {
+/** An asset's bytes (desktop: from disk; browser: fetched). */
+export async function assetBytes(hash: string): Promise<{ name: string; bytes: Uint8Array } | null> {
   const a = await api.assetGet(hash);
   if (!a?.path) return null;
   const bytes = inTauri ? await api.readBinaryFile(a.path) : new Uint8Array(await (await fetch(assetUrl(a.path)!)).arrayBuffer());

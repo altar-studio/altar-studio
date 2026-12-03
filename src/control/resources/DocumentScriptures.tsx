@@ -34,7 +34,8 @@ type Loaded = Record<string, ScriptureSnapshot | { error: string }>;
 const refKey = (r: DocumentReference) => (r.ref ? passageId(r.ref.translation, r.ref.book, r.ref.chapter, passageRanges(r.ref)) : `x:${r.text}`);
 
 export function DocumentScriptures({ entries, pack, header = true }: { entries: StagedEntry[]; pack: BiblePack | null; header?: boolean }) {
-  const live = usePresent((s) => s.live);
+  const liveId = usePresent((s) => s.live?.live?.itemId);
+  const previewId = usePresent((s) => s.live?.preview?.itemId);
   const docs = React.useMemo(() => entries.map((e) => e.item.snapshot as PresentationData).filter((d) => d && Array.isArray(d.slides)), [entries]);
   const refs = React.useMemo(() => documentReferences(docs, pack), [docs, pack]);
   const [loaded, setLoaded] = React.useState<Loaded>({});
@@ -104,8 +105,6 @@ export function DocumentScriptures({ entries, pack, header = true }: { entries: 
     void usePresent.getState().enterGesture(e.nativeEvent, "document-scripture", t);
   };
 
-  const liveId = live?.live?.itemId;
-  const previewId = live?.preview?.itemId;
   const Icon = isPrayer ? HandHeart : Mic2;
 
   return (
