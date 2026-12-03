@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cleanAdjust, colorLayers, defaultAdjust, imageLayout, trimCrop } from "./ltImage";
+import { cleanAdjust, colorLayers, defaultAdjust, hiddenByLogo, imageLayout, trimCrop } from "./ltImage";
+import type { LowerThirdData } from "../lib/types";
 
 const wide = defaultAdjust({ w: 400, h: 200 });
 
@@ -91,5 +92,28 @@ describe("trimming empty edges", () => {
 
   it("leaves a blank image alone", () => {
     expect(trimCrop(image(10, 10, () => [0, 0, 0, 0]), 10, 10)).toEqual([0, 0, 0, 0]);
+  });
+});
+
+describe("badge text and the logo", () => {
+  const badge = { id: "b", type: "text" as const, x: 0, y: 0, w: 10, h: 10, text: "{{badge}}" };
+  const headline = { ...badge, id: "h", text: "{{headline}}" };
+  const data = (logo: string) => ({
+    elements: [badge, headline],
+    fields: [
+      { key: "headline", label: "Headline", value: "Pastor" },
+      { key: "badge", label: "Badge text (no logo)", value: "Grace" },
+      { key: "logo", label: "Logo (optional)", value: logo, type: "image" as const },
+    ],
+  }) as unknown as LowerThirdData;
+
+  it("shows the badge text while no logo is picked", () => {
+    expect(hiddenByLogo(badge, data(""))).toBe(false);
+  });
+
+  it("hides the badge text once a logo is picked, and nothing else", () => {
+    expect(hiddenByLogo(badge, data("abc123"))).toBe(true);
+    expect(hiddenByLogo(headline, data("abc123"))).toBe(false);
+    expect(hiddenByLogo({ ...badge, text: "{{badge}} · {{headline}}" }, data("abc123"))).toBe(false);
   });
 });

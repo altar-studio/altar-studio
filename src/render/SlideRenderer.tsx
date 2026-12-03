@@ -3,7 +3,7 @@ import * as React from "react";
 import { CameraOff, Film, Video } from "lucide-react";
 import type { FeedData, LowerThirdData, LowerThirdElement, LowerThirdMotion, LtImageAdjust, LtTextEffect, OverlayCue, RenderMarquee, RenderSlide, RenderText, ResolvedBackground, SlideObject, TextStyle } from "@/lib/types";
 import { shapeStyles, textureCss } from "./ltShapes";
-import { cleanAdjust, colorLayers, imageLayout, type Box, type Slot } from "./ltImage";
+import { cleanAdjust, colorLayers, hiddenByLogo, imageLayout, type Box, type Slot } from "./ltImage";
 import { AnimatedText, designMotion, ltSchedule, LtTimelineContext, overlayTexts, useElementMotion, useLtTimeline, type LtTimeline, type TextAnimMode } from "./ltMotion";
 import { DEFAULT_LT_MOTION } from "./defaults";
 import { assetUrl } from "@/lib/api";
@@ -840,6 +840,7 @@ export function LowerThirdElementView({ el, data, timeline = null }: { el: Lower
   const adjust = imageField?.value ? imageField.adjust : undefined;
   // An image slot with nothing chosen draws nothing (not even its backing fill).
   if (el.type === "image" && !image) return null;
+  if (hiddenByLogo(el, data)) return null;
   const content = el.type === "text" ? resolveFieldText(el.text ?? "", data) : "";
   let text: React.ReactNode = content;
   if (timeline && el.type === "text" && timeline.motion.enabled) {

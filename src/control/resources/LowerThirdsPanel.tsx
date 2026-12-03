@@ -13,6 +13,7 @@ import type { LowerThirdData, LowerThirdField, OverlayCue, OverlayKey, Resource,
 import { cn, uid } from "@/lib/utils";
 import { defaultLowerThird, defaultOverlayKey, ltMotionOf, OVERLAY_PREVIEW_BG } from "@/render/defaults";
 import { guessKey, loadVideoFrame } from "@/render/keyer";
+import { hiddenByLogo } from "@/render/ltImage";
 import { LowerThirdLayer, ScaledCanvas } from "@/render/SlideRenderer";
 import { canvasFor } from "@/render/layout";
 import { usePresent } from "@/state/present";
@@ -343,7 +344,7 @@ function useFieldOverflow(data: LowerThirdData) {
     const out: Record<string, boolean> = {};
     const ctx = document.createElement("canvas").getContext("2d")!;
     for (const el of data.elements) {
-      if (el.type !== "text" || !el.text) continue;
+      if (el.type !== "text" || !el.text || hiddenByLogo(el, data)) continue;
       const ls = (el.style?.letterSpacing ?? 0) * (el.style?.fontSize ?? 40);
       const keys = [...el.text.matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].map((m) => m[1]);
       const text = el.text.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, k) => data.fields.find((f) => f.key === k)?.value ?? "");

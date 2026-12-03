@@ -2,7 +2,15 @@
  * turned and recoloured (the field's `adjust`). Pure layout and CSS, shared by the renderer and
  * the logo picker. Values are checked here, so a hand-edited or imported template can't break
  * the drawing. */
-import type { LtImageAdjust } from "../lib/types";
+import type { LowerThirdData, LowerThirdElement, LtImageAdjust } from "../lib/types";
+
+/** Badge text ("Badge text (no logo)") stands in for the logo: a text element showing only the
+ *  `badge` field is left out while the `logo` image field has an image, so the two never overlap. */
+export function hiddenByLogo(el: LowerThirdElement, data: LowerThirdData) {
+  if (el.type !== "text" || !/^\s*\{\{\s*badge\s*\}\}\s*$/.test(el.text ?? "")) return false;
+  const logo = data.fields.find((f) => f.key === "logo");
+  return logo?.type === "image" && !!logo.value;
+}
 
 export interface Box {
   left: number;

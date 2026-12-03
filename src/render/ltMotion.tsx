@@ -5,6 +5,7 @@
 import * as React from "react";
 import type { LowerThirdData, LowerThirdMotion, LtTextEffect } from "@/lib/types";
 import type { DesignMotion, ElementMotion } from "./ltBuild";
+import { hiddenByLogo } from "./ltImage";
 
 export const LT_TEXT_EFFECTS: { value: LtTextEffect; label: string }[] = [
   { value: "type", label: "Typewriter" },
@@ -392,7 +393,7 @@ export function useLtTimeline({
 /** Text an overlay's text element shows, for timing (fields resolved). */
 export function overlayTexts(data: LowerThirdData) {
   return data.elements
-    .filter((e) => e.type === "text")
+    .filter((e) => e.type === "text" && !hiddenByLogo(e, data))
     .map((e) => (e.text ?? "").replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, k) => data.fields.find((f) => f.key === k)?.value ?? ""))
     .filter((t) => t.trim());
 }
