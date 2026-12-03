@@ -150,6 +150,7 @@ export function ShapeControls({ el, onChange, fields }: { el: LowerThirdElement;
             { value: "stripes", label: "Diagonal stripes" },
             { value: "gloss", label: "Gloss highlight" },
             { value: "curves", label: "Light curves" },
+            { value: "dots", label: "Halftone dots" },
           ]}
         />
       </Field>

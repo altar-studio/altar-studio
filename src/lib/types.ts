@@ -292,9 +292,9 @@ export interface LowerThirdGradient {
   stops: { color: string; at: number }[]; // at: 0..100 %
 }
 
-/** Decorative fill laid over a shape: low-poly facets, diagonal stripes, a glossy top highlight or soft curves. */
+/** Decorative fill laid over a shape: low-poly facets, diagonal stripes, a glossy top highlight, soft curves or a halftone dot grid. */
 export interface LowerThirdTexture {
-  kind: "facets" | "stripes" | "gloss" | "curves";
+  kind: "facets" | "stripes" | "gloss" | "curves" | "dots";
   color?: string; // default white
   opacity?: number; // 0..1, default 0.18
   scale?: number; // pattern size in px, default depends on kind
@@ -326,6 +326,9 @@ export interface LowerThirdElement {
   texture?: LowerThirdTexture;
   field?: string; // image elements: key of an image field whose value (an asset hash) is shown
   fit?: "contain" | "cover"; // image elements; default contain
+  /** How this shape builds on, instead of its design's move for its kind; `at` (0..1) is when it
+   *  starts within the design's build, instead of by its place from left to right. */
+  build?: { move?: LtMove; at?: number };
 }
 
 export interface LowerThirdField {
@@ -359,6 +362,29 @@ export interface OverlayKey {
   spill: number; // 0..1 spill suppression (chroma)
 }
 
+/** How a lower-third shape builds on; it builds off the same way in reverse. */
+export type LtMove =
+  | "wipe" | "wipe-r" | "wipe-up" | "wipe-down" | "wipe-c"
+  | "grow" | "grow-r" | "stretch" | "pop" | "spin"
+  | "slide" | "slide-r" | "drop" | "rise" | "swing" | "flip" | "slam" | "fade";
+
+/** A design's own build on and off: the move for each kind of shape (long bars, blocks, round
+ *  badges, logos), the side it starts from and its pace. Pack templates carry it, so a pack can
+ *  animate its own way without an app update. */
+export interface LtBuild {
+  bar: LtMove;
+  block: LtMove;
+  round: LtMove;
+  image: LtMove;
+  /** Shapes build from this side (or out from the middle). */
+  from: "left" | "right" | "center";
+  /** ms between the first and the last shape starting. */
+  spread: number;
+  /** ms each shape takes. */
+  dur: number;
+  ease: "out" | "back" | "snap";
+}
+
 /** How lower-third text comes in; it leaves word by word the same way (typewriter text deletes). */
 export type LtTextEffect = "none" | "type" | "fade" | "rise" | "fall" | "fly";
 
@@ -389,6 +415,8 @@ export interface LowerThirdData {
   pack?: LowerThirdPackRef;
   /** Never animates, even with lower-third animation on in Settings (a pack's still version). */
   still?: boolean;
+  /** The design's own build (Settings → Lower thirds → design animation); packs set it. */
+  build?: LtBuild;
 }
 
 /** A lower-third cue as sent live. */

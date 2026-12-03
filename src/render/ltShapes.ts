@@ -67,6 +67,11 @@ export function textureCss(t: LowerThirdTexture, w: number, h: number): string {
     }
     case "gloss":
       return `linear-gradient(180deg, ${alpha(color, op)} 0%, ${alpha(color, op * 0.35)} 45%, transparent 52%, transparent 100%)`;
+    case "dots": {
+      const s = t.scale ?? 14;
+      const r = round(s * 0.22);
+      return `radial-gradient(circle, ${alpha(color, op)} ${r}px, transparent ${round(r + 0.8)}px) 0 0 / ${s}px ${s}px`;
+    }
     case "facets":
     case "curves": {
       const key = `${t.kind}|${color}|${op}|${t.scale ?? 0}|${Math.round(w)}|${Math.round(h)}`;

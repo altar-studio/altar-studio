@@ -6,13 +6,14 @@
  * /downloads/lower-thirds/<file>). Every pack is written twice: animated (<name>.altarlt), and
  * still (<name>-still.altarlt: templates that never animate, installed alongside the animated
  * ones under their own pack id). Also writes index.json there: a catalog the website lists, with
- * each template's design so the website can draw it. Output is deterministic, so unchanged
- * designs produce byte-identical files. */
+ * each template's design and build so the website can draw it and play its build on. Output is
+ * deterministic, so unchanged designs produce byte-identical files. */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LT_PACK_EXT, LT_PACK_FORMAT, slugify, writeLtPack } from "../src/lib/ltpack.ts";
 import { lowerThirdPackDesigns } from "../src/lowerthirds/packs.ts";
+import { buildOf } from "../src/render/ltBuild.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = resolve(process.argv[2] ?? resolve(root, "../website/public/downloads/lower-thirds"));
@@ -61,12 +62,19 @@ for (const p of lowerThirdPackDesigns()) {
     version: p.version,
     description: p.description,
     palette: p.palette,
+    ...(p.added ? { added: p.added } : {}),
     file: animated.file,
     size: animated.size,
     still,
     templates: p.templates.map((t) => t.title),
-    // What the website draws on the pack's card: each template's shapes and sample text.
-    designs: p.templates.map((t) => ({ title: t.title, elements: t.data.elements, fields: t.data.fields.map(({ key, value, binding, type }) => ({ key, value, binding, type })) })),
+    // What the website draws on the pack's card: each template's shapes, sample text and build on
+    // (the template's own, or the one the app gives its pack).
+    designs: p.templates.map((t) => ({
+      title: t.title,
+      elements: t.data.elements,
+      fields: t.data.fields.map(({ key, value, binding, type }) => ({ key, value, binding, type })),
+      build: buildOf({ ...t.data, pack: { id: p.id, name: p.name, version: p.version, key: t.key } }),
+    })),
   });
 }
 writeFileSync(resolve(outDir, "index.json"), JSON.stringify({ format: "altar-lowerthird-catalog/1", packs: catalog }, null, 2) + "\n");
