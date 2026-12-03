@@ -97,6 +97,7 @@ dependencies = [
  "bzip2 0.4.4",
  "cpal",
  "serde",
+ "serde_json",
  "sherpa-onnx",
  "tar",
  "ureq",

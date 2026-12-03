@@ -19,6 +19,8 @@ import { SECTIONS, useUI } from "@/state/ui";
 import { DEFAULT_SPEECH_MODEL, useSpeech } from "@/state/speech";
 import { useAutopilot } from "@/state/autopilot";
 import { DEFAULT_SUNG_COLOR } from "@/state/sungLine";
+import { KIND_NAME, earnedText } from "../present/AutopilotPill";
+import type { AutopilotKind } from "@/lib/api";
 import { DownloadProgress, LevelMeter, SilentWarning, downloadSpeechModel, installSpeechModelFromFile, toggleListening } from "../resources/Listening";
 import { OutputsPanel } from "../OutputsDialog";
 import { SHORTCUTS } from "../keyboard";
@@ -843,6 +845,41 @@ function AutopilotSettings() {
       title="Autopilot"
       description="Autopilot is a separate app that listens to the service and follows it. Switch it on for The Word or songs and hymns in the control bar. Altar Studio stays in charge of Live and applies its safety rules to everything Autopilot asks."
     >
+      <Card>
+        <div className="text-sm font-medium">Moving Live in Auto</div>
+        <p className="-mt-2 text-xs text-muted-foreground">
+          In Auto, Autopilot moves hymns, songs and The Word&apos;s slides Live itself only once that kind has earned it on this computer: {status.track?.hymns.need ?? 30} of its suggestions
+          decided, at least 90% of them right (taken; or, once moving Live, kept rather than undone). Until then, and whenever it falls below 80%, it suggests in Preview instead.
+          Scriptures inside The Word are not affected.
+        </p>
+        {(["hymns", "songs", "word"] as AutopilotKind[]).map((kind) => {
+          const t = status.track?.[kind];
+          if (!t) return null;
+          return (
+            <div key={kind} className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <div className="min-w-[10rem] flex-1">
+                <div className="text-[13px] font-medium">{KIND_NAME[kind]}</div>
+                <div className={cn("text-xs", t.allowed || t.earned ? "text-success" : "text-muted-foreground")}>{earnedText(t)}</div>
+              </div>
+              <Label className="gap-2 text-xs">
+                <Switch checked={t.allowed} onCheckedChange={(v) => act("change Auto", api.autopilotAllow(kind, v).then((st) => useAutopilot.setState({ status: st })))} />
+                Without a track record
+              </Label>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={t.outcomes === 0 && !t.earned}
+                onClick={async () => {
+                  const ok = await confirmDialog(`${KIND_NAME[kind]} will suggest again until they earn Auto anew.`, "Start the track record again?");
+                  if (ok) act("reset the track record", api.autopilotTrackReset(kind).then((st) => useAutopilot.setState({ status: st })));
+                }}
+              >
+                <RotateCcw /> Start again
+              </Button>
+            </div>
+          );
+        })}
+      </Card>
       <Card>
         <div className="text-sm font-medium">Songs and hymns on screen</div>
         <Label className="gap-2">

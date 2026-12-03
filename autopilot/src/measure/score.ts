@@ -223,21 +223,34 @@ export function score(events: RecEvent[], decided: Decided[], heard: Heard[], op
   };
   const followed = (area: Area, t: number) => (area === "songs" ? typesAt(t).songs : typesAt(t).word) !== "off";
 
-  // Decisions, once each until Live next moves.
-  let lastKey: { target: Target; moveIndex: number } | null = null;
+  // Decisions, once each until Live next moves. A suggestion followed by the move to the same
+  // slide (Auto: Preview as a song's last line starts, Live as it ends) counts once, at the move:
+  // that is when the screen changed.
+  let last: { target: Target; moveIndex: number; suggest: boolean; detail: Detail; lead: number | null } | null = null;
   for (const d of decided) {
     const target = targetOf(d);
     const area = areaOfDecision(d);
     if (!target || !area) continue;
     const nextIndex = truth.findIndex((m) => m.t > d.t);
     const moveIndex = nextIndex < 0 ? truth.length : nextIndex;
-    if (lastKey && lastKey.moveIndex === moveIndex && sameTarget(lastKey.target, target)) continue;
-    lastKey = { target, moveIndex };
+    const isMove = d.action.kind !== "suggest";
+    if (last && last.moveIndex === moveIndex && sameTarget(last.target, target)) {
+      if (last.suggest && isMove && last.detail.outcome !== "wrong") {
+        // The move replaces the suggestion's time and lead.
+        const lead = last.detail.outcome === "correct" ? truth[moveIndex].t - d.t : truth[moveIndex - 1].t - d.t;
+        const leads = areas[last.detail.area].leads;
+        if (last.lead !== null && last.detail.outcome === "correct") leads.splice(leads.lastIndexOf(last.lead), 1, lead);
+        Object.assign(last.detail, { t: d.t, text: d.action.why, leadMs: lead, heard: heardBefore(d.t) });
+        last.suggest = false;
+        last.lead = lead;
+      }
+      continue;
+    }
 
     const s = areas[area];
     s.decisions++;
-    const next = truth[moveIndex];
-    const before = moveIndex > 0 ? truth[moveIndex - 1] : null;
+    const next: Move | undefined = truth[moveIndex];
+    const before: Move | null = moveIndex > 0 ? truth[moveIndex - 1] : null;
     let outcome: Outcome;
     let leadMs: number | null = null;
     if (next && next.t - d.t <= WINDOW_MS && reaches(target, next.to)) {
@@ -251,7 +264,9 @@ export function score(events: RecEvent[], decided: Decided[], heard: Heard[], op
       before.caught = true;
     } else outcome = "wrong";
     s[outcome]++;
-    details.push({ t: d.t, area, outcome, text: d.action.why, leadMs, heard: heardBefore(d.t) });
+    const detail: Detail = { t: d.t, area, outcome, text: d.action.why, leadMs, heard: heardBefore(d.t) };
+    details.push(detail);
+    last = { target, moveIndex, suggest: !isMove, detail, lead: leadMs };
   }
 
   for (const m of truth) {

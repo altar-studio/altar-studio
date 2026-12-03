@@ -6,6 +6,8 @@
  *                       (transcript-<id>.jsonl; make it with the transcribe example or in Autopilot)
  *   --types word:auto,songs:suggest   follow in these modes instead of the service's own
  *   --set stepWords=2,jumpCover=0.5   other thresholds (see FollowerSettings)
+ *   --earned hymns,songs,word          treat these kinds as having earned moving Live (Phase 4):
+ *                       with --types …:auto, what Auto would have done
  *   --no-lyrics         leave out the lyric lines spotted live
  *   --keep-pause        do not follow while Autopilot was paused
  *   --details           list every decision that was wrong or late, and every move missed
@@ -133,6 +135,7 @@ export async function main(argv: string[]): Promise<number> {
       if (a === "--model") model = argv[++i] ?? fail("--model needs a model id");
       else if (a === "--types") opts.types = parseTypes(argv[++i] ?? "");
       else if (a === "--set") opts.settings = parseSettings(argv[++i] ?? "");
+      else if (a === "--earned") opts.auto = Object.fromEntries((argv[++i] ?? "").split(",").map((k) => (["hymns", "songs", "word"].includes(k) ? [k, true] : fail(`--earned: "${k}" is not hymns, songs or word`))));
       else if (a === "--no-lyrics") opts.lyrics = false;
       else if (a === "--keep-pause") opts.ignorePause = false;
       else if (a === "--details") details = true;
@@ -140,7 +143,7 @@ export async function main(argv: string[]): Promise<number> {
       else if (a.startsWith("--")) fail(`Unknown option ${a}`);
       else folders.push(a);
     }
-    if (!folders.length) fail("usage: npm run autopilot:measure -- <recording folder>... [--model <id>] [--types word:auto,songs:suggest] [--set key=value] [--details] [--sweep]");
+    if (!folders.length) fail("usage: npm run autopilot:measure -- <recording folder>... [--model <id>] [--types word:auto,songs:suggest] [--earned hymns,songs,word] [--set key=value] [--details] [--sweep]");
     const recordings = folders.map((f) => load(path.resolve(f), model));
 
     if (sweep) {
@@ -165,7 +168,7 @@ export async function main(argv: string[]): Promise<number> {
       scores.push(s);
       console.log(`\n${r.name} · ${Math.round(s.durationMs / 60000)} min · ${r.note}`);
       console.log(table([...AREAS.map((a) => [AREA_NAME[a], s.areas[a]] as [string, AreaScore]), ["Total", s.total]]));
-      const live = !r.heard && !opts.types && !opts.settings ? ` · replay matches the live run on ${s.live.matched} of ${s.live.commands} commands` : "";
+      const live = !r.heard && !opts.types && !opts.settings && !opts.auto ? ` · replay matches the live run on ${s.live.matched} of ${s.live.commands} commands` : "";
       console.log(`Wrong per hour: ${s.wrongPerHour.toFixed(1)} · Autopilot's own moves: ${s.autopilotMoves}${s.corrected ? ` (${s.corrected} undone by the operator)` : ""}${live}`);
       if (details) {
         for (const d of s.details.filter((x) => x.outcome !== "correct")) {

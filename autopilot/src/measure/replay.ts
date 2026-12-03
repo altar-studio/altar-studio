@@ -4,7 +4,7 @@
  * The replay is open loop: Live follows the recording (what the operator, or Autopilot then, really
  * did), whatever the follower decides now. Its decisions are compared with that afterwards
  * (score.ts). */
-import type { ItemText, LiveInfo, Types } from "../api";
+import type { AutoKinds, ItemText, LiveInfo, Types } from "../api";
 import { Follower, type Action, type FollowerSettings } from "../follow/follower";
 import type { Heard, RecEvent, RecView } from "./recording";
 
@@ -17,6 +17,9 @@ export interface ReplayOptions {
   types?: Partial<Types>;
   /** Follow while Autopilot was paused, too (default: yes, so the whole service is measured). */
   ignorePause?: boolean;
+  /** Kinds Autopilot may move Live itself (Phase 4), instead of those earned during the service:
+   *  what Auto would have done once earned. */
+  auto?: Partial<AutoKinds>;
   settings?: Partial<FollowerSettings>;
 }
 
@@ -62,6 +65,8 @@ export function replay(events: RecEvent[], opts: ReplayOptions = {}): Decided[] 
   const apply = (t: number) => {
     if (!view) return;
     f.setTypes(effectiveTypes(view.types, opts), opts.ignorePause === false ? view.paused : false);
+    const recorded = view.auto ?? { hymns: false, songs: false, word: false };
+    f.setAuto({ ...recorded, ...opts.auto });
     f.setHold(view.holdUntil ?? 0);
     if (item) f.setItem(item);
     if (view.planned) f.setPlanned(view.planned.itemId, view.planned.scriptures);

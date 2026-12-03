@@ -1,7 +1,7 @@
 /* A recorded service (Phase 3), as Autopilot writes it (src-tauri/src/record.rs): what the
  * follower was given, each with its time in ms from the start (`t`), and the audio transcribed
  * again by other models. */
-import type { ItemText, LiveInfo, Types, View } from "../api";
+import type { AutoKinds, ItemText, LiveInfo, Types, View } from "../api";
 
 export interface RecView {
   t: number;
@@ -9,6 +9,8 @@ export interface RecView {
   link: View["link"];
   types: Types;
   paused: boolean;
+  /** Kinds Autopilot could move Live itself (Phase 4; missing in earlier recordings). */
+  auto?: AutoKinds;
   live: LiveInfo | null;
   /** The operator's hold, on the recording's clock. */
   holdUntil: number | null;

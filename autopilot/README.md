@@ -5,7 +5,7 @@ speaker. Altar Studio stays in charge of Live: it runs the Autopilot Link (a Web
 tells Autopilot what is live and what the live item says, and carries out Autopilot's commands only
 when its own safety rules allow them.
 
-Status: **Phase 3 (beta branch)**.
+Status: **Phase 4 (beta branch)**.
 
 - **Phase 1, scriptures inside The Word:** while a Word item is live Autopilot opens announced
   scriptures (planned ones Live, others in Preview), steps verse by verse as they are read, holds
@@ -22,6 +22,10 @@ Status: **Phase 3 (beta branch)**.
   follower's thresholds are settings a replay can change, and the audio can be transcribed again
   with another model to compare models on the computer. The speech model is chosen for the
   computer, and the line being sung can be colored on the audience screen.
+- **Phase 4, Auto:** in Auto, Autopilot moves hymns, songs and The Word's slides Live itself, one
+  slide at a time, for each kind that has earned it on that computer (a track record of right
+  suggestions); the rest are still suggested. A streaming speech model gives words while they are
+  spoken, so a song's next slide goes Live as its last line ends.
 
 ## How the follower decides (Phase 1)
 
@@ -68,6 +72,52 @@ Studio's spoken-reference parser (`src/lib/spokenRefs.ts`).
   `<Altar Studio app data>/autopilot/logs/<date>-<service>.jsonl`, never leaving the computer.
   Outcomes: taken (the operator sent the suggestion Live within a minute), other (went elsewhere
   first), expired, missed (the operator moved within a followed item with no suggestion).
+
+## Auto (Phase 4)
+
+The feasibility study's Phase 4: "full automatic control where the numbers allow; hymns first, then
+songs and The Word slides".
+
+**Earning it** (`src-tauri/src/autopilot_track.rs`, Altar Studio). Each kind (hymns, songs, The
+Word's slides) has its own track record on the computer, fed by the decision log: a suggestion the
+operator took is right, one they passed over (went elsewhere, or left for a minute) wrong; once
+moving Live, a move kept is right and one the operator undid within 10 s wrong. A kind earns Auto
+after 30 decided outcomes with at least 90% of the last 50 right, and loses it below 80% (it
+suggests again). Settings → Autopilot shows each kind's record, lets the operator let a kind move
+Live without one, and starts a record again; the Autopilot pill shows, per type in Auto, which kinds
+move Live and how far the others are. Records are kept in `<app data>/autopilot/track.json`.
+
+**The gate.** Altar Studio tells Autopilot which kinds may move Live (`auto` in Welcome and
+Settings: Auto mode and earned) and enforces it itself: the coordinator refuses a step in a hymn,
+song or Word item whose kind has not earned it (`NotEarned`), and Altar Studio puts that slide in
+Preview instead. Scriptures inside The Word are not gated (Phase 1). The study's other rules hold
+for every move: one slide at a time (only steps; jumps stay suggestions), never backwards, never
+past the last slide, never during Black, Logo, Clear Text or a breaker, a minimum gap between
+moves, and holding back whenever the operator acts.
+
+**When it moves** (follower). The Word: its next point as soon as it is heard (the point's number,
+its heading, or its text). A song or hymn: the next slide is suggested in Preview as the last line
+starts (the operator sees it coming), and moved Live as that line ends: at least 60% of it heard, up
+to its last word or one before (the transcript trails the singer); or at once if the next slide's
+first line is already being sung. On the synthesized test service with the streaming model, every
+hymn slide moved within 0.2 s of its last line ending, and The Word moved as "secondly" and "third
+point" were said.
+
+**Streaming speech** (`crates/altar-speech/src/streaming.rs`). "Streaming · English" (NVIDIA
+FastConformer, 80 ms look-ahead, 103 MB) gives words while they are spoken, with sherpa-onnx's own
+end-of-utterance detection; on the test service it heard more correctly than Standard ("kindness",
+"'twas") at 14% of real time on an M2 Pro. It is a choice beside the others; the automatic choice
+is unchanged until recordings of real services say otherwise. *Expected-word biasing* is built but
+off: biasing the model toward the live item's text needs a new stream per item, and with this
+model (sherpa-onnx 2.0.3) a stream created after audio has gone through recognises worse, phrases
+or not. Expected words are used by the follower instead, which only matches what it hears against
+the live item's own lines. `ALTAR_SPEECH_BIAS=1` turns biasing on to measure it again (the phrases
+are written in the model's own word pieces: checked on 65 of its words, all the same).
+
+**Measuring Auto.** Recordings keep which kinds could move Live. `--earned hymns,songs,word` (or
+"As if … had earned Auto" in Recordings → Measure) replays a Suggest-mode service as if those kinds
+had earned it, with `--types …:auto`: what Auto would have done. A suggestion and the move to the
+same slide count once, timed at the move.
 
 ## Measuring (Phase 3)
 
@@ -221,6 +271,12 @@ print `[autopilot]` and `[speech]` lines to that terminal.
 `ALTAR_AUTOPILOT_DEV=word:suggest,songs:suggest,demo2` is the Phase 2 variant: the sermon, then the
 sample "Amazing Grace" at 27 s, with the operator taking each suggestion 2.5 s after it appears
 (and the sung line colored on screen, for that run only).
+
+Phase 4: `earned` in `ALTAR_AUTOPILOT_DEV` lets every kind move Live (saved in that build's data
+folder), `demo3` is `demo2` with nobody taking suggestions (for Auto), and
+`ALTAR_AUTOPILOT_DEV_MODEL=nemo-streaming-en` picks Autopilot's model for one run without saving it.
+A model archive downloaded by hand installs with `cargo run --release --example install_model --
+<models folder> <archive>` (in `crates/altar-speech`).
 
 Phase 3: `ALTAR_SPEECH_DEV_WAV=<wav>` makes listening (in both apps, development builds only) hear
 the file in real time instead of the audio input, then silence; `ALTAR_AUTOPILOT_DEV_RECORD=1`

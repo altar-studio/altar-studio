@@ -8,6 +8,14 @@ export interface Types {
   songs: TypeMode;
 }
 
+/** The kinds Autopilot may move Live itself now (Phase 4): Auto mode, and a track record earned
+ *  on Altar Studio's computer (or the operator's say-so). */
+export interface AutoKinds {
+  hymns: boolean;
+  songs: boolean;
+  word: boolean;
+}
+
 export interface LiveInfo {
   revision: number;
   itemId: string | null;
@@ -44,6 +52,8 @@ export interface View {
   studioVersion: string | null;
   types: Types;
   paused: boolean;
+  /** Kinds Autopilot may move Live itself now. */
+  auto: AutoKinds;
   live: LiveInfo | null;
   item: ItemText | null;
   holdUntil: number | null;

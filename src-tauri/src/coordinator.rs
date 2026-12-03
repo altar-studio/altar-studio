@@ -313,6 +313,9 @@ impl LiveState {
         self.autopilot_ready(command_id, expected_revision, gate, now)?;
         self.require_auto(&gate.types)?;
         let live = self.live.as_ref().unwrap();
+        if matches!(live.kind.as_str(), "hymn" | "song" | "sermon") && !gate.auto.for_kind(&live.kind) {
+            return Err(Refusal::NotEarned);
+        }
         let next = live.index + 1;
         let Some(slide) = live.slides.get(next) else { return Err(Refusal::LastSlide) };
         if slide.get("ready").and_then(|v| v.as_bool()) == Some(false) {
@@ -414,6 +417,9 @@ pub enum AutopilotGoKind {
 /// The rules Altar Studio holds Autopilot's commands to, besides the state of Live itself.
 pub struct AutopilotGate {
     pub types: Types,
+    /// The kinds that have earned moving Live (Phase 4): hymns, songs and The Word's slides need
+    /// it; scripture opened from The Word does not.
+    pub auto: autopilot_link::AutoKinds,
     /// How long Autopilot holds back after the operator acts on Live.
     pub operator_hold: Duration,
     /// The minimum gap between two of Autopilot's moves.
@@ -1027,8 +1033,33 @@ mod tests {
         LiveState { live: Some(target(kind, slides, index)), revision: 5, ..LiveState::default() }
     }
 
+    /// The Word in this mode, every kind earned (the earning itself is tested below).
     fn gate(word: TypeMode) -> AutopilotGate {
-        AutopilotGate { types: Types { word, songs: TypeMode::Off }, operator_hold: Duration::from_secs(4), min_gap: Duration::from_secs(1) }
+        let auto = autopilot_link::AutoKinds { hymns: true, songs: true, word: true };
+        AutopilotGate { types: Types { word, songs: TypeMode::Off }, auto, operator_hold: Duration::from_secs(4), min_gap: Duration::from_secs(1) }
+    }
+
+    #[test]
+    fn autopilot_moves_hymns_songs_and_word_slides_only_once_earned() {
+        let now = Instant::now();
+        let mut g = gate(TypeMode::Auto);
+        g.types.songs = TypeMode::Auto;
+        g.auto = autopilot_link::AutoKinds { hymns: true, songs: false, word: false };
+        let mut hymn = live("hymn", 3, 0);
+        assert_eq!(hymn.autopilot_step("a", 5, &g, now), Ok(()));
+        let mut song = live("song", 3, 0);
+        assert_eq!(song.autopilot_step("b", 5, &g, now), Err(Refusal::NotEarned));
+        assert_eq!(song.live.as_ref().unwrap().index, 0);
+        let mut word = live("sermon", 3, 0);
+        assert_eq!(word.autopilot_step("c", 5, &g, now), Err(Refusal::NotEarned));
+        // Scripture opened from The Word is not gated by a track record (Phase 1).
+        let mut passage = live("scripture", 3, 0);
+        passage.word_context = Some(WordContext { item_id: "w".into(), index: 1 });
+        assert_eq!(passage.autopilot_step("d", 5, &g, now), Ok(()));
+        // Earned but in Suggest mode: still not.
+        g.types.songs = TypeMode::Suggest;
+        let mut hymn = live("hymn", 3, 0);
+        assert_eq!(hymn.autopilot_step("e", 5, &g, now), Err(Refusal::SuggestOnly));
     }
 
     #[test]

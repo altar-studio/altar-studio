@@ -7,6 +7,7 @@
 mod assets;
 mod autopilot;
 mod autopilot_log;
+mod autopilot_track;
 mod autopilot_net;
 mod backup;
 mod bible;
@@ -66,6 +67,7 @@ pub fn run() {
             }
             outputs::spawn_display_watch(app.handle().clone());
             #[cfg(debug_assertions)]
+            autopilot::load_track(app.handle());
             autopilot::dev_autostart(app.handle());
             // Splash window first; it opens the control window after two seconds.
             splash::start(app.handle(), launched);
@@ -153,6 +155,8 @@ pub fn run() {
             autopilot::autopilot_restart,
             autopilot::autopilot_request_done,
             autopilot::autopilot_planned,
+            autopilot::autopilot_allow,
+            autopilot::autopilot_track_reset,
             autopilot_net::autopilot_network,
             autopilot_net::autopilot_pair_start,
             autopilot_net::autopilot_pair_cancel,

@@ -11,12 +11,20 @@
 //!
 //! Given a song's lines ([`Listener::set_lyrics`], Autopilot only), a session also spots them as
 //! they are sung, with a small keyword-spotting model of its own ([`lyrics`]).
+//!
+//! The streaming model ([`streaming`], Phase 4) gives words while they are spoken, and is biased
+//! toward the expected text ([`Listener::set_expected`]); the others ignore that.
 
 mod lyrics;
 mod machine;
+mod streaming;
 
 pub use lyrics::{LyricHit, LyricSong};
 pub use machine::{ACCURATE_MODEL, Machine, ModelAdvice, STANDARD_MODEL, automatic_model, machine, model_warning};
+pub use streaming::{expected_phrases, expected_timeline};
+
+/// The streaming model (Phase 4).
+pub const STREAMING_MODEL: &str = "nemo-streaming-en";
 
 use std::fmt;
 use std::fs;
@@ -72,6 +80,8 @@ fn err(msg: impl Into<String>) -> SpeechError {
 enum Engine {
     Moonshine,
     NemoTransducer,
+    /// Streaming (words as they are spoken), with biasing toward expected text.
+    Streaming,
     /// The lyric-spotting model: not a speech model to choose, an addition to one.
     Keywords,
 }
@@ -81,6 +91,7 @@ impl Engine {
         match self {
             Engine::Moonshine => &["encoder_model.ort", "decoder_model_merged.ort", "tokens.txt"],
             Engine::NemoTransducer => &["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"],
+            Engine::Streaming => streaming::FILES,
             Engine::Keywords => lyrics::FILES,
         }
     }
@@ -115,6 +126,15 @@ const CATALOG: &[CatalogModel] = &[
         folder: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
         download_mb: 460,
         engine: Engine::NemoTransducer,
+        release: "asr-models",
+    },
+    CatalogModel {
+        id: STREAMING_MODEL,
+        name: "Streaming · English",
+        description: "NVIDIA FastConformer, streaming. Words arrive while they are spoken, and it listens for the live item's own words.",
+        folder: "sherpa-onnx-nemo-streaming-fast-conformer-transducer-en-80ms-int8",
+        download_mb: 103,
+        engine: Engine::Streaming,
         release: "asr-models",
     },
     CatalogModel {
@@ -391,6 +411,9 @@ pub struct Listener {
     worker: Mutex<Option<thread::JoinHandle<()>>>,
     /// The song whose lines to spot, and a count of its changes for the session to notice.
     lyrics: Mutex<(Option<LyricSong>, u64)>,
+    /// The text expected now (the live item's), for biasing the streaming model, and a count of its
+    /// changes.
+    expected: Mutex<(Vec<String>, u64)>,
 }
 
 impl Listener {
@@ -402,6 +425,7 @@ impl Listener {
             next_session: AtomicU64::new(0),
             worker: Mutex::new(None),
             lyrics: Mutex::new((None, 0)),
+            expected: Mutex::new((Vec::new(), 0)),
         })
     }
 
@@ -436,6 +460,16 @@ impl Listener {
         if l.0 != song {
             l.0 = song;
             l.1 += 1;
+        }
+    }
+
+    /// Bias recognition toward these phrases (the live item's text, from [`expected_phrases`]) from
+    /// the next utterance on. Only the streaming model uses them. Kept across sessions until changed.
+    pub fn set_expected(&self, phrases: Vec<String>) {
+        let Ok(mut e) = self.expected.lock() else { return };
+        if e.0 != phrases {
+            e.0 = phrases;
+            e.1 += 1;
         }
     }
 
@@ -507,7 +541,8 @@ impl Listener {
 
     #[allow(clippy::too_many_arguments)]
     fn listen(&self, session: u64, model: &CatalogModel, model_dir: &Path, models_dir: &Path, vad_path: &Path, device: Option<&str>, stop: &AtomicBool) -> std::result::Result<(), String> {
-        let mut transcriber = Transcriber::new(create_recognizer(model.engine, model_dir)?, create_vad(vad_path)?, Clock::Real(Instant::now()));
+        let mut transcriber = Decoder::new(model.engine, model_dir, vad_path, Clock::Real(Instant::now()))?;
+        let mut expected_seen = u64::MAX;
         if stop.load(Ordering::SeqCst) {
             return Ok(());
         }
@@ -589,6 +624,12 @@ impl Listener {
                 self.events.level(&Level { session, level: ((db + 60.0) / 60.0).clamp(0.0, 1.0), silent });
             }
             self.update_lyrics(&mut lyrics);
+            if let Ok(e) = self.expected.lock() {
+                if e.1 != expected_seen {
+                    expected_seen = e.1;
+                    transcriber.set_expected(&e.0);
+                }
+            }
             let Some(samples) = samples else { continue };
             let samples = match &resampler {
                 Some(r) => r.resample(&samples, false),
@@ -702,7 +743,7 @@ fn create_recognizer(engine: Engine, dir: &Path) -> std::result::Result<OfflineR
             c.model_config.transducer.joiner = file("joiner.int8.onnx");
             c.model_config.model_type = Some("nemo_transducer".into());
         }
-        Engine::Keywords => return Err("The lyric-spotting model is not a speech model".into()),
+        Engine::Streaming | Engine::Keywords => return Err("Not an utterance-by-utterance speech model".into()),
     }
     c.model_config.tokens = file("tokens.txt");
     c.model_config.provider = Some("cpu".into());
@@ -817,6 +858,55 @@ fn decode(recognizer: &OfflineRecognizer, clock: &mut Clock, samples: &[f32]) ->
     text
 }
 
+/// The model at work: utterance by utterance (voice detection, then an offline model), or streaming.
+enum Decoder {
+    Utterances(Transcriber),
+    Streaming(streaming::Streaming),
+}
+
+impl Decoder {
+    fn new(engine: Engine, model_dir: &Path, vad_path: &Path, clock: Clock) -> std::result::Result<Self, String> {
+        Ok(match engine {
+            Engine::Streaming => Decoder::Streaming(streaming::Streaming::new(model_dir, clock)?),
+            _ => Decoder::Utterances(Transcriber::new(create_recognizer(engine, model_dir)?, create_vad(vad_path)?, clock)),
+        })
+    }
+
+    fn clock_mut(&mut self) -> &mut Clock {
+        match self {
+            Decoder::Utterances(t) => &mut t.clock,
+            Decoder::Streaming(s) => &mut s.clock,
+        }
+    }
+
+    fn now(&self) -> Duration {
+        match self {
+            Decoder::Utterances(t) => t.now(),
+            Decoder::Streaming(s) => s.now(),
+        }
+    }
+
+    fn push(&mut self, samples: &[f32], partials: bool, emit: &mut impl FnMut(Duration, u64, String, bool)) {
+        match self {
+            Decoder::Utterances(t) => t.push(samples, partials, emit),
+            Decoder::Streaming(s) => s.push(samples, partials, emit),
+        }
+    }
+
+    fn finish(&mut self, emit: &mut impl FnMut(Duration, u64, String, bool)) {
+        match self {
+            Decoder::Utterances(t) => t.finish(emit),
+            Decoder::Streaming(s) => s.finish(emit),
+        }
+    }
+
+    fn set_expected(&mut self, phrases: &[String]) {
+        if let Decoder::Streaming(s) = self {
+            s.set_hotwords(phrases);
+        }
+    }
+}
+
 /// Utterance segmentation and decoding, separate from audio capture so it can run on files.
 struct Transcriber {
     recognizer: OfflineRecognizer,
@@ -916,8 +1006,9 @@ pub struct FileTranscription {
 
 /// Transcribe a WAV file (a recording) with an installed model, the way listening would have on
 /// this computer: the same voice detection, partial results at the same pace, each result stamped
-/// with the time it would have arrived. `progress` gets 0..1.
-pub fn transcribe_file(models_dir: &Path, model: &str, wav: &Path, cancel: &AtomicBool, mut progress: impl FnMut(f32)) -> Result<FileTranscription> {
+/// with the time it would have arrived. `expected`: the text expected from each time on (ms, sorted),
+/// as listening would have been given it (streaming model only). `progress` gets 0..1.
+pub fn transcribe_file(models_dir: &Path, model: &str, wav: &Path, expected: &[(u64, Vec<String>)], cancel: &AtomicBool, mut progress: impl FnMut(f32)) -> Result<FileTranscription> {
     let m = catalog_model(model)?;
     if m.engine == Engine::Keywords {
         return Err(err(format!("{} is not a speech model", m.name)));
@@ -931,7 +1022,8 @@ pub fn transcribe_file(models_dir: &Path, model: &str, wav: &Path, cancel: &Atom
     }
     let mut reader = WavReader::open(wav)?;
     let resampler = if reader.rate as i32 != SAMPLE_RATE { LinearResampler::create(reader.rate as i32, SAMPLE_RATE) } else { None };
-    let mut t = Transcriber::new(create_recognizer(m.engine, &models_dir.join(m.folder)).map_err(err)?, create_vad(&vad_path).map_err(err)?, Clock::Simulated(Duration::ZERO));
+    let mut t = Decoder::new(m.engine, &models_dir.join(m.folder), &vad_path, Clock::Simulated(Duration::ZERO)).map_err(err)?;
+    let mut next_expected = 0;
     let mut out = FileTranscription { model: m.id.into(), ..Default::default() };
     let mut decode = Duration::ZERO;
     let mut fed = 0u64; // 16 kHz samples
@@ -953,7 +1045,11 @@ pub fn transcribe_file(models_dir: &Path, model: &str, wav: &Path, cancel: &Atom
         // The chunk arrives when its audio has been spoken; the transcriber starts on it then, or
         // later if it is still busy with earlier audio.
         let arrives = Duration::from_millis(fed * 1000 / SAMPLE_RATE as u64);
-        if let Clock::Simulated(now) = &mut t.clock {
+        while next_expected < expected.len() && expected[next_expected].0 <= arrives.as_millis() as u64 {
+            t.set_expected(&expected[next_expected].1);
+            next_expected += 1;
+        }
+        if let Clock::Simulated(now) = t.clock_mut() {
             out.max_behind_ms = out.max_behind_ms.max(now.saturating_sub(arrives).as_millis() as u64);
             *now = (*now).max(arrives);
         }
@@ -1118,7 +1214,8 @@ mod tests {
     fn transcribes_a_file_with_live_timing() {
         let (Ok(models), Ok(wav)) = (std::env::var("SPEECH_TEST_MODELS"), std::env::var("SPEECH_TEST_WAV")) else { return };
         let model = std::env::var("SPEECH_TEST_MODEL").unwrap_or_else(|_| DEFAULT_MODEL.into());
-        let out = transcribe_file(Path::new(&models), &model, Path::new(&wav), &AtomicBool::new(false), |_| {}).unwrap();
+        let expected: Vec<(u64, Vec<String>)> = std::env::var("SPEECH_TEST_EXPECTED").ok().map(|t| vec![(0, expected_phrases(&t.split('|').map(String::from).collect::<Vec<_>>()))]).unwrap_or_default();
+        let out = transcribe_file(Path::new(&models), &model, Path::new(&wav), &expected, &AtomicBool::new(false), |_| {}).unwrap();
         for t in &out.transcripts {
             println!("{:>7} ms {} #{}: {}", t.t, if t.is_final { "final  " } else { "partial" }, t.utterance, t.text);
         }

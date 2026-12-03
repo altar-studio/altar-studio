@@ -267,6 +267,11 @@ export function App() {
         <span>
           Songs &amp; hymns: <span className="text-foreground">{MODE[view.types.songs]}</span>
         </span>
+        {(view.auto?.hymns || view.auto?.songs || view.auto?.word) && (
+          <span title="Kinds that have earned moving Live in Auto (Altar Studio's track record)">
+            Moves Live: <span className="text-foreground">{[view.auto.hymns && "hymns", view.auto.songs && "songs", view.auto.word && "The Word's slides"].filter(Boolean).join(", ")}</span>
+          </span>
+        )}
         {view.paused && <span className="font-medium text-warning">Paused in Altar Studio</span>}
         {view.holdUntil && view.holdUntil > Date.now() && <span>The operator is controlling Live</span>}
       </footer>

@@ -97,6 +97,9 @@ pub struct AutopilotStatus {
     pub download_url: &'static str,
     /// How Autopilot's suggestions went in this service (Suggest mode's score).
     pub stats: Option<crate::autopilot_log::Stats>,
+    /// The track record per kind, and the kinds Autopilot may move Live itself now (Phase 4).
+    pub track: crate::autopilot_track::TrackStatus,
+    pub auto: link::AutoKinds,
     /// Autopilot runs on another computer (mode B).
     pub remote: bool,
     /// Network mode's server, pairing and paired computers, while `remote`.
@@ -149,6 +152,8 @@ pub struct Inner {
     opened: HashMap<String, Vec<Passage>>,
     /// Suggestions, commands and what the operator did, for the service on Live.
     pub log: Option<crate::autopilot_log::DecisionLog>,
+    /// Whether each kind has earned moving Live itself (Phase 4).
+    pub track: crate::autopilot_track::Track,
 }
 
 impl Inner {
@@ -162,9 +167,39 @@ impl Inner {
             listening: self.conn.as_ref().and_then(|c| c.listening.clone()),
             download_url: DOWNLOAD_URL,
             stats: self.log.as_ref().map(|l| l.stats.clone()),
+            track: self.track.status(),
+            auto: self.auto_kinds(),
             remote: self.remote,
             network: self.net.status(self.remote, self.connected_device()),
         }
+    }
+
+    /// The kinds Autopilot may move Live itself now.
+    pub fn auto_kinds(&self) -> link::AutoKinds {
+        self.track.auto_kinds(&self.types)
+    }
+
+    fn settings_message(&self) -> ToAutopilot {
+        ToAutopilot::Settings { types: self.types, paused: self.paused, auto: self.auto_kinds() }
+    }
+
+    /// Outcomes from the decision log: into the track record; Autopilot is told when a kind earns
+    /// (or loses) moving Live.
+    fn track_outcomes(&mut self, outcomes: Vec<crate::autopilot_log::Outcome>) -> bool {
+        let mut changed = false;
+        for o in outcomes {
+            if let Some(kind) = crate::autopilot_track::Kind::of(&o.kind) {
+                if self.track.add(kind, o.right) {
+                    dev_log(&format!("{kind:?}: {} moving Live", if self.track.record(kind).may_move() { "earned" } else { "no longer" }));
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            let m = self.settings_message();
+            self.send(m);
+        }
+        changed
     }
 
     /// The paired computer connected now, in network mode.
@@ -300,11 +335,16 @@ fn record(app: &AppHandle, s: &mut Inner, st: &LiveState) {
         None => false,
     };
     let before = s.log.as_ref().map(|l| l.stats.clone());
-    if let Some(log) = s.log.as_mut() {
-        let index = st.live.as_ref().map(|l| l.index).unwrap_or(0);
-        log.live_at(st.live.as_ref().map(|l| l.item_id.as_str()), index, st.moved_by_autopilot, followed, Instant::now());
-    }
-    if s.log.as_ref().map(|l| l.stats.clone()) != before {
+    let outcomes = match s.log.as_mut() {
+        Some(log) => {
+            let index = st.live.as_ref().map(|l| l.index).unwrap_or(0);
+            let kind = st.live.as_ref().map(|l| l.kind.as_str()).unwrap_or("");
+            log.live_at(st.live.as_ref().map(|l| l.item_id.as_str()), kind, index, st.moved_by_autopilot, followed, Instant::now())
+        }
+        None => Vec::new(),
+    };
+    let earned_changed = s.track_outcomes(outcomes);
+    if earned_changed || s.log.as_ref().map(|l| l.stats.clone()) != before {
         emit_status(app, s);
     }
 }
@@ -348,6 +388,14 @@ pub fn dev_autostart(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(3)).await;
         let has = |token: &str| spec.split(',').any(|p| p.trim() == token);
+        // `earned`: every kind may move Live in Auto, as if earned (saved in this build's data folder).
+        if has("earned") {
+            if let Some(mut s) = inner(&app) {
+                for kind in crate::autopilot_track::Kind::ALL {
+                    s.track.allow(kind, true);
+                }
+            }
+        }
         if has("network") {
             if let Err(e) = crate::autopilot_net::autopilot_network(app.clone(), true).await {
                 dev_log(&format!("network mode failed: {e}"));
@@ -420,8 +468,8 @@ pub async fn autopilot_set(app: AppHandle, types: Types, model: Option<String>, 
                 s.paused = false;
             }
             s.message = None;
-            let paused = s.paused;
-            s.send(ToAutopilot::Settings { types, paused });
+            let m = s.settings_message();
+            s.send(m);
             (false, types.any_on() && !was_on)
         } else if !types.any_on() {
             s.disconnect("Autopilot was turned off");
@@ -431,8 +479,8 @@ pub async fn autopilot_set(app: AppHandle, types: Types, model: Option<String>, 
             s.paused = false;
             (false, false)
         } else if s.conn.is_some() || s.child.is_some() {
-            let paused = s.paused;
-            s.send(ToAutopilot::Settings { types, paused });
+            let m = s.settings_message();
+            s.send(m);
             (false, false)
         } else {
             (true, false)
@@ -457,8 +505,38 @@ pub async fn autopilot_set(app: AppHandle, types: Types, model: Option<String>, 
 pub fn autopilot_pause(app: AppHandle, state: State<'_, AutopilotState>, paused: bool) -> AppResult<AutopilotStatus> {
     let mut s = lock(&state)?;
     s.paused = paused && s.types.any_on();
-    let (types, paused) = (s.types, s.paused);
-    s.send(ToAutopilot::Settings { types, paused });
+    let m = s.settings_message();
+    s.send(m);
+    emit_status(&app, &s);
+    Ok(s.status())
+}
+
+/// Load the track record (at startup).
+pub fn load_track(app: &AppHandle) {
+    let path = app.path().app_local_data_dir().ok().map(|d| d.join("autopilot").join("track.json"));
+    if let Some(mut s) = inner(app) {
+        s.track = crate::autopilot_track::Track::load(path);
+    }
+}
+
+/// Let a kind (hymns, songs, word) move Live in Auto without a track record, or take that back.
+#[tauri::command]
+pub fn autopilot_allow(app: AppHandle, state: State<'_, AutopilotState>, kind: crate::autopilot_track::Kind, allowed: bool) -> AppResult<AutopilotStatus> {
+    let mut s = lock(&state)?;
+    s.track.allow(kind, allowed);
+    let m = s.settings_message();
+    s.send(m);
+    emit_status(&app, &s);
+    Ok(s.status())
+}
+
+/// Start a kind's track record again: it suggests until it earns Auto anew.
+#[tauri::command]
+pub fn autopilot_track_reset(app: AppHandle, state: State<'_, AutopilotState>, kind: crate::autopilot_track::Kind) -> AppResult<AutopilotStatus> {
+    let mut s = lock(&state)?;
+    s.track.reset(kind);
+    let m = s.settings_message();
+    s.send(m);
     emit_status(&app, &s);
     Ok(s.status())
 }
@@ -856,13 +934,13 @@ fn admit(
     s.sent_item = None;
     s.phase = if s.types.any_on() { Phase::Connected } else { Phase::Off };
     s.message = None;
-    let (types, paused) = (s.types, s.paused);
-    let _ = tx.send(ToAutopilot::Welcome { studio_version: app.package_info().version.to_string(), protocol: link::PROTOCOL, types, paused });
+    let (types, paused, auto) = (s.types, s.paused, s.auto_kinds());
+    let _ = tx.send(ToAutopilot::Welcome { studio_version: app.package_info().version.to_string(), protocol: link::PROTOCOL, types, paused, auto });
     emit_status(app, &s);
     // Development only: `demo` in ALTAR_AUTOPILOT_DEV has the control window put the sample sermon
     // Live (see src/state/autopilotBridge.ts), for trying Autopilot without clicking.
     #[cfg(debug_assertions)]
-    if let Some(demo) = std::env::var("ALTAR_AUTOPILOT_DEV").ok().and_then(|v| v.split(',').map(|p| p.trim().to_string()).find(|p| p == "demo" || p == "demo2")) {
+    if let Some(demo) = std::env::var("ALTAR_AUTOPILOT_DEV").ok().and_then(|v| v.split(',').map(|p| p.trim().to_string()).find(|p| p == "demo" || p == "demo2" || p == "demo3")) {
         // A few seconds later, so the control window has loaded and is listening.
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -922,8 +1000,12 @@ fn request(app: &AppHandle, command_id: String, expected_revision: u64, command:
             if of_live && (index == live.index || index >= live.count) {
                 return Err(Refusal::NotFound);
             }
-            if let Some(log) = s.log.as_mut() {
-                log.suggested(&item_id, index);
+            // The kind it is suggested in: the live item's (a Word slide suggested during a passage
+            // is part of the passage's following, not The Word's own slides).
+            let kind = if of_live { live.kind.clone().unwrap_or_default() } else { "scripture".to_string() };
+            let outcomes = s.log.as_mut().map(|log| log.suggested(&item_id, index, &kind)).unwrap_or_default();
+            if s.track_outcomes(outcomes) {
+                emit_status(app, &s);
             }
             Request::Slide { request_id: request_id.clone(), item_id, index, live: false }
         }
@@ -972,7 +1054,7 @@ pub fn take_request(app: &AppHandle, request_id: &str) -> Option<(AutopilotGo, A
         }
         Request::Slide { item_id, index, .. } => AutopilotGoKind::Return { item_id: item_id.clone(), index: *index },
     };
-    let gate = AutopilotGate { types: s.types, operator_hold: OPERATOR_HOLD, min_gap: MIN_GAP };
+    let gate = AutopilotGate { types: s.types, auto: s.auto_kinds(), operator_hold: OPERATOR_HOLD, min_gap: MIN_GAP };
     Some((AutopilotGo { command_id: p.command_id, expected_revision: p.expected_revision, kind }, gate))
 }
 
@@ -1018,16 +1100,32 @@ fn push_snapshot(app: &AppHandle) {
 fn handle(app: &AppHandle, id: u64, msg: ToStudio) {
     match msg {
         ToStudio::Command { id: command_id, expected_revision, command } => {
-            let (types, paused) = match inner(app) {
-                Some(s) => (s.types, s.paused),
+            let (types, paused, auto) = match inner(app) {
+                Some(s) => (s.types, s.paused, s.auto_kinds()),
                 None => return,
             };
-            let gate = AutopilotGate { types, operator_hold: OPERATOR_HOLD, min_gap: MIN_GAP };
+            let gate = AutopilotGate { types, auto, operator_hold: OPERATOR_HOLD, min_gap: MIN_GAP };
             let (revision, refusal) = if paused {
                 (coordinator::live_revision(app), Some(Refusal::Paused))
             } else {
                 match command {
-                    Command::Step => coordinator::autopilot_step(app, &command_id, expected_revision, &gate).unwrap_or((0, Some(Refusal::Stale))),
+                    Command::Step => match coordinator::autopilot_step(app, &command_id, expected_revision, &gate).unwrap_or((0, Some(Refusal::Stale))) {
+                        // Not earned for this kind yet: the next slide goes to Preview instead.
+                        (_, Some(Refusal::NotEarned)) => {
+                            let (live, _) = match coordinator::autopilot_snapshot(app) {
+                                Ok(x) => x,
+                                Err(_) => return,
+                            };
+                            let Some(item_id) = live.item_id.clone() else { return };
+                            let suggest = Command::Suggest { item_id, index: live.index + 1 };
+                            dev_log(&format!("command {command_id}: step not earned, suggesting"));
+                            if let Err(refusal) = request(app, command_id.clone(), expected_revision, suggest, types) {
+                                reply(app, id, ToAutopilot::Result { id: command_id, accepted: false, refusal: Some(refusal), revision: coordinator::live_revision(app), previewed: false });
+                            }
+                            return;
+                        }
+                        other => other,
+                    },
                     Command::Goto { index } => coordinator::autopilot_goto(app, &command_id, expected_revision, index, &gate).unwrap_or((0, Some(Refusal::Stale))),
                     // Laid out and carried out by the control window; answered when it has.
                     other => {

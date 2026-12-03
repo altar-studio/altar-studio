@@ -101,7 +101,7 @@ function syncPlanned() {
 }
 
 /** Development only (`demo2`): the operator takes each of Autopilot's suggestions 2.5 s after it
- *  appears in Preview. */
+ *  appears in Preview. `demo3` is the same service with nobody taking anything: for Auto. */
 let demoTakes = false;
 
 /** Development only: the sample sermon Live at its second slide, then (as the operator would) a
@@ -117,7 +117,7 @@ async function devDemo(mode: string) {
   console.info("[autopilot demo] The Word Live at slide 2");
   await usePresent.getState().goLive({ ...target, index: 1 }, { skipTransition: true });
   await sleep(27_000);
-  if (mode === "demo2") {
+  if (mode === "demo2" || mode === "demo3") {
     // The demo shows the line being sung colored on screen too (for this run only: not saved).
     if (!useWorkspace.getState().settings.sungLine?.on) useWorkspace.setState((w) => ({ settings: { ...w.settings, sungLine: { on: true, color: DEFAULT_SUNG_COLOR } } }));
     const hymn = svc ? flattenItems(svc.data.items).find((f) => f.item.title.startsWith("Amazing Grace")) : undefined;

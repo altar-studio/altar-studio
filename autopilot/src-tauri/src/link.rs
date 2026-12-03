@@ -237,7 +237,7 @@ async fn session(app: &AppHandle, state: &Arc<App>, mut sink: Sink, mut source: 
                 };
                 let Ok(msg) = wire::decode::<ToAutopilot>(&text) else { continue };
                 match msg {
-                    ToAutopilot::Welcome { studio_version, types, paused, .. } => {
+                    ToAutopilot::Welcome { studio_version, types, paused, auto, .. } => {
                         if let Some(f) = on_welcome.take() {
                             f();
                         }
@@ -252,6 +252,7 @@ async fn session(app: &AppHandle, state: &Arc<App>, mut sink: Sink, mut source: 
                             v.studio_version = Some(studio_version);
                             v.types = types;
                             v.paused = paused;
+                            v.auto = auto;
                         });
                         crate::listen::sync(app);
                         crate::listen::report(app);
@@ -260,10 +261,11 @@ async fn session(app: &AppHandle, state: &Arc<App>, mut sink: Sink, mut source: 
                     ToAutopilot::Live(info) => update(app, |v| v.live = Some(info)),
                     ToAutopilot::ItemText(text) => update(app, |v| v.item = Some(text)),
                     ToAutopilot::OperatorActivity { hold_ms } => update(app, |v| v.hold_until = Some(wire::now_ms() + hold_ms)),
-                    ToAutopilot::Settings { types, paused } => {
+                    ToAutopilot::Settings { types, paused, auto } => {
                         update(app, |v| {
                             v.types = types;
                             v.paused = paused;
+                            v.auto = auto;
                         });
                         crate::listen::sync(app);
                     }

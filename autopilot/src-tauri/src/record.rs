@@ -160,6 +160,7 @@ fn follow_view(v: &View, started_wall: u64) -> Value {
         "link": v.link,
         "types": v.types,
         "paused": v.paused,
+        "auto": v.auto,
         "live": v.live,
         "holdUntil": v.hold_until.map(|h| h.saturating_sub(started_wall)),
         "planned": v.planned,
@@ -587,8 +588,10 @@ pub async fn recording_transcribe(app: AppHandle, id: String, model: String) -> 
     let worker = app.clone();
     let (rid, rmodel) = (id.clone(), model.clone());
     let wav = f.join("audio.wav");
+    // The text expected as the recording was made (used only where biasing is on: streaming.rs).
+    let expected = fs::read_to_string(f.join("events.jsonl")).map(|e| altar_speech::expected_timeline(&e)).unwrap_or_default();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        altar_speech::transcribe_file(&models_dir, &rmodel, &wav, &CANCEL_TRANSCRIBE, |progress| {
+        altar_speech::transcribe_file(&models_dir, &rmodel, &wav, &expected, &CANCEL_TRANSCRIBE, |progress| {
             let _ = worker.emit("recordings:progress", TranscribeProgress { id: rid.clone(), model: rmodel.clone(), progress });
         })
     })

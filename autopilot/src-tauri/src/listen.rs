@@ -157,6 +157,12 @@ pub fn sync_lyrics(app: &AppHandle, v: &View) {
         Some(LyricSong { id: item.item_id.clone(), lines })
     });
     listener(app).set_lyrics(song);
+    // The live item's text, for biasing the streaming model toward it (only where biasing is on).
+    let expected = v.live.as_ref().filter(|_| v.link == "connected").and_then(|l| v.item.as_ref().filter(|i| Some(&i.item_id) == l.item_id.as_ref())).map(|item| {
+        let lines: Vec<String> = item.slides.iter().flat_map(|s| s.text.lines()).map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+        altar_speech::expected_phrases(&lines)
+    });
+    listener(app).set_expected(expected.unwrap_or_default());
 }
 
 /* ---------------- Commands ---------------- */

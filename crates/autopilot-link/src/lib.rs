@@ -76,6 +76,31 @@ impl ResourceType {
     }
 }
 
+/// Which kinds Autopilot may move Live itself right now (Phase 4): its type is in Auto mode and the
+/// kind has earned it (a track record of right suggestions on this computer, or the operator's
+/// say-so). Other kinds are suggested in Preview, even in Auto. Scriptures inside The Word are not
+/// gated: they follow The Word's mode, as since Phase 1.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AutoKinds {
+    pub hymns: bool,
+    pub songs: bool,
+    /// The Word's own slides (its points).
+    pub word: bool,
+}
+
+impl AutoKinds {
+    /// For a schedule item kind; scripture and other kinds are not gated here (false).
+    pub fn for_kind(&self, kind: &str) -> bool {
+        match kind {
+            "hymn" => self.hymns,
+            "song" => self.songs,
+            "sermon" => self.word,
+            _ => false,
+        }
+    }
+}
+
 /// The mode for each resource type. Autopilot listens while any of them is on.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -266,6 +291,9 @@ pub enum ToAutopilot {
         protocol: u32,
         types: Types,
         paused: bool,
+        /// Kinds Autopilot may move Live itself now (Phase 4).
+        #[serde(default)]
+        auto: AutoKinds,
     },
     /// The Hello was refused; the connection closes after this.
     Refused { reason: String },
@@ -278,7 +306,12 @@ pub enum ToAutopilot {
     /// for `hold_ms`.
     OperatorActivity { hold_ms: u64 },
     /// The operator switched types or modes, or paused or resumed Autopilot.
-    Settings { types: Types, paused: bool },
+    Settings {
+        types: Types,
+        paused: bool,
+        #[serde(default)]
+        auto: AutoKinds,
+    },
     /// The answer to a [`ToStudio::Command`].
     Result {
         id: String,
@@ -389,6 +422,9 @@ pub enum Refusal {
     NotFound,
     /// Altar Studio's control window did not carry it out in time.
     Unavailable,
+    /// This kind (hymns, songs, The Word's slides) has not earned Auto yet: the slide was suggested
+    /// in Preview instead.
+    NotEarned,
 }
 
 impl Refusal {
@@ -413,6 +449,7 @@ impl Refusal {
             Refusal::TooFar => "Autopilot only returns to the Word slide it left, or the next one",
             Refusal::NotFound => "Altar Studio could not find that passage or slide",
             Refusal::Unavailable => "Altar Studio could not do that just now",
+            Refusal::NotEarned => "Not earned Auto for this yet: put in Preview",
         }
     }
 }
@@ -524,11 +561,14 @@ mod tests {
         let back = Command::ReturnToWord { item_id: "w".into(), index: 4 };
         assert_eq!(encode(&back), r#"{"kind":"returnToWord","itemId":"w","index":4}"#);
 
-        let w = ToAutopilot::Welcome { studio_version: "0.3.0".into(), protocol: 1, types: Types { word: TypeMode::Auto, songs: TypeMode::Off }, paused: false };
+        let w = ToAutopilot::Welcome { studio_version: "0.3.0".into(), protocol: 1, types: Types { word: TypeMode::Auto, songs: TypeMode::Off }, paused: false, auto: AutoKinds::default() };
         assert_eq!(
             encode(&w),
-            r#"{"type":"welcome","studioVersion":"0.3.0","protocol":1,"types":{"word":"auto","songs":"off"},"paused":false}"#
+            r#"{"type":"welcome","studioVersion":"0.3.0","protocol":1,"types":{"word":"auto","songs":"off"},"paused":false,"auto":{"hymns":false,"songs":false,"word":false}}"#
         );
+        // An older Altar Studio's welcome, without `auto`, still reads (nothing earned).
+        let old = r#"{"type":"welcome","studioVersion":"0.3.0","protocol":1,"types":{"word":"auto","songs":"off"},"paused":false}"#;
+        assert_eq!(decode::<ToAutopilot>(old).unwrap(), w);
         assert_eq!(decode::<ToAutopilot>(&encode(&ToAutopilot::Show)).unwrap(), ToAutopilot::Show);
 
         let pair = ToStudio::Pair { device_id: "d".into(), device_name: "Sound desk".into(), spake: "ab".into() };

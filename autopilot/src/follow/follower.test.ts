@@ -295,6 +295,17 @@ describe("suggesting The Word's next slide", () => {
     expect(onPoint(2).hear(1, "which brings me to point number three", true, 1000)).toMatchObject({ kind: "suggest", index: 3 });
   });
 
+  it("moves to the next point Live once The Word's slides have earned it (Phase 4)", () => {
+    const f = onPoint(1);
+    f.setTypes({ word: "auto", songs: "off" }, false);
+    f.setAuto({ hymns: false, songs: false, word: true });
+    expect(f.hear(1, "and secondly we see that", true, 1000)).toMatchObject({ kind: "step" });
+    // In Auto without having earned it: a suggestion.
+    const g = onPoint(1);
+    g.setTypes({ word: "auto", songs: "off" }, false);
+    expect(g.hear(1, "and secondly we see that", true, 1000)).toMatchObject({ kind: "suggest", index: 2 });
+  });
+
   it("suggests the next point when its heading is said", () => {
     expect(onPoint(1).hear(1, "you see love is kind", true, 1000)).toMatchObject({ kind: "suggest", index: 2 });
   });
@@ -450,10 +461,58 @@ describe("following songs and hymns", () => {
     });
   });
 
-  it("only suggests in Phase 2, even in Auto mode", () => {
+  it("only suggests, even in Auto, until the kind has earned moving Live", () => {
     const f = singing(0, "auto");
     sing(f, "amazing grace how sweet the sound", 1000);
     expect(sing(f, "that saved a wretch like me", 4000)).toMatchObject({ kind: "suggest" });
+    // Songs earned it, but this is a hymn.
+    const g = singing(0, "auto");
+    g.setAuto({ hymns: false, songs: true, word: false });
+    sing(g, "amazing grace how sweet the sound", 1000);
+    expect(sing(g, "that saved a wretch like me", 4000)).toMatchObject({ kind: "suggest" });
+  });
+
+  describe("Auto, once hymns have earned it (Phase 4)", () => {
+    function earned(index: number) {
+      const f = singing(index, "auto");
+      f.setAuto({ hymns: true, songs: false, word: false });
+      return f;
+    }
+
+    it("suggests the next slide as the last line starts, and moves it Live as the line ends", () => {
+      const f = earned(0);
+      sing(f, "amazing grace how sweet the sound", 1000, true);
+      expect(sing(f, "that saved a", 3000)).toMatchObject({ kind: "suggest", index: 1 });
+      expect(sing(f, "that saved a wretch like", 4000)).toMatchObject({ kind: "step" });
+      // Once only.
+      expect(sing(f, "that saved a wretch like me", 4300)).toBeNull();
+    });
+
+    it("moves on at once when the next slide is already being sung", () => {
+      const f = earned(0);
+      expect(sing(f, "i once was lost but now", 2000)).toMatchObject({ kind: "step" });
+    });
+
+    it("never moves Live for a jump, only suggests it", () => {
+      const f = earned(2);
+      expect(sing(f, "amazing grace how sweet the sound", 1000, true)).toMatchObject({ kind: "suggest" });
+    });
+
+    it("never moves while the operator is acting, but still suggests", () => {
+      const f = earned(0);
+      f.setHold(10_000);
+      sing(f, "amazing grace how sweet the sound", 1000, true);
+      expect(sing(f, "that saved a", 3000)).toMatchObject({ kind: "suggest" });
+      expect(sing(f, "that saved a wretch like", 4000)).toBeNull();
+    });
+
+    it("moves only while songs are in Auto", () => {
+      const f = singing(0, "suggest");
+      f.setAuto({ hymns: true, songs: true, word: true });
+      sing(f, "amazing grace how sweet the sound", 1000, true);
+      sing(f, "that saved a", 3000);
+      expect(sing(f, "that saved a wretch like", 4000)).toBeNull();
+    });
   });
 
   it("stays idle when songs are off", () => {

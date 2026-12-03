@@ -566,10 +566,19 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
         phase: !on ? "off" : mockAutopilot.remote ? "waiting" : "notInstalled",
         message: on && !mockAutopilot.remote ? "Autopilot needs the desktop app" : null,
       };
+      mockAutoKinds();
       return mockAutopilot;
     }
     case "autopilot_show":
       return null;
+    case "autopilot_allow":
+      mockAutopilot = { ...mockAutopilot, track: { ...mockAutopilot.track, [a.kind]: { ...mockAutopilot.track[a.kind], allowed: !!a.allowed } } };
+      mockAutoKinds();
+      return mockAutopilot;
+    case "autopilot_track_reset":
+      mockAutopilot = { ...mockAutopilot, track: { ...mockAutopilot.track, [a.kind]: { ...mockAutopilot.track[a.kind], earned: false, outcomes: 0, right: 0 } } };
+      mockAutoKinds();
+      return mockAutopilot;
     case "speech_model_install":
     case "package_export":
     case "package_inspect":
@@ -581,7 +590,30 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
 }
 
 /** Autopilot in a browser preview: never installed, but the switches and network screens work. */
-let mockAutopilot: any = { phase: "off", types: { word: "off", songs: "off" }, paused: false, message: null, peer: null, listening: null, downloadUrl: "", remote: false, network: null };
+let mockAutopilot: any = {
+  phase: "off",
+  types: { word: "off", songs: "off" },
+  paused: false,
+  message: null,
+  peer: null,
+  listening: null,
+  downloadUrl: "",
+  remote: false,
+  network: null,
+  // A computer where hymns have earned Auto and songs are on their way (Phase 4).
+  track: {
+    hymns: { earned: true, allowed: false, outcomes: 42, right: 40, need: 30 },
+    songs: { earned: false, allowed: false, outcomes: 12, right: 11, need: 30 },
+    word: { earned: false, allowed: false, outcomes: 0, right: 0, need: 30 },
+  },
+  auto: { hymns: false, songs: false, word: false },
+};
+
+function mockAutoKinds() {
+  const t = mockAutopilot.track;
+  const may = (k: "hymns" | "songs" | "word", mode: string) => mode === "auto" && (t[k].earned || t[k].allowed);
+  mockAutopilot = { ...mockAutopilot, auto: { hymns: may("hymns", mockAutopilot.types.songs), songs: may("songs", mockAutopilot.types.songs), word: may("word", mockAutopilot.types.word) } };
+}
 
 /** Browser-preview stand-in for the Rust DOCX reader (text, headings, lists, blank paragraphs). */
 async function mockDocx(bytes: Uint8Array, keepEmpty: boolean) {

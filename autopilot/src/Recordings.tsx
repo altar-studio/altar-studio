@@ -152,6 +152,8 @@ function MeasurePanel({ id, summary, models, onBack }: { id: string; summary: Re
   const [source, setSource] = React.useState("live");
   const [word, setWord] = React.useState<ModeChoice>("recorded");
   const [songs, setSongs] = React.useState<ModeChoice>("recorded");
+  /** Treat every kind as having earned moving Live (Phase 4): what Auto would have done. */
+  const [earned, setEarned] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [transcribeWith, setTranscribeWith] = React.useState(models.find((m) => m.installed)?.id ?? "");
   const [progress, setProgress] = React.useState<number | null>(null);
@@ -173,9 +175,9 @@ function MeasurePanel({ id, summary, models, onBack }: { id: string; summary: Re
     if (!events.length) return null;
     const heard = source === "live" ? undefined : transcriptions[source]?.heard;
     const types = { ...(word !== "recorded" && { word }), ...(songs !== "recorded" && { songs }) };
-    const opts = { heard, types };
+    const opts = { heard, types, auto: earned ? { hymns: true, songs: true, word: true } : undefined };
     return score(events, replay(events, opts), heard ?? heardLive(events), opts);
-  }, [events, transcriptions, source, word, songs]);
+  }, [events, transcriptions, source, word, songs, earned]);
 
   const transcribe = () => {
     setError(null);
@@ -233,6 +235,13 @@ function MeasurePanel({ id, summary, models, onBack }: { id: string; summary: Re
           {modeSelect(songs, setSongs)}
         </label>
       </div>
+
+      <label className="flex items-center gap-2 text-[11.5px]">
+        <input type="checkbox" className="accent-brand" checked={earned} onChange={(e) => setEarned(e.target.checked)} />
+        <span>
+          As if hymns, songs and The Word had earned Auto <span className="text-muted-foreground">(with a type in Auto: what moving Live itself would have done)</span>
+        </span>
+      </label>
 
       <div className="flex items-center gap-2 text-[11.5px]">
         <span className="text-muted-foreground">Transcribe the audio again with</span>

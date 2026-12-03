@@ -7,7 +7,7 @@ import { AlertTriangle, Download, Loader2, Pause, Play, Power, Radio, RotateCcw,
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/misc";
 import { Popover, PopoverContent, PopoverTrigger, Tip } from "@/components/ui/overlay";
-import { errorMessage, inTauri, type AutopilotStatus } from "@/lib/api";
+import { errorMessage, inTauri, type AutopilotKind, type AutopilotKindTrack, type AutopilotStatus } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { autopilotActive, useAutopilot, type AutopilotType, type OnMode } from "@/state/autopilot";
 import { usePresent } from "@/state/present";
@@ -130,7 +130,7 @@ function AutopilotPanel({ status }: { status: AutopilotStatus }) {
         {TYPES.map(({ type, name }) => {
           const mode = status.types[type];
           return (
-            <div key={type} className="flex items-center gap-2.5">
+            <div key={type} className="flex flex-wrap items-center gap-2.5">
               <Switch checked={mode !== "off"} onCheckedChange={(v) => act("switch Autopilot", useAutopilot.getState().setOn(type, v))} aria-label={`Autopilot for ${name}`} />
               <span className={cn("flex-1", mode === "off" && "text-muted-foreground")}>{name}</span>
               <Segmented<OnMode>
@@ -141,12 +141,14 @@ function AutopilotPanel({ status }: { status: AutopilotStatus }) {
                   { value: "auto", label: "Auto" },
                 ]}
               />
+              {mode === "auto" && status.track && <EarnedLine kinds={type === "songs" ? ["hymns", "songs"] : ["word"]} status={status} />}
             </div>
           );
         })}
         <p className="text-[11px] leading-snug text-muted-foreground">
-          Autopilot puts the next slide of The Word or a song in Preview for you to take (GO LIVE, or PageDown for the next slide). Scriptures inside The Word go Live by themselves in Auto
-          (planned ones; others go to Preview), within the safety rules: never during Black, Logo or Clear Text, never past the last slide, and it holds back whenever you act.
+          Suggest puts the next slide in Preview for you to take (GO LIVE, or PageDown). Auto moves it Live itself for each kind that has earned it on this computer (its suggestions were
+          right often enough), and suggests for the rest; scriptures inside The Word go Live in Auto as before. Always within the safety rules: one slide at a time, never during Black,
+          Logo or Clear Text, never past the last slide, and it holds back whenever you act.
         </p>
       </div>
 
@@ -181,6 +183,35 @@ function AutopilotPanel({ status }: { status: AutopilotStatus }) {
           </Button>
         </div>
       )}
+    </div>
+  );
+}
+
+export const KIND_NAME: Record<AutopilotKind, string> = { hymns: "Hymns", songs: "Songs", word: "The Word's slides" };
+
+/** Where a kind stands: moving Live, or how far it is from earning it. */
+export function earnedText(t: AutopilotKindTrack): string {
+  if (t.allowed) return "moves Live (allowed in Settings)";
+  if (t.earned) return `moves Live (${t.right} of the last ${t.outcomes} right)`;
+  if (t.outcomes === 0) return `suggesting until ${t.need} suggestions are decided`;
+  if (t.outcomes < t.need) return `suggesting: ${t.right} of ${t.outcomes} right so far, ${t.need - t.outcomes} more to go`;
+  return `suggesting: ${Math.round((t.right / Math.max(1, t.outcomes)) * 100)}% right, needs 90%`;
+}
+
+/** In Auto, which kinds of a type move Live and which still suggest. */
+function EarnedLine({ kinds, status }: { kinds: AutopilotKind[]; status: AutopilotStatus }) {
+  return (
+    <div className="-mt-1.5 flex w-full basis-full flex-col pl-11 text-[11px] leading-snug">
+      {kinds.map((k) => {
+        const t = status.track?.[k];
+        if (!t) return null;
+        const moves = t.allowed || t.earned;
+        return (
+          <span key={k} className={moves ? "text-success" : "text-muted-foreground"}>
+            {KIND_NAME[k]}: {earnedText(t)}
+          </span>
+        );
+      })}
     </div>
   );
 }

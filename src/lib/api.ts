@@ -200,6 +200,10 @@ export const api = {
   autopilotRequestDone: (requestId: string, previewed: boolean, refusal?: string) =>
     invoke<void>("autopilot_request_done", { requestId, previewed, refusal: refusal ?? null }),
   autopilotPlanned: (itemId: string, scriptures: PlannedScripture[]) => invoke<void>("autopilot_planned", { itemId, scriptures }),
+  /** Let a kind move Live in Auto without a track record (or take that back). */
+  autopilotAllow: (kind: AutopilotKind, allowed: boolean) => invoke<AutopilotStatus>("autopilot_allow", { kind, allowed }),
+  /** Start a kind's track record again. */
+  autopilotTrackReset: (kind: AutopilotKind) => invoke<AutopilotStatus>("autopilot_track_reset", { kind }),
 };
 
 /** A passage: book (pack id, "JHN"), chapter and inclusive verse ranges. */
@@ -258,6 +262,22 @@ export interface AutopilotStatus {
   /** Autopilot runs on another computer on the network. */
   remote: boolean;
   network?: AutopilotNetwork | null;
+  /** Each kind's track record: whether it has earned moving Live in Auto (Phase 4). */
+  track?: Record<AutopilotKind, AutopilotKindTrack> | null;
+  /** The kinds Autopilot may move Live itself now (Auto mode and earned). */
+  auto?: Record<AutopilotKind, boolean> | null;
+}
+
+export type AutopilotKind = "hymns" | "songs" | "word";
+
+export interface AutopilotKindTrack {
+  earned: boolean;
+  /** The operator lets it move Live without a record. */
+  allowed: boolean;
+  /** Recent outcomes, how many were right, and how many are needed to earn Auto. */
+  outcomes: number;
+  right: number;
+  need: number;
 }
 
 /** Network mode: how Autopilot on another computer finds and trusts this one. */

@@ -37,6 +37,8 @@ pub struct View {
     pub studio_version: Option<String>,
     pub types: wire::Types,
     pub paused: bool,
+    /// The kinds Altar Studio lets Autopilot move Live itself now (Phase 4).
+    pub auto: wire::AutoKinds,
     pub live: Option<wire::LiveInfo>,
     pub item: Option<wire::ItemText>,
     /// Altar Studio said the operator is acting; Autopilot holds back until then (ms since epoch).
@@ -238,6 +240,9 @@ pub fn run() {
             let settings_path = app.path().app_local_data_dir()?.join("settings.json");
             let settings = Settings::load(&settings_path);
             // The model: Autopilot's own choice, automatic (for this computer) unless one was chosen.
+            // Development only: ALTAR_AUTOPILOT_DEV_MODEL picks the model for this run (not saved).
+            #[cfg(debug_assertions)]
+            let settings = Settings { model: std::env::var("ALTAR_AUTOPILOT_DEV_MODEL").ok().or(settings.model), ..settings };
             let choice = listen::effective_model(&models_dir, settings.model.as_deref());
             let view = View {
                 link: if launched { "connecting" } else { "standalone" },

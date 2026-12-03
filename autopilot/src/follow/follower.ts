@@ -19,11 +19,17 @@
  * names lines of the live song it hears sung (heardLine); those go straight to that line, beside
  * the transcript, since the two miss different lines.
  *
+ * Phase 4, Auto: where Altar Studio says a kind has earned moving Live (hymns, songs, The Word's
+ * slides; `setAuto`), the next slide is moved Live instead of only suggested, one slide at a time:
+ * The Word's next point as soon as it is heard; a song's next slide as the last line of the current
+ * one ends (it is suggested in Preview as that line starts, so the operator sees it coming), or as
+ * soon as the next slide's first line is heard. Jumps to other sections stay suggestions.
+ *
  * It is pure: transcripts, Live changes and the time go in, the commands to send come out. Altar
  * Studio decides whether each is carried out. */
 import { BOOK_BY_ID } from "@/lib/bible";
 import { findSpokenReferences, type SpokenContext, type SpokenReference } from "@/lib/spokenRefs";
-import type { ItemText, LiveInfo, SlideText, Types } from "../api";
+import type { AutoKinds, ItemText, LiveInfo, SlideText, Types } from "../api";
 import { align, isStop, overlap, slideWords, words } from "./text";
 
 export interface Passage {
@@ -67,6 +73,10 @@ export interface FollowerSettings {
   /** A jump to another section of a song: uncommon words, and the share of the line heard. */
   jumpStrong: number;
   jumpCover: number;
+  /** Auto (Phase 4): a song's last line counts as sung when this share of it was heard, up to its
+   *  last word or this many words before it (the transcript trails the singer). */
+  autoCover: number;
+  autoEarlyWords: number;
 }
 
 export const DEFAULT_SETTINGS: FollowerSettings = {
@@ -82,6 +92,8 @@ export const DEFAULT_SETTINGS: FollowerSettings = {
   lineWords: 3,
   jumpStrong: 2,
   jumpCover: 0.6,
+  autoCover: 0.6,
+  autoEarlyWords: 1,
 };
 
 export interface FollowerView {
@@ -189,8 +201,11 @@ export class Follower {
   private holdUntil = 0;
   private reading: Reading | null = null;
   private song: Song | null = null;
-  /** Slides already suggested in the live item, so each is suggested once. */
+  /** Slides already suggested, or stepped to, in the live item, so each is done once. */
   private suggestedKeys = new Set<string>();
+  private steppedKeys = new Set<string>();
+  /** The kinds Altar Studio lets Autopilot move Live itself (Phase 4). */
+  private auto: AutoKinds = { hymns: false, songs: false, word: false };
   private refContext: SpokenContext | null = null;
   private contextFor = new Map<number, SpokenContext | null>();
   private partialRefs = new Map<number, string>();
@@ -216,6 +231,11 @@ export class Follower {
   setTypes(types: Types, paused: boolean) {
     this.types = types;
     this.paused = paused;
+  }
+
+  /** The kinds that have earned moving Live (Altar Studio's track record). */
+  setAuto(auto: AutoKinds) {
+    this.auto = auto;
   }
 
   /** The operator acted: Altar Studio refuses commands until then anyway. */
@@ -247,6 +267,7 @@ export class Follower {
     const changedItem = info.itemId !== prev?.itemId;
     if (changedItem) {
       this.suggestedKeys.clear();
+      this.steppedKeys.clear();
       this.song = null;
       if (isSong(info.kind)) {
         this.stale = this.heard;
@@ -358,18 +379,37 @@ export class Follower {
     const heading = lines[0] ?? "";
     const joined = toks.join(" ");
     const number = /^\s*(?:point\s+)?(\d+)\s*[.):-]/i.exec(heading)?.[1];
-    if (number && pointCue(joined, Number(number))) return this.suggestSlide(live, next, `Heard point ${number}: “${heading}”`, now);
+    if (number && pointCue(joined, Number(number))) return this.nextSlide(live, next, `Heard point ${number}: “${heading}”`, now);
     // The heading's own words, in order (all of its uncommon ones, at least two), without its number.
     const hw = words(heading.replace(/^\s*(?:point\s+)?\d+\s*[.):-]\s*/i, ""));
     const strongHeading = hw.filter((w) => !isStop(w)).length;
     if (strongHeading >= 2) {
       const a = align(toks.slice(-14), hw);
-      if (a.strong >= Math.min(strongHeading, 3)) return this.suggestSlide(live, next, `Heard the next heading: “${heading}”`, now);
+      if (a.strong >= Math.min(strongHeading, 3)) return this.nextSlide(live, next, `Heard the next heading: “${heading}”`, now);
     }
     // Or a run of the slide's text.
     const body = words(lines.slice(1).join(" "));
-    if (body.length >= 6 && align(toks.slice(-20), body).strong >= this.settings.bodyStrong) return this.suggestSlide(live, next, `Heard the next slide's text: “${heading}”`, now);
+    if (body.length >= 6 && align(toks.slice(-20), body).strong >= this.settings.bodyStrong) return this.nextSlide(live, next, `Heard the next slide's text: “${heading}”`, now);
     return null;
+  }
+
+  /** May Autopilot move this live item's slides itself? (Auto mode, and the kind has earned it.) */
+  private moves(live: LiveInfo): boolean {
+    const kind = live.kind;
+    if (kind === "hymn") return this.types.songs === "auto" && this.auto.hymns;
+    if (kind === "song") return this.types.songs === "auto" && this.auto.songs;
+    if (kind === "sermon") return this.types.word === "auto" && this.auto.word;
+    return false;
+  }
+
+  /** The next slide Live, where Autopilot may move it; otherwise suggested in Preview. */
+  private nextSlide(live: LiveInfo, index: number, why: string, now: number): Action | null {
+    if (!this.moves(live) || index !== live.index + 1) return this.suggestSlide(live, index, why, now);
+    const key = `${live.itemId}:${index}`;
+    if (this.steppedKeys.has(key)) return null;
+    const action = this.act({ kind: "step", why }, now);
+    if (action) this.steppedKeys.add(key);
+    return action;
   }
 
   private suggestSlide(live: LiveInfo, index: number, why: string, now: number): Action | null {
@@ -399,7 +439,7 @@ export class Follower {
     const others = song.bySlide.map((_, si) => si).filter((si) => si !== cur && si !== cur + 1);
     for (const si of [...others.filter((si) => si > cur), ...others.filter((si) => si < cur)]) if (song.bySlide[si].length) cands.push({ li: song.bySlide[si][0], jump: true });
 
-    let best: { li: number; score: number } | null = null;
+    let best: { li: number; score: number; done: boolean } | null = null;
     for (const c of cands) {
       const line = song.lines[c.li];
       if (!line.words.length) continue;
@@ -409,10 +449,12 @@ export class Follower {
       // A jump needs stronger evidence than carrying on.
       if (c.jump && (a.strong < this.settings.jumpStrong || cover < this.settings.jumpCover)) continue;
       const score = a.strong * 2 + a.count + cover - (c.jump ? 2 : 0);
-      if (!best || score > best.score) best = { li: c.li, score };
+      // Sung to its end (or nearly: the transcript trails the singer).
+      const done = cover >= this.settings.autoCover && a.at.length > 0 && a.at[a.at.length - 1] >= line.words.length - 1 - this.settings.autoEarlyWords;
+      if (!best || score > best.score) best = { li: c.li, score, done };
     }
     if (!best) return null;
-    return this.singingAt(live, song, best.li, "", now);
+    return this.singingAt(live, song, best.li, "", now, best.done);
   }
 
   /** A line of the live song that the speech engine's lyric spotter heard sung. It names the exact
@@ -437,17 +479,22 @@ export class Follower {
 
   /** The singer is at line `li`: report it, and suggest the next slide on this slide's last line,
    *  or the slide being sung when it is not the live one. */
-  private singingAt(live: LiveInfo, song: Song, li: number, source: string, now: number): Action | null {
+  private singingAt(live: LiveInfo, song: Song, li: number, source: string, now: number, done = false): Action | null {
     const cur = live.index;
     const line = song.lines[li];
     song.at = { slide: line.slide, line: line.line };
     const label = (si: number) => this.items.get(song.itemId)?.slides[si]?.label ?? `slide ${si + 1}`;
     if (line.slide === cur) {
       const last = song.bySlide[cur].length - 1;
-      if (line.line === last && cur + 1 < song.bySlide.length) return this.suggestSlide(live, cur + 1, `Last line of ${label(cur)}: ${label(cur + 1)} next${source}`, now);
-      return null;
+      if (line.line !== last || cur + 1 >= song.bySlide.length) return null;
+      // The last line: the next slide in Preview as it starts; Live as it ends, where Autopilot may.
+      if (done && this.moves(live)) return this.nextSlide(live, cur + 1, `End of ${label(cur)}: ${label(cur + 1)}${source}`, now);
+      return this.suggestSlide(live, cur + 1, `Last line of ${label(cur)}: ${label(cur + 1)} next${source}`, now);
     }
-    return this.suggestSlide(live, line.slide, `${line.slide === cur + 1 ? `${label(line.slide)} is being sung` : `Jumped to ${label(line.slide)}`}${source}`, now);
+    // The next slide is being sung already: Live at once where Autopilot may (one slide on).
+    if (line.slide === cur + 1) return this.nextSlide(live, cur + 1, `${label(line.slide)} is being sung${source}`, now);
+    // A jump to another section is always a suggestion.
+    return this.suggestSlide(live, line.slide, `Jumped to ${label(line.slide)}${source}`, now);
   }
 
   private startSong(info: LiveInfo) {
@@ -581,9 +628,10 @@ export class Follower {
   /* ---------------- Bookkeeping ---------------- */
 
   private act(action: Action, now: number): Action | null {
-    // A suggestion only fills Preview, so it does not wait for the operator to finish acting.
+    // A suggestion only fills Preview, so it does not wait for the operator to finish acting, and
+    // a move may follow it at once (a song's next slide, suggested as its last line starts).
     if (this.paused || now < this.busyUntil || (action.kind !== "suggest" && now < this.holdUntil)) return null;
-    this.busyUntil = now + this.settings.busyMs;
+    if (action.kind !== "suggest") this.busyUntil = now + this.settings.busyMs;
     this.last = { text: action.why, at: now };
     return action;
   }

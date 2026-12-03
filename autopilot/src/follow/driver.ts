@@ -53,6 +53,7 @@ export function startFollowing() {
   let lastResult = "";
   const apply = (v: View) => {
     f.setTypes(v.types, v.paused);
+    f.setAuto(v.auto ?? { hymns: false, songs: false, word: false });
     f.setHold(v.holdUntil ?? 0);
     if (v.item) f.setItem(v.item);
     if (v.planned) f.setPlanned(v.planned.itemId, v.planned.scriptures);

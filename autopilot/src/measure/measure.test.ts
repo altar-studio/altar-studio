@@ -157,4 +157,23 @@ describe("measuring a replay", () => {
     // Needing whole lines heard, the partial last lines no longer count.
     expect(replay(events, { settings: { lineWords: 6 } }).length).toBeLessThan(replay(events).length);
   });
+
+  it("shows what Auto would have done once a kind had earned it", () => {
+    const events = new Recording({ word: "off", songs: "auto" })
+      .item(0, hymn)
+      .live(0, hymn, 0)
+      .heard(1000, "amazing grace how sweet the sound")
+      .heard(3000, "that saved a", false)
+      .heard(4000, "that saved a wretch like", false)
+      .live(5000, hymn, 1) // the operator moved it, a second after Autopilot would have
+      .end(10000);
+    expect(replay(events).map((d) => d.action.kind)).toEqual(["suggest"]);
+    const decided = replay(events, { auto: { hymns: true } });
+    expect(decided.map((d) => [d.t, d.action.kind])).toEqual([
+      [3000, "suggest"],
+      [4000, "step"],
+    ]);
+    // The suggestion and the step aim at the same slide: one decision, timed at the move.
+    expect(score(events, decided, [], { auto: { hymns: true } }).areas.songs).toMatchObject({ decisions: 1, correct: 1, medianLeadMs: 1000 });
+  });
 });
