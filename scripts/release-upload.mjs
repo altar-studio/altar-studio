@@ -11,6 +11,9 @@
  *   Manual run:      npm run release:upload -- v0.2.11 [--dry-run] [--skip-build]
  *   Skip once:       SKIP_RELEASE_UPLOAD=1 git push origin v0.2.11   (or --no-verify)
  *   Reuse a build:   RELEASE_SKIP_BUILD=1 git push origin v0.2.11
+ *   Linux packages:  npm run release:upload -- v0.2.11 --linux
+ *                    (uploads the ones `npm run release:linux` built into releases/<tag>/build/Linux/,
+ *                    as the Linux platform: in the bucket, release.txt and latest.json)
  *
  * R2 settings come from .env: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID,
  * R2_SECRET_ACCESS_KEY, R2_BUCKET, R2_PUBLIC_URL. Without them the hook warns
@@ -78,7 +81,8 @@ const argv = process.argv.slice(2);
 const manualTags = argv.filter((a) => !a.startsWith('--'));
 const fromHook = manualTags.length === 0;
 const dryRun = argv.includes('--dry-run');
-const skipBuild = argv.includes('--skip-build') || process.env.RELEASE_SKIP_BUILD === '1';
+const linux = argv.includes('--linux');
+const skipBuild = linux || argv.includes('--skip-build') || process.env.RELEASE_SKIP_BUILD === '1';
 
 class ReleaseError extends Error {}
 
@@ -294,9 +298,14 @@ function versionPattern(version) {
  * the same folders and are told apart by name.
  */
 function findInstallers(targetDir, version, autopilot = false) {
+  return findIn(bundleDirs(targetDir), version, autopilot);
+}
+
+/** One app's installers for a version in these folders (see findInstallers). */
+function findIn(dirs, version, autopilot = false) {
   const versionRe = versionPattern(version);
   const files = [];
-  for (const dir of bundleDirs(targetDir)) {
+  for (const dir of dirs) {
     if (!fs.existsSync(dir)) continue;
     for (const name of fs.readdirSync(dir)) {
       const ext = path.extname(name);
@@ -407,32 +416,42 @@ async function release({ tag, sha }, r2) {
   const autopilotVersion = autopilotConf?.version ?? null;
   if (autopilotVersion) log(`${AUTOPILOT.name} ${autopilotVersion} ships with ${tag}.`);
 
-  if (skipBuild) {
+  // Same layout on R2 and locally: releases/<tag>/build/<platform>/<installer>
+  // and releases/<tag>/release.txt.
+  const prefix = `releases/${tag}/`;
+  const platformName = linux ? 'Linux' : (PLATFORM_DIRS[process.platform] ?? process.platform);
+  const buildDir = `build/${platformName}/`;
+  const localRelease = path.join(ROOT, prefix);
+  // --linux: the packages release-linux.sh built (in Docker) are already in the release folder.
+  const find = (v, autopilot) => (linux ? findIn([path.join(localRelease, buildDir)], v, autopilot) : findInstallers(targetDir, v, autopilot));
+
+  if (linux) {
+    log(`Uploading the Linux packages in ${path.relative(ROOT, path.join(localRelease, buildDir))}.`);
+  } else if (skipBuild) {
     log(`Skipping the build; using installers already in ${targetDir}.`);
   } else {
     log(`Building ${tag} (${commit.slice(0, 7)}) for ${process.platform}. The push waits until the upload finishes.`);
     build(tag, commit, targetDir, version, autopilotVersion);
   }
 
-  const studioFiles = findInstallers(targetDir, version);
-  if (!studioFiles.length) throw new ReleaseError(`No ${version} installers found in ${bundleDirs(targetDir).join(', ')}.`);
-  const autopilotFiles = autopilotVersion ? findInstallers(targetDir, autopilotVersion, true) : [];
+  const studioFiles = find(version, false);
+  if (!studioFiles.length) {
+    throw new ReleaseError(`No ${version} installers found in ${linux ? path.join(localRelease, buildDir) : bundleDirs(targetDir).join(', ')}.`);
+  }
+  const autopilotFiles = autopilotVersion ? find(autopilotVersion, true) : [];
   if (autopilotVersion && !autopilotFiles.length) {
     throw new ReleaseError(`No ${AUTOPILOT.name} ${autopilotVersion} installers found. Build it, or release without it: RELEASE_SKIP_AUTOPILOT=1.`);
   }
   const files = [...studioFiles, ...autopilotFiles];
 
-  // Same layout on R2 and locally: releases/<tag>/build/<platform>/<installer>
-  // and releases/<tag>/release.txt.
-  const prefix = `releases/${tag}/`;
-  const platformName = PLATFORM_DIRS[process.platform] ?? process.platform;
-  const buildDir = `build/${platformName}/`;
   const publicBase = r2.R2_PUBLIC_URL.replace(/\/+$/, '');
   const urlFor = (name) => `${publicBase}/${prefix}${name.split('/').map(encodeURIComponent).join('/')}`;
-  const localRelease = path.join(ROOT, prefix);
 
   fs.mkdirSync(path.join(localRelease, buildDir), { recursive: true });
-  for (const f of files) fs.copyFileSync(f.path, path.join(localRelease, buildDir, f.name));
+  for (const f of files) {
+    const dest = path.join(localRelease, buildDir, f.name);
+    if (path.resolve(f.path) !== path.resolve(dest)) fs.copyFileSync(f.path, dest);
+  }
 
   let client;
   let names = files.map((f) => buildDir + f.name);
