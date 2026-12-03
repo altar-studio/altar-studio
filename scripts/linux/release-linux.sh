@@ -31,11 +31,17 @@ for arg in "$@"; do
 done
 
 log() { echo "[linux] $*"; }
-version_at() { git -C "$ROOT" show "$1:$2" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).version)}catch{}})'; }
+# The "version" in a JSON file at a commit, or nothing when the commit doesn't have the file
+# (tags from before Autopilot). Checked first: under pipefail a failing `git show` would end the script.
+version_at() {
+  git -C "$ROOT" cat-file -e "$1:$2" 2>/dev/null || return 0
+  git -C "$ROOT" show "$1:$2" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).version)}catch{}})'
+}
 
 docker info >/dev/null 2>&1 || { echo "Docker is not running. Start Docker Desktop and try again." >&2; exit 1; }
 commit=$(git -C "$ROOT" rev-parse --verify "$REF^{commit}")
 version=$(version_at "$commit" src-tauri/tauri.conf.json)
+[ -n "$version" ] || { echo "No version in src-tauri/tauri.conf.json at ${commit:0:7}." >&2; exit 1; }
 autopilot=""
 [ "${SKIP_AUTOPILOT:-0}" = "1" ] || autopilot=$(version_at "$commit" autopilot/src-tauri/tauri.conf.json)
 release="$ROOT/releases/v$version"
