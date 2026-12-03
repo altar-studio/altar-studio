@@ -80,7 +80,7 @@ pub fn maybe_daily_backup(ws: &Workspace) {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn backup_create(state: State<AppState>) -> AppResult<String> {
     let ws = state.workspace()?;
     let name = format!("manual-{}.db", chrono::Local::now().format("%Y%m%d-%H%M%S"));
@@ -88,7 +88,7 @@ pub fn backup_create(state: State<AppState>) -> AppResult<String> {
     Ok(name)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn backup_list(state: State<AppState>) -> AppResult<Vec<BackupInfo>> {
     let ws = state.workspace()?;
     let mut out = Vec::new();
@@ -114,7 +114,7 @@ pub fn backup_list(state: State<AppState>) -> AppResult<Vec<BackupInfo>> {
 }
 
 /// Validate a backup, keep a pre-restore copy, then swap the database in.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn backup_restore(state: State<AppState>, name: String) -> AppResult<()> {
     if name.contains('/') || name.contains('\\') || name.contains("..") {
         return Err(AppError::invalid("Invalid backup name"));

@@ -141,7 +141,7 @@ pub async fn bible_install_json(state: State<'_, AppState>, json: String) -> App
         .map_err(|e| AppError::invalid(e.to_string()))?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn bible_list(state: State<AppState>) -> AppResult<Vec<BiblePack>> {
     let ws = state.workspace()?;
     ws.with(|c| {
@@ -164,7 +164,7 @@ pub fn bible_list(state: State<AppState>) -> AppResult<Vec<BiblePack>> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn bible_remove(state: State<AppState>, id: String) -> AppResult<()> {
     let ws = state.workspace()?;
     ws.with(|c| {
@@ -178,7 +178,7 @@ pub fn bible_remove(state: State<AppState>, id: String) -> AppResult<()> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn bible_passage(
     state: State<AppState>,
     translation: String,
@@ -210,7 +210,7 @@ pub fn bible_passage(
     Ok(rows)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn bible_search(state: State<AppState>, translation: String, query: String, limit: Option<i64>) -> AppResult<Vec<VerseRow>> {
     let Some(q) = fts_query(&query) else { return Ok(vec![]) };
     let ws = state.workspace()?;

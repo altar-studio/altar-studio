@@ -11,7 +11,7 @@ import { api } from "@/lib/api";
 import { findNode, KIND_LABEL } from "@/lib/items";
 import type { RenderSlide, ScheduleGroup, ScheduleItem, SplitLayout } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { SlideView } from "@/render/SlideRenderer";
+import { LazySlideView } from "@/render/SlideRenderer";
 import { usePresent, type StagedEntry } from "@/state/present";
 import { useService } from "@/state/service";
 import { slideshowOf, useSlideshow } from "@/state/slideshow";
@@ -25,7 +25,11 @@ export function MainView() {
   const quickLive = !useUI((s) => s.liveDetailsOpen);
   const selection = usePresent((s) => s.selection);
   const previousStaged = usePresent((s) => s.previousStaged);
-  const live = usePresent((s) => s.live);
+  // Plain values, so live updates that do not move Live or Preview leave the slides alone.
+  const liveItemId = usePresent((s) => s.live?.live?.itemId);
+  const liveIndex = usePresent((s) => s.live?.live?.index);
+  const previewItemId = usePresent((s) => s.live?.preview?.itemId);
+  const previewIndex = usePresent((s) => s.live?.preview?.index);
   const armed = usePresent((s) => s.armed);
   const [size, setSize] = React.useState(() => Number(localStorage.getItem("mainview.size") ?? 200));
   const gridRef = React.useRef<HTMLDivElement>(null);
@@ -118,7 +122,7 @@ export function MainView() {
               aria-label="Staged slides. Arrow keys move selection, Enter previews, Enter twice goes live."
             >
               {staged.entries.map((entry) => (
-                <EntryBlock key={entry.item.id} entry={entry} size={size} showHeader={staged.entries.length > 1 || staged.source === "group"} liveItemId={live?.live?.itemId} liveIndex={live?.live?.index} previewItemId={live?.preview?.itemId} previewIndex={live?.preview?.index} />
+                <EntryBlock key={entry.item.id} entry={entry} size={size} showHeader={staged.entries.length > 1 || staged.source === "group"} liveItemId={liveItemId} liveIndex={liveIndex} previewItemId={previewItemId} previewIndex={previewIndex} />
               ))}
             </div>
           </ScrollArea>
@@ -155,7 +159,9 @@ export function MainView() {
   );
 }
 
-function EntryBlock({
+/** Memoized, like Thumb: a sermon can stage a hundred slides, and Main View re-renders on every
+ *  live and gesture change. */
+const EntryBlock = React.memo(function EntryBlock({
   entry,
   size,
   showHeader,
@@ -200,23 +206,22 @@ function EntryBlock({
               selected={selection?.itemId === entry.item.id && selection.index === i}
               isLive={liveItemId === entry.item.id && liveIndex === i}
               isPreview={previewItemId === entry.item.id && previewIndex === i}
-              onSelect={() => usePresent.getState().select({ itemId: entry.item.id, index: i })}
             />
           ))}
         </div>
       )}
     </div>
   );
-}
+});
 
-function Thumb({
+/** Redraws only when its own slide or markers change; draws the slide once it nears view. */
+const Thumb = React.memo(function Thumb({
   slide,
   entryId,
   index,
   selected,
   isLive,
   isPreview,
-  onSelect,
 }: {
   slide: RenderSlide;
   /** Staged entry the slide belongs to (a group shown as one item holds slides of several items). */
@@ -225,10 +230,10 @@ function Thumb({
   selected: boolean;
   isLive: boolean;
   isPreview: boolean;
-  onSelect: () => void;
 }) {
   // With the live item slides closed, Main View works as the live slide list: one click goes Live.
   const quickLive = !useUI((s) => s.liveDetailsOpen);
+  const onSelect = () => usePresent.getState().select({ itemId: entryId, index });
   return (
     <button
       data-slide={`${entryId}:${index}`}
@@ -251,7 +256,7 @@ function Thumb({
       aria-pressed={selected}
       aria-label={`Slide ${index + 1}${slide.label ? `, ${slide.label}` : ""}${isLive ? ", live" : ""}${isPreview ? ", in preview" : ""}`}
     >
-      <SlideView slide={slide} className="aspect-video w-full" showOverflow />
+      <LazySlideView slide={slide} className="aspect-video w-full" showOverflow />
       <div className="flex h-6 items-center gap-1.5 px-1.5 text-[10.5px]">
         <span className="font-mono text-muted-foreground">{index + 1}</span>
         <span className="min-w-0 flex-1 truncate font-semibold">{slide.label}</span>
@@ -281,7 +286,7 @@ function Thumb({
       )}
     </button>
   );
-}
+});
 
 /** Staging on: click selects a slide, Enter previews, Enter twice or double-click goes Live, and the
  *  live item slides show under Live. Staging off: one click or one Enter sends a slide Live. */

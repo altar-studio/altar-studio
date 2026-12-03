@@ -32,6 +32,11 @@ pub struct Target {
     pub source_revision: i64,
     pub slides: Vec<Value>,
     pub index: usize,
+    /// Identifies this set of slides. Assigned by the coordinator whenever a target is pinned
+    /// (whatever the control window sends is replaced), so `live:state` can leave out slides a
+    /// listener already has.
+    #[serde(default)]
+    pub slides_rev: u64,
 }
 
 impl Target {
@@ -130,6 +135,12 @@ pub struct LiveState {
     pub message: Option<String>,
     #[serde(skip)]
     pub recent_commands: VecDeque<String>,
+    /// Last `slides_rev` handed out.
+    #[serde(skip)]
+    slides_rev: u64,
+    /// `slides_rev`s whose slides recent `live:state` events already carried.
+    #[serde(skip)]
+    sent_slides: VecDeque<u64>,
 }
 
 impl Default for LiveState {
@@ -153,6 +164,8 @@ impl Default for LiveState {
             countdown_end: None,
             message: None,
             recent_commands: VecDeque::new(),
+            slides_rev: 0,
+            sent_slides: VecDeque::new(),
         }
     }
 }
@@ -232,11 +245,43 @@ impl LiveState {
     fn cancel_transition(&mut self) -> bool {
         self.transition.take().is_some()
     }
+
+    /// Stamp a newly pinned target with a fresh `slides_rev`.
+    fn pin(&mut self, mut target: Target) -> Target {
+        self.slides_rev += 1;
+        target.slides_rev = self.slides_rev;
+        target
+    }
+
+    /// `live:state` payload. A target's slides go out only the first time its `slides_rev` is
+    /// broadcast; after that listeners reuse the slides they keep by `slidesRev` (and fetch the
+    /// full state with `live_state` if they missed them). A sermon's slides would otherwise be sent
+    /// again on every step, preview and output change, and pushing large events into WebView2 is
+    /// slow enough on Windows to make the whole interface stutter.
+    fn state_event(&mut self) -> Value {
+        let Ok(mut v) = serde_json::to_value(&*self) else { return Value::Null };
+        for key in ["preview", "live"] {
+            let Some(t) = v.get_mut(key).and_then(|t| t.as_object_mut()) else { continue };
+            let rev = t.get("slidesRev").and_then(|r| r.as_u64()).unwrap_or(0);
+            if rev == 0 {
+                continue;
+            }
+            if self.sent_slides.contains(&rev) {
+                t.remove("slides");
+            } else {
+                self.sent_slides.push_back(rev);
+                while self.sent_slides.len() > 8 {
+                    self.sent_slides.pop_front();
+                }
+            }
+        }
+        v
+    }
 }
 
-pub fn broadcast(app: &AppHandle, st: &LiveState) {
+pub fn broadcast(app: &AppHandle, st: &mut LiveState) {
     let _ = app.emit("live:frame", st.frame());
-    let _ = app.emit("live:state", st);
+    let _ = app.emit("live:state", st.state_event());
 }
 
 fn coordinator(app: &AppHandle) -> State<'_, Coordinator> {
@@ -273,10 +318,10 @@ pub async fn live_preview(app: AppHandle, coord: State<'_, Coordinator>, target:
         t.validate()?;
     }
     let mut st = lock(&coord)?;
-    st.preview = target;
+    st.preview = target.map(|t| st.pin(t));
     st.preview_revision += 1;
     let rev = st.preview_revision;
-    let _ = app.emit("live:state", &*st);
+    let _ = app.emit("live:state", st.state_event());
     Ok(rev)
 }
 
@@ -294,6 +339,11 @@ pub async fn live_go(
     if !st.accept_command(&command_id) {
         return Ok(st.revision);
     }
+    let target = st.pin(target);
+    // Preview follows what goes Live. Setting it here sends the slides in one event, where the
+    // control window used to send them back again with a separate live_preview.
+    st.preview = Some(target.clone());
+    st.preview_revision += 1;
     // Any newer live command cancels a pending transition.
     st.cancel_transition();
     st.take += 1;
@@ -334,7 +384,7 @@ pub async fn live_go(
                 held: false,
             });
             let rev = st.revision;
-            broadcast(&app, &st);
+            broadcast(&app, &mut st);
             let has_audience = st.audience.is_some();
             drop(st);
             log(&app, service.as_deref(), "go-live:transition", rev, "queued");
@@ -355,7 +405,7 @@ pub async fn live_go(
             st.live = Some(target);
             st.revision += 1;
             let rev = st.revision;
-            broadcast(&app, &st);
+            broadcast(&app, &mut st);
             drop(st);
             log(&app, service.as_deref(), "go-live", rev, "ok");
             Ok(rev)
@@ -395,7 +445,7 @@ fn complete_transition(app: &AppHandle, id: &str) {
     }
     st.revision += 1;
     let rev = st.revision;
-    broadcast(app, &st);
+    broadcast(app, &mut st);
     drop(st);
     log(app, None, "transition-complete", rev, "ok");
 }
@@ -426,7 +476,7 @@ pub async fn live_step(app: AppHandle, coord: State<'_, Coordinator>, command_id
     // Next and Previous retain Black/Logo overrides (FR19).
     st.revision += 1;
     let rev = st.revision;
-    broadcast(&app, &st);
+    broadcast(&app, &mut st);
     Ok(serde_json::json!({ "moved": true, "revision": rev }))
 }
 
@@ -449,7 +499,7 @@ pub async fn live_goto(app: AppHandle, coord: State<'_, Coordinator>, command_id
     st.take += 1;
     st.revision += 1;
     let rev = st.revision;
-    broadcast(&app, &st);
+    broadcast(&app, &mut st);
     Ok(rev)
 }
 
@@ -466,7 +516,7 @@ pub async fn live_mode(app: AppHandle, coord: State<'_, Coordinator>, mode: Outp
     st.mode = mode;
     st.revision += 1;
     let rev = st.revision;
-    broadcast(&app, &st);
+    broadcast(&app, &mut st);
     drop(st);
     log(&app, None, &format!("mode:{mode:?}").to_lowercase(), rev, "ok");
     Ok(rev)
@@ -478,7 +528,7 @@ pub async fn live_clear_text(app: AppHandle, coord: State<'_, Coordinator>, on: 
     st.clear_text = on;
     st.revision += 1;
     let rev = st.revision;
-    broadcast(&app, &st);
+    broadcast(&app, &mut st);
     Ok(rev)
 }
 
@@ -490,7 +540,7 @@ pub async fn live_set_logo(app: AppHandle, coord: State<'_, Coordinator>, slide:
         st.mode = OutputMode::Black;
     }
     st.revision += 1;
-    broadcast(&app, &st);
+    broadcast(&app, &mut st);
     Ok(())
 }
 
@@ -512,7 +562,7 @@ pub async fn live_transition(app: AppHandle, coord: State<'_, Coordinator>, acti
             let slide = t.slide.clone();
             let title = slide.get("title").and_then(|v| v.as_str()).unwrap_or("Breaker").to_string();
             st.transition = None;
-            st.live = Some(Target {
+            let held = Target {
                 item_id: format!("held-breaker-{}", uuid::Uuid::new_v4()),
                 service_id: None,
                 section_id: None,
@@ -521,13 +571,15 @@ pub async fn live_transition(app: AppHandle, coord: State<'_, Coordinator>, acti
                 source_revision: 0,
                 slides: vec![slide],
                 index: 0,
-            });
+                slides_rev: 0,
+            };
+            st.live = Some(st.pin(held));
         }
         _ => return Err(AppError::invalid("Unknown transition action")),
     }
     st.revision += 1;
     let rev = st.revision;
-    broadcast(&app, &st);
+    broadcast(&app, &mut st);
     Ok(rev)
 }
 
@@ -578,7 +630,7 @@ pub async fn live_overlay(app: AppHandle, coord: State<'_, Coordinator>, action:
     }
     st.revision += 1;
     let rev = st.revision;
-    broadcast(&app, &st);
+    broadcast(&app, &mut st);
     Ok(rev)
 }
 
@@ -588,7 +640,7 @@ pub async fn live_hide_overlays(app: AppHandle, coord: State<'_, Coordinator>, o
     st.hide_overlays = on;
     st.revision += 1;
     let rev = st.revision;
-    broadcast(&app, &st);
+    broadcast(&app, &mut st);
     Ok(rev)
 }
 
@@ -609,7 +661,7 @@ pub async fn live_media(app: AppHandle, coord: State<'_, Coordinator>, action: S
         _ => return Err(AppError::invalid("Unknown media action")),
     }
     st.media.nonce += 1;
-    broadcast(&app, &st);
+    broadcast(&app, &mut st);
     Ok(())
 }
 
@@ -617,7 +669,7 @@ pub async fn live_media(app: AppHandle, coord: State<'_, Coordinator>, action: S
 pub async fn live_countdown(app: AppHandle, coord: State<'_, Coordinator>, seconds: Option<i64>) -> AppResult<()> {
     let mut st = lock(&coord)?;
     st.countdown_end = seconds.map(|s| chrono::Utc::now().timestamp_millis() + s * 1000);
-    broadcast(&app, &st);
+    broadcast(&app, &mut st);
     Ok(())
 }
 
@@ -625,7 +677,7 @@ pub async fn live_countdown(app: AppHandle, coord: State<'_, Coordinator>, secon
 pub async fn live_stage_message(app: AppHandle, coord: State<'_, Coordinator>, message: Option<String>) -> AppResult<()> {
     let mut st = lock(&coord)?;
     st.message = message.filter(|m| !m.trim().is_empty());
-    broadcast(&app, &st);
+    broadcast(&app, &mut st);
     Ok(())
 }
 
@@ -639,7 +691,7 @@ pub async fn live_clear(app: AppHandle, coord: State<'_, Coordinator>) -> AppRes
     st.mode = OutputMode::Content;
     st.revision += 1;
     let rev = st.revision;
-    broadcast(&app, &st);
+    broadcast(&app, &mut st);
     Ok(rev)
 }
 
@@ -678,4 +730,74 @@ pub async fn output_ack(app: AppHandle, coord: State<'_, Coordinator>, role: Str
         start_transition_timer(&app, &id);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn target(item: &str, slides: usize) -> Target {
+        Target {
+            item_id: item.into(),
+            service_id: None,
+            section_id: None,
+            title: item.into(),
+            kind: "sermon".into(),
+            source_revision: 1,
+            slides: (0..slides).map(|i| serde_json::json!({ "id": format!("{item}:{i}") })).collect(),
+            index: 0,
+            slides_rev: 0,
+        }
+    }
+
+    fn has_slides(v: &Value, key: &str) -> bool {
+        v[key].get("slides").is_some()
+    }
+
+    #[test]
+    fn state_event_sends_each_set_of_slides_once() {
+        let mut st = LiveState::default();
+        let t = st.pin(target("word", 3));
+        st.preview = Some(t.clone());
+        st.live = Some(t);
+
+        // Preview and Live share one set of slides: it goes out once, under preview.
+        let first = st.state_event();
+        assert!(has_slides(&first, "preview"));
+        assert!(!has_slides(&first, "live"));
+        assert_eq!(first["live"]["slidesRev"], first["preview"]["slidesRev"]);
+
+        // Later events (a step, an output ack) carry no slides at all.
+        st.live.as_mut().unwrap().index = 1;
+        let second = st.state_event();
+        assert!(!has_slides(&second, "preview"));
+        assert!(!has_slides(&second, "live"));
+        assert_eq!(second["live"]["index"], 1);
+
+        // A newly pinned target is sent in full.
+        st.preview = Some(st.pin(target("scripture", 2)));
+        let third = st.state_event();
+        assert!(has_slides(&third, "preview"));
+        assert!(!has_slides(&third, "live"));
+    }
+
+    #[test]
+    fn pin_replaces_the_slides_rev_a_client_sends() {
+        let mut st = LiveState::default();
+        let mut t = target("word", 1);
+        t.slides_rev = 999;
+        let a = st.pin(t.clone());
+        let b = st.pin(t);
+        assert_ne!(a.slides_rev, 999);
+        assert_ne!(a.slides_rev, b.slides_rev);
+    }
+
+    #[test]
+    fn full_state_always_carries_slides() {
+        let mut st = LiveState::default();
+        st.live = Some(st.pin(target("word", 2)));
+        let _ = st.state_event();
+        let full = serde_json::to_value(st.clone()).unwrap();
+        assert_eq!(full["live"]["slides"].as_array().map(|a| a.len()), Some(2));
+    }
 }

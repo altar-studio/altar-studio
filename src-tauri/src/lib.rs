@@ -65,6 +65,9 @@ pub fn run() {
             splash::start(app.handle(), launched);
             Ok(())
         })
+        // Commands that read or write the database or files are `#[tauri::command(async)]`: Tauri
+        // runs a plain sync command on the main thread, which also handles every window's events,
+        // so a slow query or file would freeze the control and output windows while it ran.
         .invoke_handler(tauri::generate_handler![
             workspace::workspace_info,
             workspace::workspace_open,
