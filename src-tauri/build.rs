@@ -22,6 +22,7 @@ const COMMANDS: &[&str] = &[
     "history_list",
     "asset_import",
     "asset_import_bytes",
+    "image_subject_mask",
     "asset_list",
     "asset_get",
     "asset_update",

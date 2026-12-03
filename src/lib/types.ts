@@ -37,6 +37,8 @@ export interface AssetMeta {
   thumb?: string; // asset hash of generated thumbnail
   hasAlpha?: boolean;
   tags?: string[];
+  /** Made by "Remove background" from this image (asset hash), which is kept so it can be swapped back. */
+  bgRemovedFrom?: string;
   [k: string]: unknown;
 }
 

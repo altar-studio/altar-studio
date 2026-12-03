@@ -17,6 +17,7 @@ import { defaultMarquee } from "@/render/defaults";
 import { SlideView } from "@/render/SlideRenderer";
 import { useWorkspace } from "@/state/workspace";
 import { notifyLibraryChanged } from "../resources/SongsPanel";
+import { RemoveBackgroundButton } from "./RemoveBackground";
 import { AssetPicker, BackgroundPicker, ColorInput, EditorShell, FONT_WEIGHTS, FontChoiceFields, Section, Segmented, fontOptions, useDraft } from "./shared";
 import { ThemeSelect } from "./SongEditor";
 import { PresentationLayoutSection, REGION_PRESETS, RegionFields } from "./PresentationLayoutControls";
@@ -451,6 +452,11 @@ export function PresentationEditor({ id, subtype, onClose, initial, onSaveSnapsh
               {obj.type === "image" && (
                 <Field label="Fit">
                   <SimpleSelect size="sm" value={obj.fit ?? "fit"} onChange={(v) => setObj(obj.id, { fit: v }, false)} options={[{ value: "fit", label: "Fit" }, { value: "fill", label: "Fill (crop)" }]} />
+                </Field>
+              )}
+              {obj.type === "image" && obj.assetHash && (
+                <Field label="Background">
+                  <RemoveBackgroundButton hash={obj.assetHash} onReplace={(a) => setObj(obj.id, { assetHash: a.hash }, false)} />
                 </Field>
               )}
               {obj.type === "text" && (

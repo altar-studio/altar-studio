@@ -15,6 +15,7 @@ import { LowerThirdLayer, ScaledCanvas } from "@/render/SlideRenderer";
 import { useWorkspace } from "@/state/workspace";
 import { ImageFieldInput } from "./LogoPicker";
 import { ShapeControls } from "./LtShapeControls";
+import { RemoveBackgroundButton } from "./RemoveBackground";
 import { AssetPicker, ColorInput, EditorShell, Section, TextStyleControls, useDraft } from "./shared";
 
 export function LowerThirdEditor({ id, subtype, onClose }: { id?: string; subtype?: string; onClose: () => void }) {
@@ -255,10 +256,11 @@ export function LowerThirdEditor({ id, subtype, onClose }: { id?: string; subtyp
                 </>
               )}
               {el.type === "image" && !el.field && (
-                <Button size="xs" variant="secondary" onClick={() => setPick(true)}>
+                <Button size="xs" variant="secondary" className="self-start" onClick={() => setPick(true)}>
                   Choose image…
                 </Button>
               )}
+              {el.type === "image" && !el.field && el.assetHash && <RemoveBackgroundButton hash={el.assetHash} onReplace={(a) => setEl(el.id, { assetHash: a.hash }, false)} />}
               <Field label={`Opacity ${Math.round((el.opacity ?? 1) * 100)}%`}>
                 <Slider min={0} max={100} value={[Math.round((el.opacity ?? 1) * 100)]} onValueChange={([v]) => setEl(el.id, { opacity: v / 100 })} />
               </Field>

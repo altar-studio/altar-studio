@@ -14,6 +14,7 @@ import { cleanAdjust, defaultAdjust, trimCrop, ZOOM_MAX, ZOOM_MIN } from "@/rend
 import { AdjustedImageView, LowerThirdLayer, ScaledCanvas, useAssetSrc } from "@/render/SlideRenderer";
 import { useWorkspace } from "@/state/workspace";
 import { assetBytes } from "../services/ltPacks";
+import { RemoveBackgroundButton } from "./RemoveBackground";
 import { AssetPicker, ColorInput, Segmented } from "./shared";
 
 type ImagePatch = Pick<LowerThirdField, "value" | "adjust">;
@@ -52,8 +53,8 @@ export function ImageFieldInput({ field, data, onChange }: { field: LowerThirdFi
             setEditing(null);
             setPicking(true);
           }}
-          onSave={(adjust) => {
-            onChange({ value: editing, adjust });
+          onSave={(adjust, hash) => {
+            onChange({ value: hash, adjust });
             setEditing(null);
           }}
         />
@@ -65,7 +66,7 @@ export function ImageFieldInput({ field, data, onChange }: { field: LowerThirdFi
 type ColorMode = "original" | NonNullable<LtImageAdjust["color"]>["mode"];
 
 function LogoAdjustDialog({
-  hash,
+  hash: picked,
   field,
   data,
   onSave,
@@ -75,10 +76,12 @@ function LogoAdjustDialog({
   hash: string;
   field: LowerThirdField;
   data: LowerThirdData;
-  onSave: (adjust: LtImageAdjust) => void;
+  onSave: (adjust: LtImageAdjust, hash: string) => void;
   onClose: () => void;
   onChangeImage: () => void;
 }) {
+  // The image being adjusted: the picked one, or its copy with the background removed.
+  const [hash, setHash] = React.useState(picked);
   const src = useAssetSrc(hash);
   const asset = useWorkspace((s) => s.assets[hash]);
   const known = asset?.meta?.width && asset?.meta?.height ? { w: asset.meta.width, h: asset.meta.height } : null;
@@ -93,7 +96,7 @@ function LogoAdjustDialog({
 
   // Start from the field's adjustment when it is for this image; a new image keeps the colour and opacity.
   const [draft, setDraft] = React.useState<Partial<LtImageAdjust> | null>(() =>
-    field.adjust ? (field.value === hash ? field.adjust : { color: field.adjust.color, opacity: field.adjust.opacity }) : null,
+    field.adjust ? (field.value === picked ? field.adjust : { color: field.adjust.color, opacity: field.adjust.opacity }) : null,
   );
   const adj: LtImageAdjust | null = natural ? cleanAdjust({ ...defaultAdjust(natural), ...draft, src: natural }) : null;
   const set = (p: Partial<LtImageAdjust>) => setDraft((d) => ({ ...d, ...p }));
@@ -156,6 +159,10 @@ function LogoAdjustDialog({
 
           {adj && (
             <div className="flex flex-col gap-4 text-[12px]">
+              <Group title="Background">
+                <RemoveBackgroundButton hash={hash} onReplace={(a) => setHash(a.hash)} />
+              </Group>
+
               <Group title="Size">
                 <div className="flex items-center gap-2">
                   <Segmented<"contain" | "cover">
@@ -257,7 +264,7 @@ function LogoAdjustDialog({
             <Button size="sm" variant="secondary" onClick={onClose}>
               Cancel
             </Button>
-            <Button size="sm" disabled={!adj} onClick={() => adj && onSave(adj)}>
+            <Button size="sm" disabled={!adj} onClick={() => adj && onSave(adj, hash)}>
               Save
             </Button>
           </div>
