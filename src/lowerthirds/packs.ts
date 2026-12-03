@@ -1,9 +1,9 @@
-/* The bundled lower-third pack designs (7 packs × 3 variants). Pure data built from shapes,
+/* The bundled lower-third pack designs (13 packs × 3 variants). Pure data built from shapes,
  * gradients and text: no stock artwork. Logo slots are image fields the church fills in.
  *
  * scripts/build-lower-third-packs.ts turns these into .altarlt files for the website, so this file
  * must only use relative, type-only imports. Coordinates are on the 1920×1080 overlay canvas. */
-import type { LowerThirdData, LowerThirdElement, LowerThirdField, TextStyle } from "../lib/types";
+import type { LowerThirdData, LowerThirdElement, LowerThirdField, LtBuild, TextStyle } from "../lib/types";
 
 export interface PackDesign {
   id: string;
@@ -12,6 +12,8 @@ export interface PackDesign {
   description: string;
   /** A few representative colours, used by the website's pack listing. */
   palette: string[];
+  /** When the pack was first published (YYYY-MM-DD); the website marks it new for a while. */
+  added?: string;
   templates: { key: string; title: string; data: LowerThirdData }[];
 }
 
@@ -70,9 +72,66 @@ const f = (key: string, label: string, value: string, extra: Partial<LowerThirdF
 const LOGO = f("logo", "Logo (optional)", "", { type: "image" });
 const CLOCK = f("time", "Time", "", { binding: "clock.time" });
 
-function lt(d: Design, fields: LowerThirdField[], anim: LowerThirdData["animation"] = { in: "slide", out: "fade", durationMs: 450 }): LowerThirdData {
-  return { source: "native", anchor: "canvas", animation: anim, fields, elements: d.els };
+function lt(d: Design, fields: LowerThirdField[], anim: LowerThirdData["animation"] = { in: "slide", out: "fade", durationMs: 450 }, build?: LtBuild): LowerThirdData {
+  return { source: "native", anchor: "canvas", animation: anim, fields, elements: d.els, ...(build ? { build } : {}) };
 }
+
+/* Shape helpers for the packs below. Polygon points are in % of the element box. */
+
+const pct = (v: number, of: number) => Math.round((v / of) * 10000) / 100;
+
+/** A thin slanted strip, `t` px wide, from x1 at the top (y) to x2 at the bottom (y + h). */
+function strip(d: Design, name: string, x1: number, x2: number, y: number, h: number, t: number, o: El = {}) {
+  const left = Math.min(x1, x2);
+  const w = Math.abs(x1 - x2) + t;
+  const points: [number, number][] = [[pct(x1 - left, w), 0], [pct(x1 - left + t, w), 0], [pct(x2 - left + t, w), 100], [pct(x2 - left, w), 100]];
+  return d.rect(name, [left, y, w, h], { shape: "polygon", points, ...o });
+}
+
+/** `n` slanted strips in a row ("///" when lean > 0, "\\\\\\" when lean < 0). */
+function slashes(d: Design, x: number, y: number, h: number, n: number, t: number, gap: number, lean: number, o: El = {}) {
+  for (let i = 0; i < n; i++) {
+    const at = x + i * (t + gap);
+    strip(d, "Slash", lean > 0 ? at + lean : at, lean > 0 ? at : at - lean, y, h, t, o);
+  }
+  return d;
+}
+
+/** A row of `n` round dots. */
+function dots(d: Design, x: number, y: number, n: number, size: number, gap: number, color: string, o: El = {}) {
+  for (let i = 0; i < n; i++) d.rect("Dot", [x + i * (size + gap), y, size, size], { shape: "ellipse", fill: color, ...o });
+  return d;
+}
+
+/** Outline edges of a slanted bar (skew S, like the bars it frames), drawn as thin shapes since an
+ *  outline cannot follow a slant. Horizontal edges grow along, slanted ones draw downwards. */
+function slantFrame(d: Design, b: Box, skew: number, t: number, color: string, sides: ("top" | "bottom" | "left" | "right")[], o: El = {}) {
+  const [x, y, w, h] = b;
+  const off = Math.min(w / 2, Math.abs(Math.tan((skew * Math.PI) / 180) * h));
+  const th = Math.round(t / Math.cos((skew * Math.PI) / 180));
+  const [tl, tr, br, bl] = skew > 0 ? [x + off, x + w, x + w - off, x] : [x, x + w - off, x + w, x + off];
+  const edge: El = { fill: color, ...o };
+  if (sides.includes("top")) d.rect("Frame top", [tl, y, tr - tl, t], { ...edge, build: { move: "grow", ...o.build } });
+  if (sides.includes("bottom")) d.rect("Frame bottom", [bl, y + h - t, br - bl, t], { ...edge, build: { move: "grow", ...o.build } });
+  if (sides.includes("left")) strip(d, "Frame left", tl, bl, y, h, th, { ...edge, build: { move: "wipe-down", ...o.build } });
+  if (sides.includes("right")) strip(d, "Frame right", tr - th, br - th, y, h, th, { ...edge, build: { move: "wipe-down", ...o.build } });
+  return d;
+}
+
+/** Points for a shape with a round left end (radius h/2) and a straight right edge running from
+ *  topX at the top to bottomX at the bottom (px from the box's left). */
+function roundLeft(w: number, h: number, topX: number, bottomX: number, steps = 12): [number, number][] {
+  const r = h / 2;
+  const pts: [number, number][] = [[pct(topX, w), 0], [pct(bottomX, w), 100]];
+  for (let i = 0; i <= steps; i++) {
+    const a = Math.PI / 2 + (Math.PI * i) / steps;
+    pts.push([pct(r + r * Math.cos(a), w), pct(r + r * Math.sin(a), h)]);
+  }
+  return pts;
+}
+
+const CHEVRON_RIGHT: [number, number][] = [[0, 0], [36, 0], [100, 50], [36, 100], [0, 100], [64, 50]];
+const CHEVRON_UP: [number, number][] = [[0, 100], [0, 64], [50, 0], [100, 64], [100, 100], [50, 36]];
 
 const BEBAS = { fontFamily: "Bebas Neue", fontWeight: 400 };
 const MONT = { fontFamily: "Montserrat Variable" };
@@ -460,6 +519,340 @@ function magentaWave(): PackDesign {
   };
 }
 
+/* ---------------- 8. Frame Box ---------------- */
+
+function frameBox(): PackDesign {
+  const ink = "#1c1c1e";
+  const black = lin(180, ["#2e2e31", 0], ["#1c1c1e", 55], ["#111113", 100]);
+  const yellow = lin(180, ["#ffd863", 0], ["#f8c93f", 50], ["#eeb820", 100]);
+  const white = lin(180, ["#ffffff", 0], ["#f4f4f4", 60], ["#dddddd", 100]);
+  const head = { ...OUTFIT, fontWeight: 700, fontSize: 74, uppercase: true, align: "center" as const, letterSpacing: 0.01 };
+  const tab = { ...OUTFIT, fontWeight: 600, fontSize: 29, uppercase: true, align: "center" as const, letterSpacing: 0.08 };
+  const frame = (d: Design, b: Box, color = "#ffffff") => d.rect("Frame", b, { stroke: { color, width: 4 }, shadow: shadow(6, 2, 0.35), build: { move: "wipe-c", at: 0.15 } });
+  const logo = (d: Design, b: Box, fill: ReturnType<typeof lin>, color: string) =>
+    d
+      .rect("Logo block", b, { gradient: fill, shadow: shadow(18, 8, 0.4) })
+      .text("Badge text", [b[0] + 14, b[1], b[2] - 28, b[3]], "{{badge}}", { ...MONT, fontWeight: 800, fontSize: 50, color, align: "center", uppercase: true, lineHeight: 1 })
+      .image("Logo", [b[0] + 24, b[1] + 24, b[2] - 48, b[3] - 48], "logo");
+  const subTab = (d: Design, b: Box, fill: ReturnType<typeof lin>, color: string) =>
+    d.rect("Sub tab", b, { gradient: fill, shadow: shadow(12, 6, 0.35), build: { move: "swing", at: 1 } }).text("Sub text", b, "{{subtext}}", { ...tab, color });
+
+  const a = new Design(0, -8);
+  frame(a, [392, 794, 1010, 190]);
+  a.rect("Bar", [372, 828, 1088, 124], { gradient: yellow, shadow: shadow(16, 8, 0.3) }).text("Headline", [420, 828, 1000, 124], "{{headline}}", { ...head, color: ink });
+  logo(a, [150, 794, 226, 196], black, "#ffffff");
+  subTab(a, [720, 944, 440, 60], black, "#ffffff");
+
+  const b = new Design(0, -8);
+  frame(b, [170, 794, 1040, 190]);
+  b.rect("Bar", [150, 828, 1000, 124], { gradient: yellow, shadow: shadow(16, 8, 0.3) })
+    .text("Headline", [204, 828, 920, 124], "{{headline}}", { ...head, align: "left", color: ink })
+    .rect("Label tab", [204, 772, 300, 58], { gradient: black, shadow: shadow(12, 6, 0.35), build: { move: "drop", at: 0.75 } })
+    .text("Label", [204, 772, 300, 58], "{{label}}", { ...tab, color: "#f8c93f" });
+  subTab(b, [760, 944, 420, 60], black, "#ffffff");
+
+  const c = new Design(0, -8);
+  frame(c, [518, 794, 1010, 190], "#f8c93f");
+  c.rect("Bar", [460, 828, 1088, 124], { gradient: white, shadow: shadow(16, 8, 0.3) }).text("Headline", [500, 828, 1000, 124], "{{headline}}", { ...head, color: ink });
+  logo(c, [1544, 794, 226, 196], yellow, ink);
+  subTab(c, [810, 944, 440, 60], yellow, ink);
+
+  const build: LtBuild = { bar: "wipe", block: "flip", round: "pop", image: "pop", from: "left", spread: 380, dur: 540, ease: "out" };
+  const badge = f("badge", "Badge text (no logo)", "Grace");
+  return {
+    id: "altar.frame-box",
+    name: "Frame Box",
+    version: "1.0.0",
+    added: "2026-12-03",
+    description: "A square logo block, a thin outline frame and a bold yellow bar with a hanging sub-heading tab.",
+    palette: ["#f8c93f", "#1c1c1e", "#ffffff", "#dddddd"],
+    templates: [
+      { key: "logo", title: "Frame Box · Logo", data: lt(a, [f("headline", "Headline", "Pastor Kwame Asante"), f("subtext", "Sub heading", "Senior Pastor"), badge, LOGO], undefined, build) },
+      { key: "name", title: "Frame Box · Name", data: lt(b, [f("headline", "Name", "Esther Nkansah"), f("subtext", "Sub heading", "Worship Leader"), f("label", "Label", "Now leading")], undefined, build) },
+      { key: "logo-right", title: "Frame Box · Logo Right", data: lt(c, [f("headline", "Headline", "Sunday Service"), f("subtext", "Sub heading", "Live from the main hall"), badge, LOGO], undefined, { ...build, from: "right", bar: "wipe-r" }) },
+    ],
+  };
+}
+
+/* ---------------- 9. Orbit Badge ---------------- */
+
+function orbitBadge(): PackDesign {
+  const orb = lin(120, ["#1f3a93", 0], ["#4a2aa6", 50], ["#8e24aa", 100]);
+  const orbLight = lin(120, ["#2a4ab0", 0], ["#5a32bd", 50], ["#a12fbe", 100]);
+  const navy = "#1d1b4f";
+  const navyBar = lin(180, ["#34318a", 0], ["#221f5c", 100]);
+  const whiteBar = lin(180, ["#ffffff", 0], ["#f5f6f9", 70], ["#e1e3ea", 100]);
+  const head = { ...MONT, fontWeight: 800, fontSize: 60, color: "#4a4a56", uppercase: true };
+  const sub = { ...MONT, fontWeight: 700, fontSize: 25, color: "#ffffff", uppercase: true, letterSpacing: 0.08 };
+  const badgeFont = { ...MONT, fontWeight: 800, fontSize: 40, uppercase: true, lineHeight: 1.02 };
+  const halftone = (d: Design, b: Box, color: string, opacity: number) => d.rect("Halftone", b, { texture: { kind: "dots", color, opacity, scale: 12 }, build: { move: "fade" } });
+  const main = (d: Design) =>
+    d.rect("Main bar", [520, 838, 1200, 108], { corners: [0, 54, 54, 0], gradient: whiteBar, shadow: shadow(18, 8, 0.3) }).text("Headline", [640, 838, 1020, 108], "{{headline}}", head);
+  const badge = (d: Design) => d.badge([300, 770, 260], { gradient: orb }, { gradient: orbLight }, "#ffffff", badgeFont);
+
+  const lilac = lin(90, ["#c98ad3", 0], ["#a95fb8", 100]);
+  const a = new Design(0, -12);
+  a.rect("Back pill", [400, 950, 300, 80], { radius: 40, gradient: lilac }).rect("Top bar", [560, 802, 600, 36], { radius: 18, gradient: lilac });
+  dots(a, 1180, 808, 4, 24, 14, "#c98ad3");
+  main(a)
+    .rect("Sub bar", [560, 946, 900, 56], { corners: [0, 28, 28, 0], gradient: navyBar, shadow: shadow(10, 5, 0.3) })
+    .text("Sub text", [660, 946, 760, 56], "{{subtext}}", sub);
+  halftone(a, [588, 952, 110, 44], "#ffffff", 0.5);
+  slashes(a, 1420, 914, 44, 3, 10, 14, -22, { fill: "#c98ad3" });
+  badge(a);
+
+  const red = lin(90, ["#ff3b55", 0], ["#e2213c", 100]);
+  const b = new Design(0, -12);
+  b.rect("Back block", [236, 860, 330, 160], { radius: 70, gradient: navyBar, shadow: shadow(14, 6, 0.3) }).rect("Top bar", [560, 800, 560, 38], { radius: 19, gradient: red });
+  slashes(b, 1470, 790, 46, 3, 10, 14, 24, { fill: "#ff3b55" });
+  main(b)
+    .rect("Dash", [930, 966, 70, 12], { radius: 6, fill: "#ffffff" })
+    .rect("Dot", [1016, 964, 16, 16], { shape: "ellipse", fill: "#e2213c" })
+    .rect("Dot", [1042, 964, 16, 16], { shape: "ellipse", fill: "#e2213c" })
+    .rect("Sub tab", [1100, 946, 460, 56], { radius: 28, gradient: red, shadow: shadow(10, 5, 0.3) })
+    .text("Sub text", [1120, 946, 420, 56], "{{subtext}}", { ...sub, align: "center" });
+  halftone(b, [560, 956, 120, 50], navy, 0.45);
+  badge(b);
+
+  const teal = lin(90, ["#2bc0d4", 0], ["#1597ad", 100]);
+  const c = new Design(0, -12);
+  c.rect("Back shard", [222, 786, 460, 236], { shape: "polygon", points: [[14, 0], [64, 0], [100, 58], [92, 100], [10, 100], [0, 42]], gradient: navyBar, shadow: shadow(14, 6, 0.3) });
+  halftone(c, [560, 960, 110, 50], "#ffffff", 0.4);
+  dots(c, 690, 810, 2, 22, 12, "#2bc0d4");
+  c.rect("Top bar", [760, 802, 300, 36], { radius: 18, gradient: teal });
+  main(c)
+    .rect("Sub tab", [1180, 946, 440, 56], { radius: 28, gradient: teal, shadow: shadow(10, 5, 0.3) })
+    .text("Sub text", [1200, 946, 400, 56], "{{subtext}}", { ...sub, align: "center" });
+  badge(c);
+
+  const build: LtBuild = { bar: "wipe", block: "pop", round: "spin", image: "pop", from: "left", spread: 380, dur: 560, ease: "out" };
+  const fields = (headline: string, subtext: string) => [f("headline", "Headline", headline), f("subtext", "Sub text", subtext), f("badge", "Badge text (no logo)", "Grace Chapel"), LOGO];
+  return {
+    id: "altar.orbit-badge",
+    name: "Orbit Badge",
+    version: "1.0.0",
+    added: "2026-12-03",
+    description: "A round blue-to-purple logo badge on a white pill, with accent bars, dots, slashes and halftone. Lilac, red and teal.",
+    palette: ["#4a2aa6", "#1d1b4f", "#c98ad3", "#2bc0d4"],
+    templates: [
+      { key: "lilac", title: "Orbit Badge · Lilac", data: lt(a, fields("Rev. Abena Mensah", "Guest Minister"), undefined, build) },
+      { key: "red", title: "Orbit Badge · Red", data: lt(b, fields("Family Sunday", "Everyone is welcome"), undefined, build) },
+      { key: "teal", title: "Orbit Badge · Teal", data: lt(c, fields("Bible Study", "Wednesdays · 7 PM"), undefined, build) },
+    ],
+  };
+}
+
+/* ---------------- 10. Social Pill ---------------- */
+
+function socialPill(): PackDesign {
+  const pill = lin(180, ["#25282f", 0], ["#1a1c21", 100]);
+  const blue = lin(160, ["#4a84ff", 0], ["#1f5cff", 55], ["#1148e0", 100]);
+  const glow = { color: "rgba(31,92,255,0.8)", blur: 24, x: 0, y: 3 };
+  const edge = { color: "rgba(255,255,255,0.09)", width: 2 };
+  const name = { ...OUTFIT, fontWeight: 600, fontSize: 60, color: "#ffffff" };
+  const role = { ...OUTFIT, fontWeight: 400, fontSize: 30, color: "rgba(255,255,255,0.86)" };
+  const white = "#ffffff";
+
+  const a = new Design(0, -14);
+  a.rect("Pill", [150, 828, 740, 150], { radius: 75, gradient: pill, stroke: edge, shadow: shadow(24, 10, 0.35) })
+    .text("Name", [224, 844, 520, 76], "{{name}}", name)
+    .text("Role", [226, 916, 520, 44], "{{role}}", role)
+    .rect("Button", [760, 851, 104, 104], { radius: 52, gradient: blue, shadow: shadow(10, 4, 0.3) })
+    .rect("Chevron", [792, 889, 40, 26], { shape: "polygon", points: CHEVRON_UP, fill: white });
+
+  const b = new Design(0, -14);
+  b.rect("Pill", [150, 846, 740, 140], { radius: 70, gradient: pill, stroke: edge, shadow: shadow(24, 10, 0.35) })
+    .rect("Button", [176, 800, 104, 104], { radius: 36, gradient: blue, shadow: shadow(12, 5, 0.35) })
+    .rect("Chevron", [216, 832, 26, 40], { shape: "polygon", points: CHEVRON_RIGHT, fill: white })
+    .text("Name", [306, 862, 540, 70], "{{name}}", name)
+    .text("Role", [308, 928, 540, 42], "{{role}}", role);
+
+  const c = new Design(0, -14);
+  c.rect("Pill", [222, 832, 830, 140], { radius: 70, gradient: pill, stroke: edge, shadow: shadow(24, 10, 0.35) })
+    .rect("Button", [150, 850, 104, 104], { radius: 36, gradient: blue, shadow: shadow(12, 5, 0.35) })
+    .rect("Chevron", [190, 882, 26, 40], { shape: "polygon", points: CHEVRON_RIGHT, fill: white })
+    .text("Name", [290, 848, 520, 74], "{{name}}", name)
+    .text("Role", [292, 918, 520, 42], "{{role}}", role)
+    .rect("Follow", [842, 868, 178, 68], { radius: 18, gradient: blue, shadow: glow, build: { move: "pop", at: 1 } })
+    .text("Follow text", [842, 868, 178, 68], "{{button}}", { ...OUTFIT, fontWeight: 500, fontSize: 30, color: white, align: "center" });
+
+  const build: LtBuild = { bar: "wipe", block: "pop", round: "pop", image: "pop", from: "left", spread: 300, dur: 560, ease: "back" };
+  return {
+    id: "altar.social-pill",
+    name: "Social Pill",
+    version: "1.0.0",
+    added: "2026-12-03",
+    description: "Sleek dark pills with a bright blue button: names, roles and social handles with a glowing Follow tag.",
+    palette: ["#1a1c21", "#1f5cff", "#4a84ff", "#ffffff"],
+    templates: [
+      { key: "name", title: "Social Pill · Name", data: lt(a, [f("name", "Name", "Yaw Boateng"), f("role", "Role", "Lead Pastor")], undefined, build) },
+      { key: "raised", title: "Social Pill · Raised", data: lt(b, [f("name", "Name", "Ama Darko"), f("role", "Role", "Choir Director")], undefined, build) },
+      { key: "follow", title: "Social Pill · Follow", data: lt(c, [f("name", "Handle", "@gracechapel"), f("role", "Line", "Follow us on Instagram"), f("button", "Button", "Follow")], undefined, build) },
+    ],
+  };
+}
+
+/* ---------------- 11. Prism Violet ---------------- */
+
+function prismViolet(): PackDesign {
+  const S = 30;
+  const violet = lin(180, ["#7c46cc", 0], ["#5a2aa6", 45], ["#3e1a80", 100]);
+  const deep = lin(180, ["#6a35b8", 0], ["#3b1878", 60], ["#2a0f5c", 100]);
+  const silver = lin(180, ["#ffffff", 0], ["#f2f0f7", 50], ["#cfccda", 100]);
+  const ink = "#3d1c78";
+  const gloss = { kind: "gloss" as const, opacity: 0.2 };
+  const head = { ...MONT, fontWeight: 800, fontSize: 58, uppercase: true };
+  const small = { ...MONT, fontWeight: 700, fontSize: 23, uppercase: true, letterSpacing: 0.08, align: "center" as const };
+
+  const a = new Design(0, -10);
+  slantFrame(a, [300, 858, 1150, 104], S, 4, "#8b57e0", ["bottom", "right"]);
+  a.rect("Main bar", [220, 832, 1180, 104], { skew: S, gradient: silver, shadow: shadow(18, 8, 0.35) })
+    .text("Headline", [400, 832, 940, 104], "{{headline}}", { ...head, color: ink })
+    .rect("Logo block", [150, 792, 240, 170], { skew: S, gradient: deep, texture: gloss, shadow: shadow(16, 8, 0.4) })
+    .image("Logo", [200, 812, 130, 130], "logo")
+    .rect("Top tag", [380, 784, 560, 48], { skew: S, gradient: violet, shadow: shadow(10, 4, 0.3) })
+    .text("Top text", [420, 784, 480, 48], "{{label}}", { ...small, color: "#ffffff" });
+  slashes(a, 950, 784, 48, 3, 14, 12, 28, { fill: "#6c38bf" });
+
+  const b = new Design(0, -10);
+  slantFrame(b, [170, 782, 1110, 122], S, 4, "#e9e5f4", ["top", "left"]);
+  b.rect("Main bar", [200, 806, 1120, 112], { skew: S, gradient: violet, texture: gloss, shadow: shadow(18, 8, 0.4) })
+    .text("Headline", [320, 806, 900, 112], "{{headline}}", { ...head, color: "#ffffff" })
+    .rect("Slab", [1250, 786, 320, 176], { skew: S, gradient: silver, shadow: shadow(16, 8, 0.35) })
+    .text("Slab text", [1320, 786, 190, 176], "{{label}}", { ...BEBAS, fontSize: 78, color: ink, align: "center", uppercase: true, lineHeight: 0.95 })
+    .rect("Sub bar", [560, 928, 600, 50], { skew: S, gradient: silver, shadow: shadow(10, 4, 0.3) })
+    .text("Sub text", [600, 928, 520, 50], "{{subtext}}", { ...small, color: ink });
+  slashes(b, 446, 928, 50, 3, 14, 12, 29, { fill: "#e9e5f4" });
+
+  const c = new Design(0, -10);
+  slantFrame(c, [196, 846, 1080, 128], S, 4, "#8b57e0", ["bottom", "left"]);
+  c.rect("Main bar", [220, 804, 1140, 108], { skew: S, gradient: silver, shadow: shadow(18, 8, 0.35) })
+    .text("Headline", [310, 804, 960, 108], "{{headline}}", { ...head, color: ink })
+    .rect("Slab", [1290, 784, 320, 170], { skew: S, gradient: deep, texture: gloss, shadow: shadow(16, 8, 0.4) })
+    .text("Slab text", [1360, 784, 190, 170], "{{label}}", { ...BEBAS, fontSize: 74, color: "#ffffff", align: "center", uppercase: true, lineHeight: 0.95 })
+    .rect("Sub bar", [150, 926, 560, 50], { skew: S, gradient: violet, shadow: shadow(10, 4, 0.3) })
+    .text("Sub text", [190, 926, 480, 50], "{{subtext}}", { ...small, color: "#ffffff" });
+  slashes(c, 716, 926, 50, 3, 14, 12, 29, { fill: "#7c46cc" });
+
+  const build: LtBuild = { bar: "wipe", block: "flip", round: "pop", image: "pop", from: "left", spread: 400, dur: 520, ease: "out" };
+  return {
+    id: "altar.prism-violet",
+    name: "Prism Violet",
+    version: "1.0.0",
+    added: "2026-12-03",
+    description: "Glossy violet and silver slanted bars with outline frames, slab tags and triple-stripe accents.",
+    palette: ["#5a2aa6", "#7c46cc", "#ffffff", "#cfccda"],
+    templates: [
+      { key: "tag", title: "Prism Violet · Tag", data: lt(a, [f("headline", "Headline", "Minister Kofi Owusu"), f("label", "Top tag", "Youth Pastor"), LOGO], undefined, build) },
+      { key: "split", title: "Prism Violet · Split", data: lt(b, [f("headline", "Headline", "Night of Praise"), f("subtext", "Sub text", "Friday · 7 PM · Main Hall"), f("label", "Slab", "Live")], undefined, build) },
+      { key: "lower", title: "Prism Violet · Lower", data: lt(c, [f("headline", "Headline", "Missions Weekend"), f("subtext", "Sub text", "Register at the welcome desk"), f("label", "Slab", "This week")], undefined, build) },
+    ],
+  };
+}
+
+/* ---------------- 12. Crimson Tag ---------------- */
+
+function crimsonTag(): PackDesign {
+  const crimson = lin(90, ["#9e0b31", 0], ["#d0103f", 50], ["#e8255a", 100]);
+  const fadeOut = lin(90, ["#a80c35", 0], ["#d0103f", 45], ["#d0103f", 70], ["rgba(208,16,63,0)", 100]);
+  const fadeIn = lin(90, ["rgba(208,16,63,0)", 0], ["#c50f3c", 35], ["#e01a50", 100]);
+  const silver = lin(180, ["#ffffff", 0], ["#f1f1f1", 60], ["#d9d9d9", 100]);
+  const name = { ...BEBAS, color: "#ffffff", uppercase: true, lineHeight: 0.95 };
+
+  const a = new Design(0, -10);
+  a.rect("Echo", [124, 806, 380, 132], { corners: [66, 0, 0, 66], fill: "rgba(208,16,63,0.3)", build: { at: 0 } })
+    .rect("Echo", [140, 806, 380, 132], { corners: [66, 0, 0, 66], fill: "rgba(208,16,63,0.55)", build: { at: 0.06 } })
+    .rect("Bar", [156, 806, 1000, 132], { corners: [66, 0, 0, 66], gradient: fadeOut, shadow: shadow(18, 8, 0.3) })
+    .text("Name", [232, 806, 780, 132], "{{name}}", { ...name, fontSize: 112 })
+    .rect("Role tab", [600, 934, 440, 54], { shape: "polygon", points: [[0, 0], [100, 0], [94, 100], [0, 100]], gradient: silver, shadow: shadow(10, 4, 0.3), build: { move: "wipe", at: 0.8 } })
+    .text("Role", [620, 934, 380, 54], "{{role}}", { ...BEBAS, fontSize: 42, color: "#c50f3c", align: "center", uppercase: true, letterSpacing: 0.04 });
+
+  const b = new Design(0, -10);
+  b.rect("Name bar", [150, 822, 760, 112], { gradient: fadeIn, shadow: shadow(14, 6, 0.25), build: { move: "wipe-r" } })
+    .text("Name", [170, 822, 680, 112], "{{name}}", { ...name, fontSize: 96, align: "right" })
+    .rect("Role tab", [1024, 838, 520, 80], { shape: "polygon", points: [[0, 0], [100, 0], [92, 100], [0, 100]], gradient: silver, shadow: shadow(12, 6, 0.3) })
+    .text("Role", [1080, 838, 420, 80], "{{role}}", { ...BEBAS, fontSize: 66, color: "#161616", uppercase: true })
+    .badge([868, 806, 144], { gradient: crimson }, { gradient: rad(["#4a0a1c", 0], ["#24040d", 100]) }, "#ff4d78", { fontSize: 58 });
+
+  const c = new Design(0, -10);
+  c.rect("Outline", [250, 796, 660, 148], { corners: [0, 74, 74, 0], stroke: { color: "#ffffff", width: 3 }, build: { move: "wipe", at: 0.45 } })
+    .rect("Tag", [150, 788, 216, 164], { shape: "polygon", points: roundLeft(216, 164, 214, 150), gradient: crimson, shadow: shadow(16, 8, 0.35), build: { move: "pop", at: 0 } })
+    .text("Badge text", [160, 788, 160, 164], "{{badge}}", { ...BEBAS, fontSize: 64, color: "#ffffff", align: "center" })
+    .image("Logo", [172, 816, 128, 108], "logo", { build: { move: "pop", at: 0.2 } });
+  strip(c, "Slash", 386, 306, 768, 204, 6, { fill: "#ffffff", build: { move: "wipe-up", at: 0.25 } });
+  c.text("Name", [410, 804, 470, 82], "{{name}}", { ...name, fontSize: 88 }).text("Role", [412, 882, 470, 52], "{{role}}", { ...BEBAS, fontSize: 46, color: "rgba(255,255,255,0.88)", uppercase: true, letterSpacing: 0.03 });
+
+  const build: LtBuild = { bar: "wipe", block: "pop", round: "spin", image: "pop", from: "left", spread: 320, dur: 500, ease: "out" };
+  return {
+    id: "altar.crimson-tag",
+    name: "Crimson Tag",
+    version: "1.0.0",
+    added: "2026-12-03",
+    description: "Condensed crimson name tags that fade into the picture, with a logo badge, white role tabs and a slash accent.",
+    palette: ["#d0103f", "#9e0b31", "#ffffff", "#161616"],
+    templates: [
+      { key: "fade", title: "Crimson Tag · Fade", data: lt(a, [f("name", "Name", "Deacon Samuel Ofori"), f("role", "Role", "Church Elder")], undefined, build) },
+      { key: "badge", title: "Crimson Tag · Badge", data: lt(b, [f("name", "Name", "Naomi Adjei"), f("role", "Role", "Choir Leader"), f("badge", "Badge text (no logo)", "GC"), LOGO], undefined, { ...build, from: "center" }) },
+      { key: "slash", title: "Crimson Tag · Slash", data: lt(c, [f("name", "Name", "Gideon Tetteh"), f("role", "Role", "Media Team"), f("badge", "Badge text (no logo)", "GC"), LOGO], undefined, build) },
+    ],
+  };
+}
+
+/* ---------------- 13. Mono Facet ---------------- */
+
+function monoFacet(): PackDesign {
+  const black = lin(160, ["#565656", 0], ["#1d1d1d", 45], ["#070707", 100]);
+  const white = lin(160, ["#ffffff", 0], ["#ededed", 55], ["#c8c8c8", 100]);
+  const onBlack = { kind: "facets" as const, color: "#ffffff", opacity: 0.17, scale: 70 };
+  const onWhite = { kind: "facets" as const, color: "#000000", opacity: 0.12, scale: 60 };
+  const head = { ...OUTFIT, fontWeight: 600, fontSize: 54, color: "#ffffff", uppercase: true, letterSpacing: 0.04 };
+  const sub = { ...OUTFIT, fontWeight: 500, fontSize: 38, color: "#262626" };
+  const plateText = { ...BEBAS, fontSize: 60, color: "#3a3a3a", align: "center" as const, uppercase: true, lineHeight: 0.92 };
+
+  const a = new Design(0, -12);
+  a.rect("Blade", [150, 812, 1560, 104], { shape: "polygon", points: [[0, 70], [5, 22], [11, 0], [100, 12], [88, 58], [60, 100], [9, 100]], gradient: black, texture: onBlack, shadow: shadow(20, 10, 0.45) })
+    .rect("Lower blade", [560, 900, 900, 78], { shape: "polygon", points: [[0, 0], [100, 8], [84, 100], [3, 100]], gradient: white, texture: onWhite, shadow: shadow(14, 6, 0.35) })
+    .rect("Plate", [290, 724, 330, 108], { shape: "polygon", points: [[6, 58], [22, 0], [86, 4], [100, 100], [0, 100]], gradient: white, texture: onWhite, shadow: shadow(16, 8, 0.4) })
+    .text("Badge text", [330, 742, 260, 88], "{{badge}}", plateText)
+    .image("Logo", [350, 744, 220, 80], "logo")
+    .text("Headline", [470, 830, 880, 76], "{{headline}}", head)
+    .text("Sub text", [660, 900, 660, 78], "{{subtext}}", sub);
+
+  const b = new Design(0, -12);
+  b.rect("Blade", [330, 818, 1380, 116], { shape: "polygon", points: [[0, 10], [90, 0], [100, 46], [92, 100], [0, 92], [4, 50]], gradient: black, texture: onBlack, shadow: shadow(20, 10, 0.45) })
+    .rect("Shard", [300, 800, 200, 80], { shape: "polygon", points: [[0, 100], [40, 0], [100, 30], [70, 100]], gradient: lin(160, ["#4a4a4a", 0], ["#1a1a1a", 100]), texture: onBlack })
+    .rect("Plate", [150, 790, 250, 168], { shape: "polygon", points: [[0, 8], [62, 0], [100, 50], [62, 100], [0, 92]], gradient: white, texture: onWhite, shadow: shadow(16, 8, 0.4) })
+    .text("Badge text", [164, 800, 160, 148], "{{badge}}", plateText)
+    .image("Logo", [174, 822, 150, 104], "logo")
+    .text("Headline", [500, 826, 1000, 62], "{{headline}}", { ...head, fontSize: 52 })
+    .text("Sub text", [740, 884, 840, 44], "{{subtext}}", { ...sub, fontSize: 32, color: "rgba(255,255,255,0.9)" });
+
+  const c = new Design(0, -12);
+  c.rect("Blade", [190, 840, 1540, 112], { shape: "polygon", points: [[0, 22], [100, 0], [96, 58], [62, 100], [2, 100]], gradient: black, texture: onBlack, shadow: shadow(20, 10, 0.45) })
+    .rect("Lower blade", [860, 930, 780, 70], { shape: "polygon", points: [[3, 0], [100, 0], [90, 100], [0, 100]], gradient: white, texture: onWhite, shadow: shadow(14, 6, 0.35) })
+    .rect("Plate", [150, 770, 340, 210], { shape: "polygon", points: [[18, 0], [78, 6], [100, 52], [84, 100], [10, 92], [0, 40]], gradient: white, texture: onWhite, shadow: shadow(18, 8, 0.4) })
+    .text("Badge text", [200, 790, 240, 170], "{{badge}}", { ...plateText, fontSize: 72 })
+    .image("Logo", [210, 800, 220, 150], "logo")
+    .text("Headline", [530, 846, 760, 100], "{{headline}}", { ...head, fontSize: 50, lineHeight: 1 })
+    .text("Sub text", [940, 930, 620, 70], "{{subtext}}", { ...sub, fontSize: 34 });
+
+  const build: LtBuild = { bar: "wipe", block: "flip", round: "pop", image: "flip", from: "left", spread: 340, dur: 560, ease: "snap" };
+  const fields = (headline: string, subtext: string) => [f("headline", "Headline", headline), f("subtext", "Sub text", subtext), f("badge", "Badge text (no logo)", "Our Church"), LOGO];
+  return {
+    id: "altar.mono-facet",
+    name: "Mono Facet",
+    version: "1.0.0",
+    added: "2026-12-03",
+    description: "Black and white low-poly blades with a faceted logo plate: sharp, monochrome and easy to brand.",
+    palette: ["#151515", "#3a3a3a", "#ffffff", "#c8c8c8"],
+    templates: [
+      { key: "blade", title: "Mono Facet · Blade", data: lt(a, fields("Pastor Michael Quaye", "Head of Missions"), undefined, build) },
+      { key: "arrow", title: "Mono Facet · Arrow", data: lt(b, fields("Welcome to Worship", "We are glad you are here"), undefined, build) },
+      { key: "plate", title: "Mono Facet · Plate", data: lt(c, fields("Harvest Thanksgiving", "Sunday 14 December"), undefined, build) },
+    ],
+  };
+}
+
 export function lowerThirdPackDesigns(): PackDesign[] {
-  return [slantBlue(), citrusPill(), facetedBadge(), newsRibbon(), breakingRed(), carbonRed(), magentaWave()];
+  return [slantBlue(), citrusPill(), facetedBadge(), newsRibbon(), breakingRed(), carbonRed(), magentaWave(), frameBox(), orbitBadge(), socialPill(), prismViolet(), crimsonTag(), monoFacet()];
 }

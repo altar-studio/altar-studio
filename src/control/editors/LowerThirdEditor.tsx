@@ -13,7 +13,7 @@ import { cn, uid } from "@/lib/utils";
 import { defaultLowerThird, defaultOverlayKey, textStyle } from "@/render/defaults";
 import { LowerThirdLayer, ScaledCanvas } from "@/render/SlideRenderer";
 import { useWorkspace } from "@/state/workspace";
-import { ImageFieldInput } from "../resources/LowerThirdsPanel";
+import { ImageFieldInput } from "./LogoPicker";
 import { ShapeControls } from "./LtShapeControls";
 import { AssetPicker, ColorInput, EditorShell, Section, TextStyleControls, useDraft } from "./shared";
 
@@ -207,6 +207,7 @@ export function LowerThirdEditor({ id, subtype, onClose }: { id?: string; subtyp
               <FieldRow
                 key={i}
                 field={f}
+                data={d}
                 onChange={(patch) => setData({ fields: d.fields.map((x, j) => (j === i ? { ...x, ...patch } : x)) }, true)}
                 onRemove={() => setData({ fields: d.fields.filter((_, j) => j !== i) })}
               />
@@ -334,7 +335,7 @@ function swap<T>(arr: T[], i: number, j: number) {
   return a;
 }
 
-function FieldRow({ field, onChange, onRemove }: { field: LowerThirdField; onChange: (p: Partial<LowerThirdField>) => void; onRemove: () => void }) {
+function FieldRow({ field, data, onChange, onRemove }: { field: LowerThirdField; data: LowerThirdData; onChange: (p: Partial<LowerThirdField>) => void; onRemove: () => void }) {
   return (
     <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-1.5 rounded-md bg-panel-sunken p-2">
       <Field label="Key">
@@ -347,7 +348,7 @@ function FieldRow({ field, onChange, onRemove }: { field: LowerThirdField; onCha
         <Trash2 />
       </Button>
       <Field label="Default value" className="col-span-2">
-        {field.type === "image" ? <ImageFieldInput value={field.value} onChange={(value) => onChange({ value })} /> : <Input value={field.value} onChange={(e) => onChange({ value: e.target.value })} className="h-7" />}
+        {field.type === "image" ? <ImageFieldInput field={field} data={data} onChange={onChange} /> : <Input value={field.value} onChange={(e) => onChange({ value: e.target.value })} className="h-7" />}
       </Field>
       <Field label="Kind">
         <SimpleSelect size="sm" value={field.type ?? "text"} onChange={(v) => onChange(v === "image" ? { type: v, value: "", binding: "none" } : { type: undefined, value: "" })} options={[{ value: "text", label: "Text" }, { value: "image", label: "Image" }]} />

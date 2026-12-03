@@ -7,9 +7,9 @@ import type { LowerThirdData } from "./types";
 describe("bundled lower-third packs", () => {
   const packs = lowerThirdPackDesigns();
 
-  it("has 7 packs with 3 templates each and unique ids", () => {
-    expect(packs).toHaveLength(7);
-    expect(new Set(packs.map((p) => p.id)).size).toBe(7);
+  it("has 13 packs with 3 templates each and unique ids", () => {
+    expect(packs).toHaveLength(13);
+    expect(new Set(packs.map((p) => p.id)).size).toBe(13);
     for (const p of packs) {
       expect(p.templates).toHaveLength(3);
       expect(new Set(p.templates.map((t) => t.key)).size).toBe(3);

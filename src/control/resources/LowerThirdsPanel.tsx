@@ -1,7 +1,7 @@
 /* Lower-third library, field values and live cues: Preview, Show, Update Live, Hide, Hide All,
  * Retrigger (LTH01–LTH06). */
 import * as React from "react";
-import { Eye, EyeOff, FileUp, Image as ImageIcon, Layers, MoreHorizontal, Package, PackageOpen, Pencil, Plus, RefreshCw, RotateCcw, Send, Trash2, X } from "lucide-react";
+import { Eye, EyeOff, FileUp, Layers, MoreHorizontal, Package, PackageOpen, Pencil, Plus, RefreshCw, RotateCcw, Send, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,16 +9,17 @@ import { Badge, Checkbox, EmptyState, Field, ScrollArea, Switch, Label } from "@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/overlay";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/menu";
 import { api, assetUrl, errorMessage, pickFiles } from "@/lib/api";
-import type { LowerThirdData, OverlayCue, OverlayKey, Resource, ScriptureSnapshot } from "@/lib/types";
+import type { LowerThirdData, LowerThirdField, OverlayCue, OverlayKey, Resource, ScriptureSnapshot } from "@/lib/types";
 import { cn, uid } from "@/lib/utils";
 import { defaultLowerThird, defaultOverlayKey, ltMotionOf, OVERLAY_PREVIEW_BG } from "@/render/defaults";
 import { guessKey, loadVideoFrame } from "@/render/keyer";
+import { hiddenByLogo } from "@/render/ltImage";
 import { LowerThirdLayer, ScaledCanvas } from "@/render/SlideRenderer";
 import { canvasFor } from "@/render/layout";
 import { usePresent } from "@/state/present";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
-import { AssetPicker } from "../editors/shared";
+import { ImageFieldInput } from "../editors/LogoPicker";
 import { exportLtPack, importLtPacks } from "../services/ltPacks";
 
 export function LowerThirdsPanel() {
@@ -229,6 +230,19 @@ function CueControl({ template }: { template: Resource<LowerThirdData> }) {
 
   const overflow = useFieldOverflow(data);
 
+  // A logo picked and adjusted here is saved to the template straight away, so it is there next
+  // time; the other fields keep their values here until "Save field values to template".
+  const saveImage = async (key: string, patch: Pick<LowerThirdField, "value" | "adjust">) => {
+    const apply = (fields: LowerThirdField[]) => fields.map((x) => (x.key === key ? { ...x, ...patch } : x));
+    setData((d) => ({ ...d, fields: apply(d.fields) }));
+    try {
+      await api.librarySave({ ...template, data: { ...template.data, fields: apply(template.data.fields) } });
+      await useWorkspace.getState().reloadKind("lowerthird");
+    } catch (e) {
+      toast.error("Could not save the logo to the template", { description: errorMessage(e) });
+    }
+  };
+
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-2 border-b border-hairline px-3 py-2">
@@ -279,7 +293,7 @@ function CueControl({ template }: { template: Resource<LowerThirdData> }) {
             return (
               <Field key={f.key} label={<span className="flex items-center gap-1.5">{f.label}{f.binding && f.binding !== "none" && <Badge variant="secondary" className="normal-case">↔ {f.binding}</Badge>}{overflow[f.key] && <Badge variant="warning">May wrap</Badge>}</span>}>
                 {f.type === "image" ? (
-                  <ImageFieldInput value={f.value} onChange={setValue} />
+                  <ImageFieldInput field={f} data={data} onChange={(patch) => void saveImage(f.key, patch)} />
                 ) : (
                   <Input value={f.value} disabled={f.binding === "clock.time"} placeholder={f.binding === "clock.time" ? "Shows the current time" : undefined} onChange={(e) => setValue(e.target.value)} />
                 )}
@@ -324,32 +338,13 @@ function CueControl({ template }: { template: Resource<LowerThirdData> }) {
   );
 }
 
-/** Logo / image field: pick from the media library or clear. The value is an asset hash. */
-export function ImageFieldInput({ value, onChange }: { value: string; onChange: (hash: string) => void }) {
-  const [open, setOpen] = React.useState(false);
-  const asset = useWorkspace((s) => (value ? s.assets[value] : undefined));
-  return (
-    <div className="flex items-center gap-1.5">
-      <Button size="xs" variant="secondary" className="min-w-0 flex-1 justify-start" onClick={() => setOpen(true)}>
-        <ImageIcon /> <span className="truncate">{value ? (asset?.name ?? "Image") : "Choose image…"}</span>
-      </Button>
-      {value && (
-        <Button size="icon-xs" variant="ghost" aria-label="Clear image" onClick={() => onChange("")}>
-          <X />
-        </Button>
-      )}
-      <AssetPicker open={open} onOpenChange={setOpen} kinds={["image"]} onPick={(a) => onChange(a.hash)} />
-    </div>
-  );
-}
-
 /** Flag text fields that may wrap or overflow their box before commit (LTH02). */
 function useFieldOverflow(data: LowerThirdData) {
   return React.useMemo(() => {
     const out: Record<string, boolean> = {};
     const ctx = document.createElement("canvas").getContext("2d")!;
     for (const el of data.elements) {
-      if (el.type !== "text" || !el.text) continue;
+      if (el.type !== "text" || !el.text || hiddenByLogo(el, data)) continue;
       const ls = (el.style?.letterSpacing ?? 0) * (el.style?.fontSize ?? 40);
       const keys = [...el.text.matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].map((m) => m[1]);
       const text = el.text.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, k) => data.fields.find((f) => f.key === k)?.value ?? "");
