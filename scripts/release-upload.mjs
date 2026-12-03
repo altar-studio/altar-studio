@@ -26,6 +26,16 @@
  * A tag annotation (git tag -a v1.2.3 -m "...") replaces the generated
  * "What's new" list, which otherwise comes from the PRs merged since the
  * previous tag.
+ *
+ * Altar Studio Autopilot (autopilot/) is built from the same commit and ships
+ * in the same release folder, under its own version (autopilot/src-tauri/
+ * tauri.conf.json). Its installers are named "Altar.Studio.Autopilot_…" and
+ * listed in their own section of release.txt and latest.json. Tags from before
+ * Autopilot existed build Altar Studio only; RELEASE_SKIP_AUTOPILOT=1 does the
+ * same for a newer tag.
+ *
+ * Pre-release versions (1.2.3-beta.1) build only the .exe on Windows: the MSI
+ * format allows numbers only after the hyphen.
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -39,6 +49,11 @@ const R2_KEYS = ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R
 const TXT_NAME = 'release.txt';
 const LATEST_KEY = 'releases/latest.json';
 const PLATFORM_DIRS = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
+/** The Autopilot app: its folder, its config and its product name. */
+const AUTOPILOT = { dir: 'autopilot', conf: 'autopilot/src-tauri/tauri.conf.json', name: 'Altar Studio Autopilot' };
+/** Autopilot's installers are named after its product: "Altar Studio Autopilot_…" (dots on GitHub and R2). */
+const isAutopilot = (name) => /autopilot/i.test(name);
+const skipAutopilot = process.env.RELEASE_SKIP_AUTOPILOT === '1';
 
 // Download labels, in the order the txt lists them.
 const PLATFORMS = [
@@ -149,8 +164,8 @@ function whatsNew(sha, commit) {
   return { since, lines: items.length ? items.reverse() : ['- No changes listed.'] };
 }
 
-/** tauri build arguments for this machine, one entry per build. */
-function buildTargets() {
+/** tauri build arguments for this machine and version, one entry per build. */
+function buildTargets(version) {
   switch (process.platform) {
     case 'darwin':
       return [
@@ -158,19 +173,29 @@ function buildTargets() {
         ['--target', 'x86_64-apple-darwin', '--bundles', 'dmg'],
       ];
     case 'win32':
-      return [['--bundles', 'nsis,msi']];
+      // MSI versions are numbers only, so a pre-release (1.2.3-beta.1) ships the .exe alone.
+      return [['--bundles', version.includes('-') ? 'nsis' : 'nsis,msi']];
     default:
       return [['--bundles', 'deb,rpm,appimage']];
   }
 }
 
-/** The bundle folders the builds above write to. */
+/** Every bundle folder the builds on this machine write to. */
 function bundleDirs(targetDir) {
-  return buildTargets().flatMap((args) => {
-    const t = args.indexOf('--target');
-    const base = t >= 0 ? path.join(targetDir, args[t + 1], 'release', 'bundle') : path.join(targetDir, 'release', 'bundle');
-    return args[args.indexOf('--bundles') + 1].split(',').map((kind) => path.join(base, kind));
-  });
+  const bases =
+    process.platform === 'darwin'
+      ? ['aarch64-apple-darwin', 'x86_64-apple-darwin'].map((t) => path.join(targetDir, t, 'release', 'bundle'))
+      : [path.join(targetDir, 'release', 'bundle')];
+  return bases.flatMap((base) => ['dmg', 'nsis', 'msi', 'deb', 'rpm', 'appimage'].map((kind) => path.join(base, kind)));
+}
+
+/** A tauri.conf.json at a commit, or null when the file is not there. */
+function confAt(commit, file) {
+  try {
+    return JSON.parse(git(['show', `${commit}:${file}`]));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -196,8 +221,27 @@ function removeWorktree(dir) {
   spawnSync('git', ['worktree', 'prune'], { cwd: ROOT });
 }
 
-/** Builds from a clean worktree at the tagged commit, never from the current checkout. */
-function build(tag, commit, targetDir) {
+/** Runs one app's tauri builds for this machine (retrying a failed macOS dmg step once). */
+function buildApp(label, cwd, version, env) {
+  for (const args of buildTargets(version)) {
+    log(`Building ${label} ${version}: ${args.join(' ')}`);
+    const cmd = ['run', 'tauri', 'build', '--', ...args];
+    if (run('npm', cmd, { cwd, env })) continue;
+    if (process.platform === 'darwin') {
+      detachLeftoverDmgs();
+      log('Build failed; retrying once.');
+      if (run('npm', cmd, { cwd, env })) continue;
+    }
+    throw new ReleaseError(`${label}: tauri build ${args.join(' ')} failed.`);
+  }
+}
+
+/**
+ * Builds from a clean worktree at the tagged commit, never from the current
+ * checkout: Altar Studio, then Autopilot when `autopilotVersion` is set. Both
+ * share the Rust target folder; Autopilot uses Altar Studio's node_modules.
+ */
+function build(tag, commit, targetDir, version, autopilotVersion) {
   const dir = path.join(os.tmpdir(), `altar-release-${tag}`);
   removeWorktree(dir);
   git(['worktree', 'add', '--detach', dir, commit]);
@@ -208,31 +252,34 @@ function build(tag, commit, targetDir) {
     for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete env[k];
 
     if (!run('npm', ['ci'], { cwd: dir, env })) throw new ReleaseError('npm ci failed in the release worktree.');
-    for (const args of buildTargets()) {
-      const cmd = ['run', 'tauri', 'build', '--', ...args];
-      if (run('npm', cmd, { cwd: dir, env })) continue;
-      if (process.platform === 'darwin') {
-        detachLeftoverDmgs();
-        log('Build failed; retrying once.');
-        if (run('npm', cmd, { cwd: dir, env })) continue;
-      }
-      throw new ReleaseError(`tauri build ${args.join(' ')} failed.`);
-    }
+    buildApp('Altar Studio', dir, version, env);
+    if (autopilotVersion) buildApp(AUTOPILOT.name, path.join(dir, AUTOPILOT.dir), autopilotVersion, env);
   } finally {
     removeWorktree(dir);
   }
 }
 
-/** This version's installers from this machine's bundle folders, renamed the way GitHub names assets. */
-function findInstallers(targetDir, version) {
-  const versionRe = new RegExp(`(^|[_-])${version.replace(/[.]/g, '\\.')}([_-]|$)`);
+/** The pattern for a version in installer names. RPMs write a pre-release as 1.2.3~beta.1. */
+function versionPattern(version) {
+  const [main, pre] = version.split(/-(.*)/s);
+  const escape = (v) => v.replace(/[.]/g, '\\.');
+  return new RegExp(`(^|[_-])${escape(main)}${pre ? `[-~]${escape(pre)}` : ''}([_-]|$)`);
+}
+
+/**
+ * One app's installers for a version, from this machine's bundle folders,
+ * renamed the way GitHub names assets. Altar Studio's and Autopilot's land in
+ * the same folders and are told apart by name.
+ */
+function findInstallers(targetDir, version, autopilot = false) {
+  const versionRe = versionPattern(version);
   const files = [];
   for (const dir of bundleDirs(targetDir)) {
     if (!fs.existsSync(dir)) continue;
     for (const name of fs.readdirSync(dir)) {
       const ext = path.extname(name);
       if (!['.dmg', '.exe', '.msi', '.deb', '.rpm', '.AppImage'].includes(ext)) continue;
-      if (!versionRe.test(name)) continue;
+      if (!versionRe.test(name) || isAutopilot(name) !== autopilot) continue;
       files.push({ path: path.join(dir, name), name: name.replace(/\s+/g, '.') });
     }
   }
@@ -247,8 +294,14 @@ function platformRank(name) {
   return i < 0 ? PLATFORMS.length : i;
 }
 
-function releaseText({ productName, tag, commit, notes, downloads }) {
-  const sorted = [...downloads].sort((a, b) => platformRank(a.name) - platformRank(b.name) || a.name.localeCompare(b.name));
+function releaseText({ productName, tag, commit, notes, downloads, autopilotVersion }) {
+  const sort = (list) => [...list].sort((a, b) => platformRank(a.name) - platformRank(b.name) || a.name.localeCompare(b.name));
+  const line = (d) => `${PLATFORMS[platformRank(d.name)]?.[1] ?? d.name}: ${d.url}`;
+  const sorted = sort(downloads.filter((d) => !isAutopilot(d.name)));
+  const autopilot = sort(downloads.filter((d) => isAutopilot(d.name)));
+  const autopilotSection = autopilot.length
+    ? ['', `${AUTOPILOT.name}${autopilotVersion ? ` ${autopilotVersion}` : ''} (optional, follows the service by listening)`, ...autopilot.map(line)]
+    : [];
   return [
     `${productName} ${tag}`,
     '',
@@ -260,7 +313,8 @@ function releaseText({ productName, tag, commit, notes, downloads }) {
     ...notes.lines,
     '',
     'Downloads',
-    ...sorted.map((d) => `${PLATFORMS[platformRank(d.name)]?.[1] ?? d.name}: ${d.url}`),
+    ...sorted.map(line),
+    ...autopilotSection,
     '',
   ].join('\n');
 }
@@ -326,16 +380,25 @@ async function release({ tag, sha }, r2) {
   }
   const notes = whatsNew(sha, commit);
   const targetDir = process.env.CARGO_TARGET_DIR || path.join(ROOT, 'src-tauri', 'target');
+  // Autopilot ships beside Altar Studio from the commit that has it, under its own version.
+  const autopilotConf = skipAutopilot ? null : confAt(commit, AUTOPILOT.conf);
+  const autopilotVersion = autopilotConf?.version ?? null;
+  if (autopilotVersion) log(`${AUTOPILOT.name} ${autopilotVersion} ships with ${tag}.`);
 
   if (skipBuild) {
-    log(`Skipping the build; using ${version} installers already in ${targetDir}.`);
+    log(`Skipping the build; using installers already in ${targetDir}.`);
   } else {
     log(`Building ${tag} (${commit.slice(0, 7)}) for ${process.platform}. The push waits until the upload finishes.`);
-    build(tag, commit, targetDir);
+    build(tag, commit, targetDir, version, autopilotVersion);
   }
 
-  const files = findInstallers(targetDir, version);
-  if (!files.length) throw new ReleaseError(`No ${version} installers found in ${bundleDirs(targetDir).join(', ')}.`);
+  const studioFiles = findInstallers(targetDir, version);
+  if (!studioFiles.length) throw new ReleaseError(`No ${version} installers found in ${bundleDirs(targetDir).join(', ')}.`);
+  const autopilotFiles = autopilotVersion ? findInstallers(targetDir, autopilotVersion, true) : [];
+  if (autopilotVersion && !autopilotFiles.length) {
+    throw new ReleaseError(`No ${AUTOPILOT.name} ${autopilotVersion} installers found. Build it, or release without it: RELEASE_SKIP_AUTOPILOT=1.`);
+  }
+  const files = [...studioFiles, ...autopilotFiles];
 
   // Same layout on R2 and locally: releases/<tag>/build/<platform>/<installer>
   // and releases/<tag>/release.txt.
@@ -371,6 +434,7 @@ async function release({ tag, sha }, r2) {
     commit,
     notes,
     downloads: names.map((name) => ({ name, url: urlFor(name) })),
+    autopilotVersion,
   });
   const localTxt = path.join(localRelease, TXT_NAME);
   fs.writeFileSync(localTxt, text);
@@ -386,13 +450,16 @@ async function release({ tag, sha }, r2) {
     log(`${tag} is a pre-release, so ${LATEST_KEY} is left alone.`);
     return;
   }
+  const listed = (list) => list.map((f) => ({ name: f.name, url: urlFor(buildDir + f.name), size: fs.statSync(f.path).size }));
   const updated = await updateLatest(client, r2.R2_BUCKET, platformName, {
     version,
     tag,
     commit,
     date: new Date().toISOString(),
     notes: urlFor(TXT_NAME),
-    files: files.map((f) => ({ name: f.name, url: urlFor(buildDir + f.name), size: fs.statSync(f.path).size })),
+    // Altar Studio's installers only, as the website expects; Autopilot's have their own entry.
+    files: listed(studioFiles),
+    ...(autopilotFiles.length ? { autopilot: { version: autopilotVersion, files: listed(autopilotFiles) } } : {}),
   });
   if (updated) log(`Website download links now point at ${tag} for ${platformName}: ${publicBase}/${LATEST_KEY}`);
 }

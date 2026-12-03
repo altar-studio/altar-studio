@@ -93,3 +93,40 @@ and exits; add `-- --config '{"identifier":"com.milton-black.altar-studio.dev"}'
 
 To work on Autopilot's window with hot reload, run `npm run tauri dev` in this folder instead; it is
 then not launched by Altar Studio and only says so.
+
+## Releases
+
+Autopilot ships in every Altar Studio release from the `beta` branch on, from the same tagged
+commit, with **its own version** (`0.1.0-beta.N` while in beta). Compatibility between the two apps
+is decided by the Link's `PROTOCOL` number, not by versions, so Autopilot's version only changes
+when Autopilot itself changes.
+
+To bump Autopilot's version, change it in four places: `autopilot/package.json`,
+`autopilot/src-tauri/Cargo.toml`, `autopilot/src-tauri/tauri.conf.json`, and the `altar-autopilot`
+entry in `autopilot/src-tauri/Cargo.lock`.
+
+Pushing a release tag runs `scripts/release-upload.mjs` (the pre-push hook), which now:
+
+- builds Autopilot right after Altar Studio, in the same clean worktree and Rust target folder
+  (macOS: both dmgs; Windows: the .exe, plus the .msi only for versions without a pre-release
+  part; Linux: deb, rpm and AppImage);
+- uploads its installers to the same `releases/<tag>/build/<platform>/` folder, named
+  `Altar.Studio.Autopilot_<version>_…`;
+- lists them in their own section of `release.txt`, and under `autopilot` in each platform's
+  entry of `releases/latest.json` (Altar Studio's `files` stay Altar Studio's only, as the website
+  expects).
+
+`RELEASE_SKIP_AUTOPILOT=1` releases Altar Studio alone; tags from before Autopilot existed do so by
+themselves. Outside the script, by hand:
+
+- **Linux (Docker on the Mac):** `npm run release:linux -- v<version>` (scripts/linux/) builds
+  both apps' .deb, .rpm and AppImage from the tag in an Ubuntu 22.04 container, puts them in
+  `releases/v<version>/build/Linux/`, and smoke-tests each on clean Ubuntu 22.04, Ubuntu 24.04 and
+  Fedora 41 containers. Docker Desktop must be running. Upload the packages with the other
+  platforms' to the GitHub release.
+- **GitHub release:** attach the `Altar.Studio.Autopilot_…` files next to Altar Studio's, under an
+  "Autopilot (optional)" heading in the notes. Altar Studio's "Get Autopilot" button opens the
+  GitHub releases page.
+- **Windows:** Altar Studio finds Autopilot in `%LOCALAPPDATA%\Altar Studio Autopilot\` (the .exe
+  installer's per-user folder). On Linux it looks in `/usr/bin` (deb, rpm); an AppImage needs
+  `ALTAR_AUTOPILOT_PATH`.
