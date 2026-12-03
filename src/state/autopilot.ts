@@ -112,6 +112,8 @@ export const useAutopilot = create<AutopilotStore>((set, get) => {
       initialised ??= (async () => {
         await listen<AutopilotStatus>("autopilot:status", apply);
         await listen<AutopilotFollowing>("autopilot:following", (following) => set({ following }));
+        // The audience screen colors the line being sung, when that is switched on.
+        void import("./sungLine").then((m) => m.startSungLine());
         await listen<string>("autopilot:paired", (name) => toast.success(`Paired with ${name}`, { description: "Autopilot on that computer can now connect." }));
         set({ status: await api.autopilotStatus() });
         // Network mode was chosen on this computer: listen on the network from the start.

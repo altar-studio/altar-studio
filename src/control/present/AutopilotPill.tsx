@@ -95,6 +95,12 @@ export function AutopilotPill() {
               <Radio className="size-3.5" />
             )}
             <span className="truncate font-medium">{label}</span>
+            {on && status.listening?.recording && (
+              <span className="flex shrink-0 items-center gap-1 text-[10.5px] font-semibold tracking-wide text-live" title="Autopilot is recording this service">
+                <span className="size-1.5 rounded-full bg-live" />
+                REC
+              </span>
+            )}
           </Button>
         </PopoverTrigger>
       </Tip>
@@ -261,7 +267,21 @@ function Listening({ status }: { status: AutopilotStatus }) {
           ? (l.message ?? "Not listening")
           : "Not listening";
   const bad = l?.silent || l?.state === "error";
-  return <div className={cn("border-t border-hairline px-3.5 py-2.5 text-[11.5px]", bad ? "text-warning" : "text-muted-foreground")}>{text}</div>;
+  return (
+    <div className="flex flex-col gap-1 border-t border-hairline px-3.5 py-2.5 text-[11.5px]">
+      <span className={bad ? "text-warning" : "text-muted-foreground"}>{text}</span>
+      {l?.recording && (
+        <span className="flex items-center gap-1.5 text-live">
+          <span className="size-1.5 rounded-full bg-live" /> Recording this service, on the Autopilot computer only.
+        </span>
+      )}
+      {l?.warning && (
+        <span className="flex items-start gap-1.5 text-warning">
+          <AlertTriangle className="mt-px size-3.5 shrink-0" /> {l.warning}
+        </span>
+      )}
+    </div>
+  );
 }
 
 function statusLine(s: AutopilotStatus): string {

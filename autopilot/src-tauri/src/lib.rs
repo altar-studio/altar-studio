@@ -17,6 +17,7 @@
 mod link;
 mod listen;
 mod net;
+mod record;
 
 use std::io::BufRead;
 use std::path::PathBuf;
@@ -52,6 +53,38 @@ pub struct View {
     pub planned: Option<PlannedView>,
     /// Also spot the live song's lines as they are sung (saved on this computer; off at first).
     pub lyric_spotting: bool,
+    /// The speech model chosen: "auto" (for this computer) or a model's id. `model` is the one used.
+    pub model_choice: String,
+    /// The computer is too slow for the chosen (or the Accurate) model.
+    pub model_warning: Option<String>,
+    /// The computer could run the Accurate model, which is not downloaded.
+    pub model_hint: Option<String>,
+    /// This computer, as the model advice describes it ("Apple M2 Pro · 32 GB").
+    pub machine: String,
+    /// The service being recorded (Phase 3).
+    pub recording: Option<record::RecordingView>,
+}
+
+/// Autopilot's settings on this computer (settings.json in its data folder).
+#[derive(Serialize, serde::Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub lyric_spotting: bool,
+    /// The speech model chosen; none: automatic, for this computer.
+    pub model: Option<String>,
+}
+
+impl Settings {
+    pub fn load(path: &std::path::Path) -> Settings {
+        std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(path, serde_json::to_string_pretty(self).unwrap_or_default()).map_err(|e| format!("Could not save the setting: {e}"))
+    }
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -107,15 +140,9 @@ pub fn update(app: &AppHandle, f: impl FnOnce(&mut View)) {
     drop(v);
     let _ = app.emit("autopilot:view", &view);
     listen::sync_lyrics(app, &view);
-}
-
-/// Whether lyric spotting is on, from the settings file.
-fn load_lyric_spotting(path: &std::path::Path) -> bool {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .and_then(|v| v.get("lyricSpotting").and_then(|b| b.as_bool()))
-        .unwrap_or(false)
+    if let Some(r) = app.try_state::<Arc<record::Recorder>>() {
+        r.view_changed(&view);
+    }
 }
 
 pub fn show(app: &AppHandle) {
@@ -169,12 +196,13 @@ fn step(state: State<'_, Arc<App>>) -> Result<(), String> {
 /// The follower's decision, sent to Altar Studio against the Live it was made on. Returns the
 /// command's id; the answer arrives as `last_result` in the view.
 #[tauri::command]
-fn send_command(state: State<'_, Arc<App>>, command: wire::Command) -> Result<String, String> {
+fn send_command(state: State<'_, Arc<App>>, recorder: State<'_, Arc<record::Recorder>>, command: wire::Command) -> Result<String, String> {
     let revision = state.view.lock().ok().and_then(|v| v.live.as_ref().map(|l| l.revision)).ok_or("Nothing is live")?;
     if state.out.lock().map(|o| o.is_none()).unwrap_or(true) {
         return Err("Not connected to Altar Studio".into());
     }
     let id = wire::new_key()[..16].to_string();
+    recorder.command(&id, &command);
     state.send(wire::ToStudio::Command { id: id.clone(), expected_revision: revision, command });
     Ok(id)
 }
@@ -206,19 +234,27 @@ pub fn run() {
                 Some(dir) => PathBuf::from(dir),
                 None => app.path().app_local_data_dir()?.join("speech-models"),
             };
-            let model = launch.as_ref().and_then(|l| l.model.clone()).unwrap_or_else(|| altar_speech::DEFAULT_MODEL.to_string());
             let device = launch.as_ref().and_then(|l| l.device.clone());
             let settings_path = app.path().app_local_data_dir()?.join("settings.json");
+            let settings = Settings::load(&settings_path);
+            // The model: Autopilot's own choice, automatic (for this computer) unless one was chosen.
+            let choice = listen::effective_model(&models_dir, settings.model.as_deref());
             let view = View {
                 link: if launched { "connecting" } else { "standalone" },
-                model,
+                model: choice.model,
+                model_choice: settings.model.clone().unwrap_or_else(|| "auto".into()),
+                model_warning: choice.warning,
+                model_hint: choice.hint,
+                machine: altar_speech::machine().summary.clone(),
                 device,
                 version: app.package_info().version.to_string(),
-                lyric_spotting: load_lyric_spotting(&settings_path),
+                lyric_spotting: settings.lyric_spotting,
                 ..View::default()
             };
             app.manage(Arc::new(App { launch: launch.clone(), models_dir, settings_path, view: Mutex::new(view), out: Mutex::new(None) }));
             app.manage(listen::ListenState::default());
+            app.manage(Arc::new(record::Recorder::default()));
+            record::watch(handle.clone());
 
             if background {
                 #[cfg(target_os = "macos")]
@@ -262,10 +298,26 @@ pub fn run() {
             listen::listen_status,
             listen::lyric_model,
             listen::set_lyric_spotting,
+            record::recording_start,
+            record::recording_stop,
+            record::recordings_list,
+            record::recording_read,
+            record::recording_delete,
+            record::recording_reveal,
+            record::recording_transcribe,
+            record::recording_transcribe_cancel,
             net::pair,
             net::connect_to,
             net::forget,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Altar Studio Autopilot");
+        .build(tauri::generate_context!())
+        .expect("error while running Altar Studio Autopilot")
+        .run(|app, event| {
+            // A recording in progress is closed properly however Autopilot ends.
+            if let tauri::RunEvent::Exit = event {
+                if let Some(r) = app.try_state::<Arc<record::Recorder>>() {
+                    r.stop();
+                }
+            }
+        });
 }

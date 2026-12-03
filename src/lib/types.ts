@@ -828,4 +828,6 @@ export interface AppSettings {
   fonts?: { song?: FontChoice; scripture?: FontChoice; presentation?: FontChoice };
   /** Document import: the parser used for each target, and each parser's options by parser ID. */
   parsers?: { defaults?: { word?: string; prayer?: string }; options?: Record<string, Record<string, boolean | number | string>> };
+  /** Autopilot: color the line of a song or hymn being sung on the audience screen. Unset = off. */
+  sungLine?: { on: boolean; color: string };
 }

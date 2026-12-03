@@ -44,6 +44,7 @@ export type Action =
   | { kind: "returnToWord"; itemId: string; index: number; why: string }
   | { kind: "suggest"; itemId: string; index: number; why: string };
 
+/** The follower's timings and thresholds. Measuring recordings (Phase 3) tries other values. */
 export interface FollowerSettings {
   /** Commentary on a verse longer than this puts the Word slide in Preview (a suggestion). */
   commentaryMs: number;
@@ -51,9 +52,37 @@ export interface FollowerSettings {
   dedupeMs: number;
   /** After a command, wait this long (or for Live to change) before the next. */
   busyMs: number;
+  /** Reading a passage: words heard in order, how many of them uncommon, and how closely packed. */
+  readWords: number;
+  readStrong: number;
+  readDensity: number;
+  /** Words of the next verse heard before stepping to it (one fewer for a short verse). */
+  stepWords: number;
+  /** Words of a later verse heard before jumping to it. */
+  gotoWords: number;
+  /** Uncommon words of The Word's next slide heard before suggesting it. */
+  bodyStrong: number;
+  /** Words of a song line heard in order (up to the line's length) to place the singer on it. */
+  lineWords: number;
+  /** A jump to another section of a song: uncommon words, and the share of the line heard. */
+  jumpStrong: number;
+  jumpCover: number;
 }
 
-export const DEFAULT_SETTINGS: FollowerSettings = { commentaryMs: 45_000, dedupeMs: 15_000, busyMs: 2_500 };
+export const DEFAULT_SETTINGS: FollowerSettings = {
+  commentaryMs: 45_000,
+  dedupeMs: 15_000,
+  busyMs: 2_500,
+  readWords: 3,
+  readStrong: 2,
+  readDensity: 0.4,
+  stepWords: 3,
+  gotoWords: 4,
+  bodyStrong: 4,
+  lineWords: 3,
+  jumpStrong: 2,
+  jumpCover: 0.6,
+};
 
 export interface FollowerView {
   /** idle: nothing to follow · word: The Word is live · reading / commenting / finished: a passage
@@ -339,7 +368,7 @@ export class Follower {
     }
     // Or a run of the slide's text.
     const body = words(lines.slice(1).join(" "));
-    if (body.length >= 6 && align(toks.slice(-20), body).strong >= 4) return this.suggestSlide(live, next, `Heard the next slide's text: “${heading}”`, now);
+    if (body.length >= 6 && align(toks.slice(-20), body).strong >= this.settings.bodyStrong) return this.suggestSlide(live, next, `Heard the next slide's text: “${heading}”`, now);
     return null;
   }
 
@@ -376,9 +405,9 @@ export class Follower {
       if (!line.words.length) continue;
       const a = align(tail, line.words);
       const cover = a.count / line.words.length;
-      if (a.count < Math.min(3, line.words.length) || (line.strong > 0 && a.strong < 1)) continue;
+      if (a.count < Math.min(this.settings.lineWords, line.words.length) || (line.strong > 0 && a.strong < 1)) continue;
       // A jump needs stronger evidence than carrying on.
-      if (c.jump && (a.strong < 2 || cover < 0.6)) continue;
+      if (c.jump && (a.strong < this.settings.jumpStrong || cover < this.settings.jumpCover)) continue;
       const score = a.strong * 2 + a.count + cover - (c.jump ? 2 : 0);
       if (!best || score > best.score) best = { li: c.li, score };
     }
@@ -496,7 +525,8 @@ export class Follower {
     // Follow the reading: the last words heard, in order, against the passage from where we are.
     const a = align(toks.slice(-14), r.words, r.cursor - 4, r.cursor + 70);
     const span = a.at.length ? a.at[a.at.length - 1] - a.at[0] + 1 : 0;
-    const reading = a.count >= 3 && a.strong >= 2 && a.count / span >= 0.4;
+    const { readWords, readStrong, readDensity } = this.settings;
+    const reading = a.count >= readWords && a.strong >= readStrong && a.count / span >= readDensity;
     if (reading) {
       r.lastMatchAt = now;
       r.commenting = false;
@@ -518,9 +548,9 @@ export class Follower {
       const inNext = (slide: number) => a.at.filter((p) => r.slideOf[p] === slide).length;
       const next = live.index + 1;
       const short = (slide: number) => r.ends[slide] - r.starts[slide] + 1 <= 5;
-      if (next < r.starts.length && inNext(next) >= (short(next) ? 2 : 3)) return this.act({ kind: "step", why: `Reading verse ${this.verseOf(next) ?? next + 1}` }, now);
+      if (next < r.starts.length && inNext(next) >= this.settings.stepWords - (short(next) ? 1 : 0)) return this.act({ kind: "step", why: `Reading verse ${this.verseOf(next) ?? next + 1}` }, now);
       const at = r.slideOf[r.cursor];
-      if (at > next && inNext(at) >= 4) return this.act({ kind: "goto", index: at, why: `Reading verse ${this.verseOf(at) ?? at + 1}` }, now);
+      if (at > next && inNext(at) >= this.settings.gotoWords) return this.act({ kind: "goto", index: at, why: `Reading verse ${this.verseOf(at) ?? at + 1}` }, now);
     }
     return null;
   }

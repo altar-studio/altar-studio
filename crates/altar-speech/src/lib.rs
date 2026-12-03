@@ -13,8 +13,10 @@
 //! they are sung, with a small keyword-spotting model of its own ([`lyrics`]).
 
 mod lyrics;
+mod machine;
 
 pub use lyrics::{LyricHit, LyricSong};
+pub use machine::{ACCURATE_MODEL, Machine, ModelAdvice, STANDARD_MODEL, automatic_model, machine, model_warning};
 
 use std::fmt;
 use std::fs;
@@ -375,6 +377,8 @@ pub trait Events: Send + Sync + 'static {
     fn level(&self, level: &Level);
     /// A line of the song given to [`Listener::set_lyrics`], spotted being sung.
     fn lyric(&self, _hit: &LyricHit) {}
+    /// The audio as it is transcribed: 16 kHz mono, in the order it arrived (Autopilot records it).
+    fn audio(&self, _samples: &[f32]) {}
 }
 
 /// Listening sessions on one computer: one at a time, each replacing the last.
@@ -503,15 +507,30 @@ impl Listener {
 
     #[allow(clippy::too_many_arguments)]
     fn listen(&self, session: u64, model: &CatalogModel, model_dir: &Path, models_dir: &Path, vad_path: &Path, device: Option<&str>, stop: &AtomicBool) -> std::result::Result<(), String> {
-        let mut transcriber = Transcriber::new(create_recognizer(model.engine, model_dir)?, create_vad(vad_path)?);
+        let mut transcriber = Transcriber::new(create_recognizer(model.engine, model_dir)?, create_vad(vad_path)?, Clock::Real(Instant::now()));
         if stop.load(Ordering::SeqCst) {
             return Ok(());
         }
         let (tx, rx) = mpsc::channel::<Vec<f32>>();
         let (err_tx, err_rx) = mpsc::channel::<String>();
         // The stream lives (and is dropped) on this thread: it is not Send on every platform.
-        let (stream, rate, input) = open_input(device, tx, err_tx)?;
-        stream.play().map_err(|e| format!("Could not start the audio input: {e}"))?;
+        #[cfg(debug_assertions)]
+        let test_audio = std::env::var("ALTAR_SPEECH_DEV_WAV").ok();
+        #[cfg(not(debug_assertions))]
+        let test_audio: Option<String> = None;
+        let (stream, rate, input) = match test_audio {
+            #[cfg(debug_assertions)]
+            Some(path) => {
+                let (rate, name) = dev_feed(&path, tx)?;
+                drop(err_tx);
+                (None, rate, name)
+            }
+            _ => {
+                let (stream, rate, input) = open_input(device, tx, err_tx)?;
+                stream.play().map_err(|e| format!("Could not start the audio input: {e}"))?;
+                (Some(stream), rate, input)
+            }
+        };
         let resampler = if rate as i32 != SAMPLE_RATE {
             Some(LinearResampler::create(rate as i32, SAMPLE_RATE).ok_or("Could not resample the audio input")?)
         } else {
@@ -520,7 +539,7 @@ impl Listener {
         self.set_status(SpeechStatus { session, state: "listening", model: Some(model.id.into()), device: device.map(str::to_string), input: Some(input), message: None });
 
         let events = self.events.clone();
-        let mut emit = |utterance: u64, text: String, is_final: bool| {
+        let mut emit = |_at: Duration, utterance: u64, text: String, is_final: bool| {
             #[cfg(debug_assertions)]
             if is_final {
                 eprintln!("[speech] #{utterance}: {text}");
@@ -575,6 +594,7 @@ impl Listener {
                 Some(r) => r.resample(&samples, false),
                 None => samples,
             };
+            self.events.audio(&samples);
             transcriber.push(&samples, true, &mut emit);
             if let Some(spotter) = &mut lyrics.spotter {
                 spotter.push(&samples, &mut |song, text| {
@@ -777,7 +797,27 @@ where
     device.build_input_stream(config, on_data, on_error, None)
 }
 
-/// Utterance segmentation and decoding, separate from audio capture so it can be tested on files.
+/// The transcriber's time. Listening uses the real clock. Transcribing a file uses the audio's own
+/// time plus the time decoding takes, as if the file were arriving live on this computer: results
+/// carry the time they would have arrived, and partial results are paced as they would be.
+enum Clock {
+    Real(Instant),
+    Simulated(Duration),
+}
+
+fn decode(recognizer: &OfflineRecognizer, clock: &mut Clock, samples: &[f32]) -> String {
+    let started = Instant::now();
+    let stream = recognizer.create_stream();
+    stream.accept_waveform(SAMPLE_RATE, samples);
+    recognizer.decode(&stream);
+    let text = stream.get_result().map(|r| r.text.trim().to_string()).unwrap_or_default();
+    if let Clock::Simulated(t) = clock {
+        *t += started.elapsed();
+    }
+    text
+}
+
+/// Utterance segmentation and decoding, separate from audio capture so it can run on files.
 struct Transcriber {
     recognizer: OfflineRecognizer,
     vad: VoiceActivityDetector,
@@ -786,29 +826,31 @@ struct Transcriber {
     offset: usize,
     speaking: bool,
     utterance: u64,
-    next_partial: Instant,
+    clock: Clock,
+    next_partial: Duration,
 }
 
 impl Transcriber {
-    fn new(recognizer: OfflineRecognizer, vad: VoiceActivityDetector) -> Self {
-        Transcriber { recognizer, vad, buffer: Vec::new(), offset: 0, speaking: false, utterance: 1, next_partial: Instant::now() }
+    fn new(recognizer: OfflineRecognizer, vad: VoiceActivityDetector, clock: Clock) -> Self {
+        Transcriber { recognizer, vad, buffer: Vec::new(), offset: 0, speaking: false, utterance: 1, clock, next_partial: Duration::ZERO }
     }
 
-    fn decode(&self, samples: &[f32]) -> String {
-        let stream = self.recognizer.create_stream();
-        stream.accept_waveform(SAMPLE_RATE, samples);
-        self.recognizer.decode(&stream);
-        stream.get_result().map(|r| r.text.trim().to_string()).unwrap_or_default()
+    fn now(&self) -> Duration {
+        match &self.clock {
+            Clock::Real(origin) => origin.elapsed(),
+            Clock::Simulated(t) => *t,
+        }
     }
 
-    /// Feed 16 kHz samples; `emit(utterance, text, final)` gets partial and final text.
-    fn push(&mut self, samples: &[f32], partials: bool, emit: &mut impl FnMut(u64, String, bool)) {
+    /// Feed 16 kHz samples; `emit(at, utterance, text, final)` gets partial and final text, with
+    /// the transcriber's time.
+    fn push(&mut self, samples: &[f32], partials: bool, emit: &mut impl FnMut(Duration, u64, String, bool)) {
         self.buffer.extend_from_slice(samples);
         while self.offset + VAD_WINDOW <= self.buffer.len() {
             self.vad.accept_waveform(&self.buffer[self.offset..self.offset + VAD_WINDOW]);
             if !self.speaking && self.vad.detected() {
                 self.speaking = true;
-                self.next_partial = Instant::now() + Duration::from_millis(500);
+                self.next_partial = self.now() + Duration::from_millis(500);
             }
             self.offset += VAD_WINDOW;
         }
@@ -819,19 +861,19 @@ impl Transcriber {
             self.offset = self.offset.saturating_sub(cut);
         }
         // Partial text while the speaker continues, at a pace the computer can sustain.
-        if partials && self.speaking && Instant::now() >= self.next_partial {
+        if partials && self.speaking && self.now() >= self.next_partial {
             let started = Instant::now();
-            let text = self.decode(&self.buffer);
-            self.next_partial = Instant::now() + Duration::from_millis(600).max(started.elapsed() * 2);
+            let text = decode(&self.recognizer, &mut self.clock, &self.buffer);
+            self.next_partial = self.now() + Duration::from_millis(600).max(started.elapsed() * 2);
             if !text.is_empty() {
-                emit(self.utterance, text, false);
+                emit(self.now(), self.utterance, text, false);
             }
         }
         while let Some(segment) = self.vad.front() {
             self.vad.pop();
-            let text = self.decode(segment.samples());
+            let text = decode(&self.recognizer, &mut self.clock, segment.samples());
             if !text.is_empty() {
-                emit(self.utterance, text, true);
+                emit(self.now(), self.utterance, text, true);
                 self.utterance += 1;
             }
             self.buffer.clear();
@@ -841,10 +883,196 @@ impl Transcriber {
     }
 
     /// Decode what is left when listening stops.
-    fn finish(&mut self, emit: &mut impl FnMut(u64, String, bool)) {
+    fn finish(&mut self, emit: &mut impl FnMut(Duration, u64, String, bool)) {
         self.vad.flush();
         self.push(&[], false, emit);
     }
+}
+
+/* ---------------- Transcribing a recording ---------------- */
+
+/// Text from a recording, at the time (ms from the start of the file) it would have arrived live.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct TimedTranscript {
+    pub t: u64,
+    pub utterance: u64,
+    pub text: String,
+    #[serde(rename = "final")]
+    pub is_final: bool,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct FileTranscription {
+    pub model: String,
+    pub audio_ms: u64,
+    /// Time spent decoding: compared with `audio_ms`, how hard the model works on this computer.
+    pub decode_ms: u64,
+    /// The most the model fell behind the audio (it keeps up when this stays near zero).
+    pub max_behind_ms: u64,
+    pub transcripts: Vec<TimedTranscript>,
+}
+
+/// Transcribe a WAV file (a recording) with an installed model, the way listening would have on
+/// this computer: the same voice detection, partial results at the same pace, each result stamped
+/// with the time it would have arrived. `progress` gets 0..1.
+pub fn transcribe_file(models_dir: &Path, model: &str, wav: &Path, cancel: &AtomicBool, mut progress: impl FnMut(f32)) -> Result<FileTranscription> {
+    let m = catalog_model(model)?;
+    if m.engine == Engine::Keywords {
+        return Err(err(format!("{} is not a speech model", m.name)));
+    }
+    if !is_installed(models_dir, m) {
+        return Err(err(format!("Download the {} speech model first", m.name)));
+    }
+    let vad_path = models_dir.join("silero_vad.onnx");
+    if fs::metadata(&vad_path).map(|md| md.len() != SILERO_VAD.len() as u64).unwrap_or(true) {
+        fs::write(&vad_path, SILERO_VAD)?;
+    }
+    let mut reader = WavReader::open(wav)?;
+    let resampler = if reader.rate as i32 != SAMPLE_RATE { LinearResampler::create(reader.rate as i32, SAMPLE_RATE) } else { None };
+    let mut t = Transcriber::new(create_recognizer(m.engine, &models_dir.join(m.folder)).map_err(err)?, create_vad(&vad_path).map_err(err)?, Clock::Simulated(Duration::ZERO));
+    let mut out = FileTranscription { model: m.id.into(), ..Default::default() };
+    let mut decode = Duration::ZERO;
+    let mut fed = 0u64; // 16 kHz samples
+    let chunk = reader.rate as usize / 10; // 100 ms, as an input delivers it
+    let mut last_progress = Instant::now();
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(err("Cancelled"));
+        }
+        let samples = reader.read(chunk)?;
+        if samples.is_empty() {
+            break;
+        }
+        let samples = match &resampler {
+            Some(r) => r.resample(&samples, false),
+            None => samples,
+        };
+        fed += samples.len() as u64;
+        // The chunk arrives when its audio has been spoken; the transcriber starts on it then, or
+        // later if it is still busy with earlier audio.
+        let arrives = Duration::from_millis(fed * 1000 / SAMPLE_RATE as u64);
+        if let Clock::Simulated(now) = &mut t.clock {
+            out.max_behind_ms = out.max_behind_ms.max(now.saturating_sub(arrives).as_millis() as u64);
+            *now = (*now).max(arrives);
+        }
+        let before = t.now();
+        t.push(&samples, true, &mut |at, utterance, text, is_final| out.transcripts.push(TimedTranscript { t: at.as_millis() as u64, utterance, text, is_final }));
+        decode += t.now().saturating_sub(before);
+        if last_progress.elapsed() > Duration::from_millis(250) {
+            last_progress = Instant::now();
+            progress(reader.progress());
+        }
+    }
+    let before = t.now();
+    t.finish(&mut |at, utterance, text, is_final| out.transcripts.push(TimedTranscript { t: at.as_millis() as u64, utterance, text, is_final }));
+    decode += t.now().saturating_sub(before);
+    out.audio_ms = fed * 1000 / SAMPLE_RATE as u64;
+    out.decode_ms = decode.as_millis() as u64;
+    progress(1.0);
+    Ok(out)
+}
+
+/// Reads a PCM WAV file a little at a time (recordings run to hours), mixed to mono.
+struct WavReader {
+    file: BufReader<fs::File>,
+    rate: u32,
+    channels: usize,
+    bits: u16,
+    float: bool,
+    left: u64,
+    total: u64,
+}
+
+impl WavReader {
+    fn open(path: &Path) -> Result<Self> {
+        let mut file = BufReader::new(fs::File::open(path).map_err(|e| err(format!("Could not open {}: {e}", path.display())))?);
+        let mut head = [0u8; 12];
+        file.read_exact(&mut head)?;
+        if &head[0..4] != b"RIFF" || &head[8..12] != b"WAVE" {
+            return Err(err("Not a WAV file"));
+        }
+        let (mut rate, mut channels, mut bits, mut float) = (0u32, 0usize, 0u16, false);
+        loop {
+            let mut ch = [0u8; 8];
+            file.read_exact(&mut ch).map_err(|_| err("The WAV file has no audio"))?;
+            let size = u32::from_le_bytes([ch[4], ch[5], ch[6], ch[7]]) as u64;
+            match &ch[0..4] {
+                b"fmt " => {
+                    let mut f = vec![0u8; size as usize];
+                    file.read_exact(&mut f)?;
+                    let format = u16::from_le_bytes([f[0], f[1]]);
+                    channels = u16::from_le_bytes([f[2], f[3]]) as usize;
+                    rate = u32::from_le_bytes([f[4], f[5], f[6], f[7]]);
+                    bits = u16::from_le_bytes([f[14], f[15]]);
+                    // 0xFFFE (extensible): the real format is in the sub-format; PCM and float share it.
+                    float = format == 3 || (format == 0xFFFE && bits == 32 && f.get(24) == Some(&3));
+                }
+                b"data" => {
+                    if rate == 0 || channels == 0 || !(bits == 16 || (bits == 32 && float)) {
+                        return Err(err("Only 16-bit or 32-bit float WAV files can be read"));
+                    }
+                    // A recording cut short (Autopilot quit) may still have its first placeholder size.
+                    let total = if size == 0 || size == u32::MAX as u64 { u64::MAX } else { size };
+                    return Ok(WavReader { file, rate, channels, bits, float, left: total, total });
+                }
+                _ => {
+                    io::copy(&mut (&mut file).take(size + (size & 1)), &mut io::sink())?;
+                }
+            }
+        }
+    }
+
+    /// Up to `frames` mono samples; empty at the end.
+    fn read(&mut self, frames: usize) -> Result<Vec<f32>> {
+        let width = (self.bits / 8) as usize * self.channels;
+        let want = (frames * width) as u64;
+        let mut bytes = Vec::with_capacity(want.min(self.left) as usize);
+        (&mut self.file).take(want.min(self.left)).read_to_end(&mut bytes)?;
+        let whole = bytes.len() - bytes.len() % width;
+        self.left = self.left.saturating_sub(bytes.len() as u64);
+        let sample = |b: &[u8]| -> f32 {
+            if self.float { f32::from_le_bytes([b[0], b[1], b[2], b[3]]) } else { i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0 }
+        };
+        let size = (self.bits / 8) as usize;
+        Ok(bytes[..whole].chunks(width).map(|frame| frame.chunks(size).map(sample).sum::<f32>() / self.channels as f32).collect())
+    }
+
+    fn progress(&self) -> f32 {
+        if self.total == u64::MAX { 0.0 } else { 1.0 - self.left as f32 / self.total.max(1) as f32 }
+    }
+}
+
+/// Development only: `ALTAR_SPEECH_DEV_WAV=<file>` makes listening hear a WAV file, in real time,
+/// instead of the audio input (then silence), so the whole path can be tried without a microphone.
+#[cfg(debug_assertions)]
+fn dev_feed(path: &str, tx: mpsc::Sender<Vec<f32>>) -> std::result::Result<(u32, String), String> {
+    let mut reader = WavReader::open(Path::new(path)).map_err(|e| e.0)?;
+    let rate = reader.rate;
+    let name = format!("Test audio ({})", Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    eprintln!("[speech] hearing {path} instead of the audio input");
+    thread::Builder::new()
+        .name("speech-test-audio".into())
+        .spawn(move || {
+            let start = Instant::now();
+            let chunk = rate as usize / 10;
+            let mut sent = 0u64;
+            loop {
+                let mut samples = reader.read(chunk).unwrap_or_default();
+                if samples.is_empty() {
+                    samples = vec![0.0; chunk];
+                }
+                sent += samples.len() as u64;
+                if tx.send(samples).is_err() {
+                    return;
+                }
+                let due = Duration::from_millis(sent * 1000 / rate as u64);
+                thread::sleep(due.saturating_sub(start.elapsed()));
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    Ok((rate, name))
 }
 
 #[cfg(test)]
@@ -868,9 +1096,9 @@ mod tests {
             rate => LinearResampler::create(rate, SAMPLE_RATE).unwrap().resample(wave.samples(), true),
         };
 
-        let mut t = Transcriber::new(create_recognizer(engine, &dir).unwrap(), create_vad(&vad).unwrap());
+        let mut t = Transcriber::new(create_recognizer(engine, &dir).unwrap(), create_vad(&vad).unwrap(), Clock::Real(Instant::now()));
         let mut finals = Vec::new();
-        let mut emit = |u: u64, text: String, is_final: bool| {
+        let mut emit = |_at: Duration, u: u64, text: String, is_final: bool| {
             println!("{} #{u}: {text}", if is_final { "final  " } else { "partial" });
             if is_final {
                 finals.push(text);
@@ -882,6 +1110,68 @@ mod tests {
         }
         t.finish(&mut emit);
         assert!(!finals.is_empty(), "no text recognised");
+    }
+
+    /// Runs only when SPEECH_TEST_MODELS (a models folder) and SPEECH_TEST_WAV are set:
+    ///   SPEECH_TEST_MODELS=~/Library/Application\ Support/com.milton-black.altar-studio/speech-models SPEECH_TEST_WAV=x.wav cargo test transcribes_a_file -- --nocapture
+    #[test]
+    fn transcribes_a_file_with_live_timing() {
+        let (Ok(models), Ok(wav)) = (std::env::var("SPEECH_TEST_MODELS"), std::env::var("SPEECH_TEST_WAV")) else { return };
+        let model = std::env::var("SPEECH_TEST_MODEL").unwrap_or_else(|_| DEFAULT_MODEL.into());
+        let out = transcribe_file(Path::new(&models), &model, Path::new(&wav), &AtomicBool::new(false), |_| {}).unwrap();
+        for t in &out.transcripts {
+            println!("{:>7} ms {} #{}: {}", t.t, if t.is_final { "final  " } else { "partial" }, t.utterance, t.text);
+        }
+        println!("{} ms of audio, {} ms decoding, at most {} ms behind", out.audio_ms, out.decode_ms, out.max_behind_ms);
+        assert!(out.transcripts.iter().any(|t| t.is_final));
+        // Times only go forward, and nothing arrives before its audio could have been heard.
+        assert!(out.transcripts.windows(2).all(|w| w[0].t <= w[1].t));
+        assert!(out.transcripts.last().unwrap().t <= out.audio_ms + out.decode_ms + 1000);
+    }
+
+    #[test]
+    fn reads_wav_files_a_little_at_a_time() {
+        let path = std::env::temp_dir().join(format!("altar-wav-test-{}.wav", std::process::id()));
+        // 16-bit stereo at 8 kHz: 0.25 s of a ramp, left and right opposite.
+        let frames: Vec<(i16, i16)> = (0..2000).map(|i| (i as i16 * 10, -(i as i16) * 10)).collect();
+        let mut bytes = Vec::new();
+        let data = (frames.len() * 4) as u32;
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&8000u32.to_le_bytes());
+        bytes.extend_from_slice(&32000u32.to_le_bytes());
+        bytes.extend_from_slice(&4u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"LIST");
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(b"abc\0");
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data.to_le_bytes());
+        for (l, r) in &frames {
+            bytes.extend_from_slice(&l.to_le_bytes());
+            bytes.extend_from_slice(&r.to_le_bytes());
+        }
+        fs::write(&path, &bytes).unwrap();
+        let mut r = WavReader::open(&path).unwrap();
+        assert_eq!((r.rate, r.channels), (8000, 2));
+        let first = r.read(800).unwrap();
+        assert_eq!(first.len(), 800);
+        assert!(first.iter().all(|x| x.abs() < 1e-6), "stereo opposites mix to silence");
+        assert!((r.progress() - 0.4).abs() < 0.01);
+        let mut n = first.len();
+        loop {
+            let more = r.read(800).unwrap();
+            if more.is_empty() {
+                break;
+            }
+            n += more.len();
+        }
+        assert_eq!(n, 2000);
+        fs::remove_file(&path).unwrap();
     }
 
     /// Runs only when SPEECH_TEST_ARCHIVE points at a downloaded release archive.
@@ -982,7 +1272,7 @@ mod tests {
         let secs: u64 = std::env::var("SPEECH_TEST_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(20);
         let vad = std::env::temp_dir().join("altar-test-silero_vad.onnx");
         fs::write(&vad, SILERO_VAD).unwrap();
-        let mut t = Transcriber::new(create_recognizer(Engine::Moonshine, &dir).unwrap(), create_vad(&vad).unwrap());
+        let mut t = Transcriber::new(create_recognizer(Engine::Moonshine, &dir).unwrap(), create_vad(&vad).unwrap(), Clock::Real(Instant::now()));
         let (tx, rx) = mpsc::channel();
         let (etx, erx) = mpsc::channel();
         let host = cpal::default_host();
@@ -995,7 +1285,7 @@ mod tests {
         let resampler = (rate as i32 != SAMPLE_RATE).then(|| LinearResampler::create(rate as i32, SAMPLE_RATE).unwrap());
         println!("listening to {input} for {secs} s at {rate} Hz");
         let mut finals = Vec::new();
-        let mut emit = |u: u64, text: String, is_final: bool| {
+        let mut emit = |_at: Duration, u: u64, text: String, is_final: bool| {
             if is_final {
                 println!("final #{u}: {text}");
                 finals.push(text);

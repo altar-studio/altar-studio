@@ -1,11 +1,11 @@
 /* Autopilot's window: the link to Altar Studio, what is live and its text, what Autopilot hears,
- * and (Phase 0) a test button that asks Altar Studio to step Live forward. Following the speaker
- * arrives in Phase 1; until then Autopilot listens and shows, and the operator stays in control. */
+ * what the follower is doing, and (Phase 3) recordings of services and their measurements. */
 import * as React from "react";
-import { AlertTriangle, Download, EyeOff, Loader2, Mic, Music, Radio } from "lucide-react";
+import { AlertTriangle, Download, EyeOff, Info, Loader2, Mic, Music, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ConnectPanel } from "./Connect";
+import { RecordingPill, RecordingsPanel } from "./Recordings";
 import { useFollower } from "./follow/driver";
 import { api, errorMessage, listen, type InputDevice, type LyricHit, type SpeechModel, type SpeechStatus, type Transcript, type TypeMode, type View } from "./api";
 
@@ -32,6 +32,8 @@ export function App() {
   const [downloading, setDownloading] = React.useState<{ id: string; received: number; total: number } | null>(null);
   /** Network mode: the connect panel is open while connected. */
   const [choosing, setChoosing] = React.useState(false);
+  /** The recordings panel is open in place of Live. */
+  const [recordings, setRecordings] = React.useState(false);
   // A new connection closes the panel.
   const target = view?.network?.target;
   React.useEffect(() => setChoosing(false), [target]);
@@ -66,6 +68,7 @@ export function App() {
   if (!view) return null;
   const connected = view.link === "connected";
   const model = models.find((m) => m.id === view.model);
+  const accurate = models.find((m) => m.id === "parakeet-tdt-0.6b-v2-en");
 
   const step = () => {
     setError(null);
@@ -95,7 +98,11 @@ export function App() {
         <div className="font-display text-[15px] font-semibold tracking-tight">Autopilot</div>
         <LinkPill view={view} />
         <div className="ml-auto flex items-center gap-3 text-[11.5px] text-muted-foreground">
+          <RecordingPill view={view} onOpen={() => setRecordings(true)} />
           <span>Version {view.version}</span>
+          <Button size="sm" variant="ghost" onClick={() => setRecordings((r) => !r)}>
+            {recordings ? "Back to Live" : "Recordings"}
+          </Button>
           {view.network && view.link !== "standalone" && (
             <Button size="sm" variant="ghost" onClick={() => setChoosing((c) => !c)}>
               {choosing ? "Back to Live" : "Change Altar Studio"}
@@ -111,7 +118,12 @@ export function App() {
 
       <main className="grid min-h-0 flex-1 grid-cols-[1.25fr_1fr] gap-3 p-3">
         <section className="flex min-h-0 flex-col rounded-xl border border-hairline bg-panel">
-          {view.network && (choosing || view.link === "standalone" || view.link === "refused") ? (
+          {recordings ? (
+            <>
+              <CardTitle>Recordings</CardTitle>
+              <RecordingsPanel view={view} models={models} />
+            </>
+          ) : view.network && (choosing || view.link === "standalone" || view.link === "refused") ? (
             <>
               <CardTitle>Connect to Altar Studio</CardTitle>
               <ConnectPanel view={view} network={view.network} />
@@ -134,9 +146,10 @@ export function App() {
                   Speech model
                   <select
                     className="h-8 rounded-md border border-input bg-panel-sunken px-2 text-[12.5px] text-foreground"
-                    value={view.model}
+                    value={view.modelChoice}
                     onChange={(e) => choose(e.target.value, view.device)}
                   >
+                    <option value="auto">Automatic for this computer ({model?.name ?? view.model})</option>
                     {models.map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.name}
@@ -161,6 +174,22 @@ export function App() {
                   </select>
                 </label>
               </div>
+              {view.modelWarning && (
+                <div className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-2 text-[11.5px]">
+                  <AlertTriangle className="mt-px size-3.5 shrink-0 text-warning" />
+                  <span className="flex-1">{view.modelWarning}</span>
+                </div>
+              )}
+              {view.modelHint && accurate && !accurate.installed && (
+                <div className="flex items-center gap-2 rounded-lg border border-hairline px-2.5 py-2 text-[11.5px]">
+                  <Info className="size-3.5 shrink-0 text-brand" />
+                  <span className="flex-1">{view.modelHint}</span>
+                  <Button size="xs" variant="outline" disabled={!!downloading} onClick={() => void download(accurate.id)}>
+                    {downloading?.id === accurate.id ? <Loader2 className="animate-spin" /> : <Download />}
+                    {downloading?.id === accurate.id && downloading.total > 0 ? `${Math.round((downloading.received / downloading.total) * 100)}%` : `Download`}
+                  </Button>
+                </div>
+              )}
               {model && !model.installed && (
                 <div className="flex items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-2 text-[11.5px]">
                   <AlertTriangle className="size-3.5 shrink-0 text-warning" />

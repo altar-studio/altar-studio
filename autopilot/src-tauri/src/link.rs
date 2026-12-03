@@ -243,6 +243,8 @@ async fn session(app: &AppHandle, state: &Arc<App>, mut sink: Sink, mut source: 
                         }
                         #[cfg(debug_assertions)]
                         dev_script(app);
+                        #[cfg(debug_assertions)]
+                        dev_record(app);
                         *state.out.lock().unwrap() = Some(tx.clone());
                         update(app, |v| {
                             v.link = "connected";
@@ -265,14 +267,17 @@ async fn session(app: &AppHandle, state: &Arc<App>, mut sink: Sink, mut source: 
                         });
                         crate::listen::sync(app);
                     }
-                    ToAutopilot::Result { id, accepted, refusal, previewed, .. } => update(app, |v| {
-                        v.last_result = Some(CommandResult {
-                            id,
-                            accepted,
-                            message: refusal.map(|r| r.message().to_string()).unwrap_or_else(|| if previewed { "Put in Preview".into() } else { "Done".into() }),
-                            at: wire::now_ms(),
-                        });
-                    }),
+                    ToAutopilot::Result { id, accepted, refusal, previewed, revision } => {
+                        crate::record::recorder(app).result(&id, accepted, refusal, revision, previewed);
+                        update(app, |v| {
+                            v.last_result = Some(CommandResult {
+                                id,
+                                accepted,
+                                message: refusal.map(|r| r.message().to_string()).unwrap_or_else(|| if previewed { "Put in Preview".into() } else { "Done".into() }),
+                                at: wire::now_ms(),
+                            });
+                        })
+                    }
                     ToAutopilot::Planned { item_id, scriptures } => update(app, |v| v.planned = Some(crate::PlannedView { item_id, scriptures })),
                     ToAutopilot::Show => show(app),
                     ToAutopilot::Bye { reason } => return Ended::Bye(reason),
@@ -295,6 +300,26 @@ async fn session(app: &AppHandle, state: &Arc<App>, mut sink: Sink, mut source: 
             }
         }
     }
+}
+
+/// Development only: `ALTAR_AUTOPILOT_DEV_RECORD=1` starts recording at the first welcome (as if
+/// the operator had, with permission), for trying Phase 3 without clicking.
+#[cfg(debug_assertions)]
+fn dev_record(app: &AppHandle) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if std::env::var("ALTAR_AUTOPILOT_DEV_RECORD").is_err() || STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    // After the welcome's view update, so the recording starts with Live as it is.
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        match crate::record::recording_start(app, true) {
+            Ok(id) => eprintln!("[autopilot] recording {id}"),
+            Err(e) => eprintln!("[autopilot] could not record: {e}"),
+        }
+    });
 }
 
 /// Development only: `ALTAR_AUTOPILOT_DEV_SAY=<file>` replays the file's lines ("<seconds>|<text>")

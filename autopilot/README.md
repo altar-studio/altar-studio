@@ -5,7 +5,7 @@ speaker. Altar Studio stays in charge of Live: it runs the Autopilot Link (a Web
 tells Autopilot what is live and what the live item says, and carries out Autopilot's commands only
 when its own safety rules allow them.
 
-Status: **Phase 2 (beta branch)**.
+Status: **Phase 3 (beta branch)**.
 
 - **Phase 1, scriptures inside The Word:** while a Word item is live Autopilot opens announced
   scriptures (planned ones Live, others in Preview), steps verse by verse as they are read, holds
@@ -16,6 +16,12 @@ Status: **Phase 2 (beta branch)**.
   mode alike; Autopilot moving them Live itself is Phase 4. The line being sung is highlighted
   under Altar Studio's Live monitor and in Autopilot's window. A decision log per service records
   every suggestion and what the operator did, and the Autopilot menu shows the score.
+- **Phase 3, measuring:** the operator records a service (with the church's permission); the
+  recording is replayed through the follower and scored against what happened on Live: correct,
+  late and wrong decisions, moves missed, and how far ahead of the operator Autopilot was. The
+  follower's thresholds are settings a replay can change, and the audio can be transcribed again
+  with another model to compare models on the computer. The speech model is chosen for the
+  computer, and the line being sung can be colored on the audience screen.
 
 ## How the follower decides (Phase 1)
 
@@ -62,6 +68,75 @@ Studio's spoken-reference parser (`src/lib/spokenRefs.ts`).
   `<Altar Studio app data>/autopilot/logs/<date>-<service>.jsonl`, never leaving the computer.
   Outcomes: taken (the operator sent the suggestion Live within a minute), other (went elsewhere
   first), expired, missed (the operator moved within a followed item with no suggestion).
+
+## Measuring (Phase 3)
+
+**Recording.** Autopilot → Recordings → tick that the church has given permission → Start recording.
+A red "Recording" pill shows in Autopilot's window and "REC" in Altar Studio's Autopilot pill (the
+operator always knows). It stops on Stop, when Autopilot quits, or after 4 hours. A recording is a
+folder in Autopilot's app data (`recordings/<date> <time>/`, about 115 MB an hour), never uploaded:
+
+- `audio.wav`: what Autopilot heard, 16 kHz mono, kept on the recording's clock (stretches when
+  listening was off are silence), so another model's transcript lands at the same times;
+- `events.jsonl`: everything the follower was given, with `t` in ms from the start: `view` (Live,
+  the modes, the operator's hold, the planned scriptures), `item` (the live item's text),
+  `transcript`, `lyric`, `command` and Altar Studio's `result`, `listening`, `end`;
+- `meta.json`: versions, model, computer, modes, and (once closed) duration and counts.
+
+A crash leaves a usable recording: the WAV header is rewritten every 10 s of audio.
+
+**Measuring.** `src/measure/replay.ts` gives a recording's events to a fresh follower on the
+recording's clock, exactly as the window's driver does, optionally with other modes, other
+thresholds (`FollowerSettings`) or another transcript. It is open loop: Live follows the recording
+whatever the follower decides. `src/measure/score.ts` compares the decisions with what Live did:
+
+- **correct**: the next move on Live (within a minute) went where Autopilot said; *ahead by* is how
+  long before it (for a suggestion, how long the slide waited ready in Preview);
+- **late**: the operator had already moved there (at most 10 s before);
+- **wrong**: Live went somewhere else first, or nowhere within a minute;
+- **missed**: a move Autopilot is meant to make (a step within The Word, a passage or a song;
+  opening a passage from The Word; going back) that it did not decide.
+
+Autopilot's own moves during the service count as what happened unless the operator undid them
+within 10 s. Repeats of a decision before Live moved count once. Replayed as it was (same
+transcripts, modes and thresholds), a recording reproduces the live run's commands; the report
+says how many matched.
+
+In the app: Recordings → Measure shows the table and every wrong, late or missed decision with what
+was heard just before; the modes and the transcript can be changed there, and "Transcribe" runs
+the audio through another installed model (not while Autopilot is listening: measure after the
+service, or open Autopilot on its own). From the command line, for tuning across recordings:
+
+```bash
+npm run autopilot:measure -- <recording folder>... [--model <id>] [--types word:auto,songs:suggest] [--set stepWords=2,jumpCover=0.5] [--details] [--sweep]
+```
+
+`--sweep` tries each threshold over a range, one at a time, on all the recordings. To transcribe a
+recording again from the command line (writes `transcript-<model>.jsonl` beside it, with how much
+of real time decoding took and how far the model fell behind):
+
+```bash
+cd crates/altar-speech && cargo run --release --example transcribe -- <models folder> <model id> <recording folder>
+```
+
+Transcription runs as listening would on that computer: the same voice detection, partial results
+at the same pace, each result stamped with the time it would have arrived (decoding time included).
+
+**The speech model for the computer** (`crates/altar-speech/src/machine.rs`). The models run on the
+processor (sherpa-onnx's CPU build; the graphics card is not used), so Autopilot looks at the chip
+and memory. Apple Silicon Macs run the Accurate model (Parakeet, 460 MB); Intel Macs, and PCs with
+fewer than 8 logical processors or less than 16 GB, would fall behind with it, so "Automatic for
+this computer" (the default) uses Standard there and says why; choosing Accurate anyway shows a
+warning. A computer that could run Accurate but has not downloaded it gets a hint with a Download
+button. Warnings also show in Altar Studio's Autopilot pill. Measuring shows how fast each model
+really runs.
+
+**The line being sung on screen** (Settings → Autopilot, off at first): while Autopilot follows a
+song or hymn, the line being sung takes a color (chosen there) on the audience screen and the Live
+monitor, about a second after the singer starts it. The control window decides it from Autopilot's
+position, Live and the setting (`src/state/sungLine.ts`) and tells every window (`live:sung`,
+repeated every 3 s while a line is colored, so an audience window opened mid-song catches up); the
+scene renderer colors that line of the live slide (`src/render/sungLine.ts`).
 
 Altar Studio enforces its own rules on every command (coordinator.rs): the Word context (the Word
 item and slide a passage was opened from), Live only for planned or reopened passages, returns only
@@ -125,8 +200,11 @@ its own executable:
 
 ```bash
 cd autopilot
-CARGO_TARGET_DIR=../src-tauri/target npx tauri build --debug --no-bundle
+CARGO_TARGET_DIR="$PWD/../src-tauri/target" npx tauri build --debug --no-bundle
 ```
+
+(The path must be absolute: cargo runs in `autopilot/src-tauri`, where a relative one points back
+at `autopilot/src-tauri/target`. Or point Altar Studio at a build with `ALTAR_AUTOPILOT_PATH`.)
 
 Then run Altar Studio as usual (`npm run tauri dev` in the folder above) and switch Autopilot on in
 the control bar. To try it without clicking, a development build of Altar Studio switches it on by
@@ -141,7 +219,14 @@ ALTAR_AUTOPILOT_DEV=word:auto,show npm run tauri dev
 print `[autopilot]` and `[speech]` lines to that terminal.
 
 `ALTAR_AUTOPILOT_DEV=word:suggest,songs:suggest,demo2` is the Phase 2 variant: the sermon, then the
-sample "Amazing Grace" at 27 s, with the operator taking each suggestion 2.5 s after it appears.
+sample "Amazing Grace" at 27 s, with the operator taking each suggestion 2.5 s after it appears
+(and the sung line colored on screen, for that run only).
+
+Phase 3: `ALTAR_SPEECH_DEV_WAV=<wav>` makes listening (in both apps, development builds only) hear
+the file in real time instead of the audio input, then silence; `ALTAR_AUTOPILOT_DEV_RECORD=1`
+starts a recording as Autopilot connects. A synthesized service (`say -o line.wav
+--data-format=LEI16@16000 "…"` per line, placed at its time in one WAV) with `demo2` exercises the
+whole path, speech recognition included, and leaves a recording to measure.
 
 To try Phase 1 without speaking: `ALTAR_AUTOPILOT_DEV=word:auto,demo` has the control window put
 the sample sermon Live (and, 27 s later, open 1 Corinthians 13:4-7 as the operator would), and

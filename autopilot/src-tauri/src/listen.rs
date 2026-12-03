@@ -14,7 +14,8 @@ use altar_speech::{DownloadProgress, Events, InputDevice, Level, Listener, Lyric
 use autopilot_link::{ListenState as WireState, ListeningStatus, ToStudio};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::{App, View, update};
+use crate::record::recorder;
+use crate::{App, Settings, View, update};
 
 #[derive(Default)]
 pub struct ListenState {
@@ -31,13 +32,18 @@ struct LinkEvents(AppHandle);
 impl Events for LinkEvents {
     fn status(&self, status: &SpeechStatus) {
         let _ = self.0.emit("speech:status", status);
+        recorder(&self.0).listening(status.state, status.model.as_deref(), status.input.as_deref());
         report(&self.0);
     }
     fn transcript(&self, t: &Transcript) {
         let _ = self.0.emit("speech:transcript", t);
         // Numbered across listening sessions, so a restart (another model or input) never reuses one.
         let utterance = t.session * 10_000 + t.utterance;
+        recorder(&self.0).transcript(utterance, &t.text, t.is_final);
         self.0.state::<Arc<App>>().send(ToStudio::Transcript { utterance, text: t.text.clone(), is_final: t.is_final });
+    }
+    fn audio(&self, samples: &[f32]) {
+        recorder(&self.0).audio(samples);
     }
     fn level(&self, level: &Level) {
         let _ = self.0.emit("speech:level", level);
@@ -48,6 +54,7 @@ impl Events for LinkEvents {
     }
     fn lyric(&self, hit: &LyricHit) {
         let _ = self.0.emit("speech:lyric", hit);
+        recorder(&self.0).lyric(&hit.song, &hit.text);
     }
 }
 
@@ -68,13 +75,46 @@ pub fn report(app: &AppHandle) {
         _ => WireState::Off,
     };
     let model = status.model.as_deref().and_then(altar_speech::model_name).map(str::to_string);
-    app.state::<Arc<App>>().send(ToStudio::Listening(ListeningStatus {
+    let shared = app.state::<Arc<App>>();
+    let warning = shared.view.lock().ok().and_then(|v| v.model_warning.clone());
+    shared.send(ToStudio::Listening(ListeningStatus {
         state: wire_state,
         model,
         input: status.input.clone(),
         message: status.message.clone().or(problem),
         silent: status.state == "listening" && state.silent.load(Ordering::SeqCst),
+        recording: recorder(app).is_on(),
+        warning,
     }));
+}
+
+/// The model to listen with for a choice (none or "auto": automatic, for this computer), and what
+/// to tell the operator about it.
+pub fn effective_model(models_dir: &std::path::Path, choice: Option<&str>) -> altar_speech::ModelAdvice {
+    match choice.filter(|c| *c != "auto") {
+        Some(id) => altar_speech::ModelAdvice { model: id.to_string(), warning: altar_speech::model_warning(id), hint: None },
+        None => altar_speech::automatic_model(models_dir),
+    }
+}
+
+/// Work out the model again (after a choice or a download) and restart listening if it changed.
+async fn apply_model(app: &AppHandle, device: Option<String>) {
+    let shared = app.state::<Arc<App>>();
+    let choice = shared.view.lock().map(|v| v.model_choice.clone()).unwrap_or_default();
+    let advice = effective_model(&shared.models_dir, Some(&choice));
+    let changed = shared.view.lock().map(|v| v.model != advice.model || v.device != device).unwrap_or(true);
+    update(app, |v| {
+        v.model = advice.model;
+        v.model_warning = advice.warning;
+        v.model_hint = advice.hint;
+        v.device = device;
+    });
+    let l = listener(app);
+    if changed && l.status().state != "off" {
+        let _ = tauri::async_runtime::spawn_blocking(move || l.stop_and_wait(Duration::from_secs(3))).await;
+    }
+    sync(app);
+    report(app);
 }
 
 /// Listen exactly while Autopilot is connected and on for some resource type.
@@ -126,6 +166,10 @@ pub fn listen_status(app: AppHandle) -> SpeechStatus {
     listener(&app).status()
 }
 
+pub fn status(app: &AppHandle) -> SpeechStatus {
+    listener(app).status()
+}
+
 #[tauri::command]
 pub fn speech_models(state: State<'_, Arc<App>>) -> Vec<SpeechModel> {
     altar_speech::list_models(&state.models_dir)
@@ -141,10 +185,9 @@ pub fn lyric_model(state: State<'_, Arc<App>>) -> SpeechModel {
 #[tauri::command]
 pub fn set_lyric_spotting(app: AppHandle, on: bool) -> Result<(), String> {
     let path = app.state::<Arc<App>>().settings_path.clone();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&path, serde_json::json!({ "lyricSpotting": on }).to_string()).map_err(|e| format!("Could not save the setting: {e}"))?;
+    let mut settings = Settings::load(&path);
+    settings.lyric_spotting = on;
+    settings.save(&path)?;
     update(&app, |v| v.lyric_spotting = on);
     Ok(())
 }
@@ -168,24 +211,24 @@ pub async fn speech_model_download(app: AppHandle, id: String) -> Result<Vec<Spe
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| e.0)?;
-    sync(&app);
+    // A new download can change the automatic choice (the Accurate model on a fast computer).
+    let device = app.state::<Arc<App>>().view.lock().ok().and_then(|v| v.device.clone());
+    apply_model(&app, device).await;
     Ok(altar_speech::list_models(&dir))
 }
 
-/// Choose the speech model and audio input. Listening restarts with them if it was running.
+/// Choose the speech model ("auto": for this computer) and audio input, and remember the model on
+/// this computer. Listening restarts with them if it was running.
 #[tauri::command]
 pub async fn set_listen_choice(app: AppHandle, model: String, device: Option<String>) -> Result<(), String> {
-    if !altar_speech::list_models(&app.state::<Arc<App>>().models_dir).iter().any(|m| m.id == model) {
+    let shared = app.state::<Arc<App>>();
+    if model != "auto" && !altar_speech::list_models(&shared.models_dir).iter().any(|m| m.id == model) {
         return Err(format!("Unknown speech model {model}"));
     }
-    update(&app, |v| {
-        v.model = model;
-        v.device = device;
-    });
-    let l = listener(&app);
-    if l.status().state != "off" {
-        let _ = tauri::async_runtime::spawn_blocking(move || l.stop_and_wait(Duration::from_secs(3))).await;
-    }
-    sync(&app);
+    let mut settings = Settings::load(&shared.settings_path);
+    settings.model = (model != "auto").then(|| model.clone());
+    settings.save(&shared.settings_path)?;
+    update(&app, |v| v.model_choice = model);
+    apply_model(&app, device).await;
     Ok(())
 }

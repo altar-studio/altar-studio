@@ -247,6 +247,12 @@ pub struct ListeningStatus {
     /// Nothing at all has arrived from the input for a few seconds.
     #[serde(default)]
     pub silent: bool,
+    /// Autopilot is recording the service (Phase 3, with the church's permission).
+    #[serde(default)]
+    pub recording: bool,
+    /// The computer is too slow for the Accurate model, so a smaller one is used (or it may lag).
+    #[serde(default)]
+    pub warning: Option<String>,
 }
 
 /* ---------------- Altar Studio → Autopilot ---------------- */

@@ -1,7 +1,7 @@
 /* Typed bindings to the Rust core. When running in a plain browser (UI development without
  * Tauri), calls are routed to an in-memory mock backend so the interface can still be explored. */
 import { invoke as tauriInvoke, convertFileSrc, isTauri } from "@tauri-apps/api/core";
-import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
+import { emit as tauriEmit, listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   Asset,
   BiblePack,
@@ -36,6 +36,13 @@ export async function listen<T>(event: string, cb: (payload: T) => void): Promis
   if (inTauri) return tauriListen<T>(event, (e) => cb(e.payload));
   const m = await getMock();
   return m.mockListen<T>(event, cb);
+}
+
+/** Tell every window (the control window telling the outputs, for example). */
+export async function emitEvent(event: string, payload: unknown): Promise<void> {
+  if (inTauri) return tauriEmit(event, payload);
+  const m = await getMock();
+  m.mockEmit(event, payload);
 }
 
 export function assetUrl(path: string | undefined): string | undefined {
@@ -236,7 +243,17 @@ export interface AutopilotStatus {
   peer?: { host: string; version: string; local: boolean; deviceId?: string | null } | null;
   /** How Autopilot's suggestions went in this service. */
   stats?: { suggestions: number; taken: number; other: number; expired: number; missed: number; moves: number; refused: number; takeMs: number } | null;
-  listening?: { state: "off" | "loading" | "listening" | "error"; model?: string | null; input?: string | null; message?: string | null; silent: boolean } | null;
+  listening?: {
+    state: "off" | "loading" | "listening" | "error";
+    model?: string | null;
+    input?: string | null;
+    message?: string | null;
+    silent: boolean;
+    /** Autopilot is recording the service (with the church's permission). */
+    recording?: boolean;
+    /** The computer is too slow for the Accurate speech model, so a smaller one is used (or it may lag). */
+    warning?: string | null;
+  } | null;
   downloadUrl: string;
   /** Autopilot runs on another computer on the network. */
   remote: boolean;

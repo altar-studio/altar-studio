@@ -18,6 +18,7 @@ import { autopilotActive, useAutopilot } from "./autopilot";
 import { targetForItem, usePresent } from "./present";
 import { useService } from "./service";
 import { useWorkspace } from "./workspace";
+import { DEFAULT_SUNG_COLOR } from "./sungLine";
 
 async function open(req: Extract<AutopilotRequest, { kind: "open" }>) {
   const pack = currentBiblePack();
@@ -117,6 +118,8 @@ async function devDemo(mode: string) {
   await usePresent.getState().goLive({ ...target, index: 1 }, { skipTransition: true });
   await sleep(27_000);
   if (mode === "demo2") {
+    // The demo shows the line being sung colored on screen too (for this run only: not saved).
+    if (!useWorkspace.getState().settings.sungLine?.on) useWorkspace.setState((w) => ({ settings: { ...w.settings, sungLine: { on: true, color: DEFAULT_SUNG_COLOR } } }));
     const hymn = svc ? flattenItems(svc.data.items).find((f) => f.item.title.startsWith("Amazing Grace")) : undefined;
     const t = hymn ? targetForItem(hymn.item, hymn.group?.id) : null;
     console.info("[autopilot demo] the operator puts Amazing Grace Live");

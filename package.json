@@ -14,6 +14,7 @@
     "packs:lower-thirds": "node scripts/build-lower-third-packs.ts",
     "release:upload": "node scripts/release-upload.mjs",
     "release:linux": "bash scripts/linux/release-linux.sh",
+    "autopilot:measure": "node autopilot/scripts/measure.mjs",
     "prepare": "husky"
   },
   "dependencies": {

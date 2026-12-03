@@ -58,6 +58,41 @@ export interface View {
   studioName: string | null;
   /** Also spot the live song's lines as they are sung (saved on this computer). */
   lyricSpotting: boolean;
+  /** The speech model chosen: "auto" (for this computer) or a model id; `model` is the one in use. */
+  modelChoice: string;
+  /** This computer is too slow for the chosen (or the Accurate) model. */
+  modelWarning: string | null;
+  /** This computer could run the Accurate model, which is not downloaded. */
+  modelHint: string | null;
+  /** "Apple M2 Pro · 32 GB" */
+  machine: string;
+  /** The service being recorded. */
+  recording: RecordingView | null;
+}
+
+export interface RecordingView {
+  id: string;
+  /** ms since the epoch */
+  started: number;
+  bytes: number;
+}
+
+export interface RecordingSummary {
+  id: string;
+  started: number | null;
+  durationMs: number | null;
+  bytes: number;
+  /** Models it was transcribed with again. */
+  transcribed: string[];
+  titles: string[];
+  recording: boolean;
+}
+
+export interface RecordingData {
+  id: string;
+  meta: Record<string, unknown> | null;
+  events: string;
+  transcripts: Record<string, string>;
 }
 
 export interface SavedStudio {
@@ -137,6 +172,16 @@ export const api = {
   /** The lyric-spotting model (download it with `download`). */
   lyricModel: () => invoke<SpeechModel>("lyric_model"),
   setLyricSpotting: (on: boolean) => invoke<void>("set_lyric_spotting", { on }),
+  /** Record the service; `permission`: the operator confirmed the church allows it. */
+  recordingStart: (permission: boolean) => invoke<string>("recording_start", { permission }),
+  recordingStop: () => invoke<string | null>("recording_stop"),
+  recordings: () => invoke<RecordingSummary[]>("recordings_list"),
+  recordingRead: (id: string) => invoke<RecordingData>("recording_read", { id }),
+  recordingDelete: (id: string) => invoke<void>("recording_delete", { id }),
+  recordingReveal: (id: string) => invoke<void>("recording_reveal", { id }),
+  /** Transcribe a recording again with a model (progress: "recordings:progress"). */
+  recordingTranscribe: (id: string, model: string) => invoke<string>("recording_transcribe", { id, model }),
+  recordingTranscribeCancel: () => invoke<void>("recording_transcribe_cancel"),
   /** Pair with the Altar Studio at `address` ("192.168.1.20" or "192.168.1.20:47820") using its code. */
   pair: (address: string, port: number | null, code: string) => invoke<string>("pair", { address, port, code }),
   connectTo: (studioId: string | null) => invoke<void>("connect_to", { studioId }),

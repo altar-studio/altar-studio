@@ -18,6 +18,7 @@ import { useWorkspace } from "@/state/workspace";
 import { SECTIONS, useUI } from "@/state/ui";
 import { DEFAULT_SPEECH_MODEL, useSpeech } from "@/state/speech";
 import { useAutopilot } from "@/state/autopilot";
+import { DEFAULT_SUNG_COLOR } from "@/state/sungLine";
 import { DownloadProgress, LevelMeter, SilentWarning, downloadSpeechModel, installSpeechModelFromFile, toggleListening } from "../resources/Listening";
 import { OutputsPanel } from "../OutputsDialog";
 import { SHORTCUTS } from "../keyboard";
@@ -828,6 +829,9 @@ function ListeningSettings() {
 function AutopilotSettings() {
   const status = useAutopilot((s) => s.status);
   const net = status.network;
+  const sungLine = useWorkspace((x) => x.settings.sungLine);
+  const update = useWorkspace((x) => x.updateSettings);
+  const sungColor = sungLine?.color ?? DEFAULT_SUNG_COLOR;
   const act = (what: string, p: Promise<unknown>) => void p.catch((e) => toast.error(`Could not ${what}`, { description: errorMessage(e) }));
   const remove = async (deviceId: string, name: string) => {
     const ok = await confirmDialog("Autopilot on that computer will no longer be able to connect. Pairing it again needs a new code.", `Remove ${name}?`);
@@ -839,6 +843,32 @@ function AutopilotSettings() {
       title="Autopilot"
       description="Autopilot is a separate app that listens to the service and follows it. Switch it on for The Word or songs and hymns in the control bar. Altar Studio stays in charge of Live and applies its safety rules to everything Autopilot asks."
     >
+      <Card>
+        <div className="text-sm font-medium">Songs and hymns on screen</div>
+        <Label className="gap-2">
+          <Switch checked={!!sungLine?.on} onCheckedChange={(on) => void update({ sungLine: { on, color: sungColor } })} />
+          Color the line being sung on the audience screen
+        </Label>
+        <p className="-mt-2 pl-11 text-xs text-muted-foreground">
+          While Autopilot follows a song or hymn, the line the worship leader is singing changes color, about a second after it starts (the time speech recognition needs). A stream that
+          shows the audience screen shows it too.
+        </p>
+        {sungLine?.on && (
+          <div className="flex items-center gap-3 pl-11">
+            <input
+              type="color"
+              aria-label="Color of the line being sung"
+              className="h-8 w-12 cursor-pointer rounded border border-input bg-transparent"
+              value={sungColor}
+              onChange={(e) => void update({ sungLine: { on: true, color: e.target.value } })}
+            />
+            <span className="rounded bg-black px-3 py-1 text-sm font-semibold">
+              <span className="text-white">Amazing grace, </span>
+              <span style={{ color: sungColor }}>how sweet the sound</span>
+            </span>
+          </div>
+        )}
+      </Card>
       <Card>
         <div>
           <div className="font-semibold">Where Autopilot runs</div>

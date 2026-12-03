@@ -5,6 +5,7 @@ import * as React from "react";
 import type { FxSettings, Frame, RenderSlide } from "@/lib/types";
 import { FX, FX_EASING } from "./fx";
 import { BackgroundLayer, ForegroundVideo, OverlayStack, ScaledCanvas, SlideContent, type RenderMode } from "./SlideRenderer";
+import { SungLineContext, useSungLine } from "./sungLine";
 
 interface Outgoing {
   n: number;
@@ -41,6 +42,8 @@ export function SceneView({
   canvas: { w: number; h: number };
   className?: string;
 }) {
+  // The line of a song being sung, colored while Autopilot follows it (an option).
+  const sung = useSungLine();
   // Remember the last committed content slide so a retained background keeps playing behind a
   // timed transition insert (BKG05, BRK06).
   const lastContent = React.useRef<RenderSlide | null>(null);
@@ -151,57 +154,59 @@ export function SceneView({
   );
 
   return (
-    <ScaledCanvas canvas={canvas} className={className}>
-      {content && (
-        <div ref={contentRef} className="absolute inset-0">
-          <BackgroundLayer
-            key={content.background.key}
-            bg={content.background}
-            mode={mode}
-            playing={playing && !stopped}
-            restartNonce={media.restartNonce}
-            muted={!audible}
-            volume={media.volume}
-          />
-          {content.media && !stopped && (
-            <ForegroundVideo
-              key={content.media.key}
-              media={content.media}
+    <SungLineContext.Provider value={sung}>
+      <ScaledCanvas canvas={canvas} className={className}>
+        {content && (
+          <div ref={contentRef} className="absolute inset-0">
+            <BackgroundLayer
+              key={content.background.key}
+              bg={content.background}
               mode={mode}
-              playing={playing}
+              playing={playing && !stopped}
               restartNonce={media.restartNonce}
               muted={!audible}
               volume={media.volume}
             />
-          )}
-          <div
-            ref={textRef}
-            key={`${content.id}:${run.epoch}`}
-            // A lower third brings its own text animation; other slides fade in.
-            className={out || content.ltMotion?.motion.enabled ? "absolute inset-0" : "absolute inset-0 animate-in fade-in-0 duration-150"}
-          >
-            <SlideContent slide={content} mode={mode} clearText={frame.clearText} ltEnter={run.slideId === content.id ? run.enter : true} onLtGone={() => markLtGone(content.id)} onLtBack={() => markLtGone(content.id, false)} />
+            {content.media && !stopped && (
+              <ForegroundVideo
+                key={content.media.key}
+                media={content.media}
+                mode={mode}
+                playing={playing}
+                restartNonce={media.restartNonce}
+                muted={!audible}
+                volume={media.volume}
+              />
+            )}
+            <div
+              ref={textRef}
+              key={`${content.id}:${run.epoch}`}
+              // A lower third brings its own text animation; other slides fade in.
+              className={out || content.ltMotion?.motion.enabled ? "absolute inset-0" : "absolute inset-0 animate-in fade-in-0 duration-150"}
+            >
+              <SlideContent slide={content} mode={mode} clearText={frame.clearText} ltEnter={run.slideId === content.id ? run.enter : true} onLtGone={() => markLtGone(content.id)} onLtBack={() => markLtGone(content.id, false)} />
+            </div>
           </div>
-        </div>
-      )}
-      {!transitionSlide && outLayer}
-      {ltOutLayer}
-      {!frame.hideOverlays && !stopped && <OverlayStack cues={frame.overlays} mode={mode} canvas={canvas} clearText={frame.clearText} />}
-      {transitionSlide && (
-        <div ref={transRef} className="absolute inset-0">
-          <BackgroundLayer bg={transitionSlide.background} mode={mode} muted />
-          <SlideContent slide={transitionSlide} mode={mode} />
-        </div>
-      )}
-      {transitionSlide && outLayer}
-      {overridden && frame.mode === "logo" && frame.logo && (
-        <div className="absolute inset-0">
-          <BackgroundLayer bg={frame.logo.background} mode={mode} muted />
-          <SlideContent slide={frame.logo} mode={mode} />
-        </div>
-      )}
-      {overridden && (frame.mode === "black" || !frame.logo) && <div className="absolute inset-0 bg-black" />}
-    </ScaledCanvas>
+        )}
+        {!transitionSlide && outLayer}
+        {ltOutLayer}
+        {!frame.hideOverlays && !stopped && <OverlayStack cues={frame.overlays} mode={mode} canvas={canvas} clearText={frame.clearText} />}
+        {transitionSlide && (
+          <div ref={transRef} className="absolute inset-0">
+            <BackgroundLayer bg={transitionSlide.background} mode={mode} muted />
+            <SlideContent slide={transitionSlide} mode={mode} />
+          </div>
+        )}
+        {transitionSlide && outLayer}
+        {overridden && frame.mode === "logo" && frame.logo && (
+          <div className="absolute inset-0">
+            <BackgroundLayer bg={frame.logo.background} mode={mode} muted />
+            <SlideContent slide={frame.logo} mode={mode} />
+          </div>
+        )}
+        {overridden && (frame.mode === "black" || !frame.logo) && <div className="absolute inset-0 bg-black" />}
+      </ScaledCanvas>
+    </SungLineContext.Provider>
   );
 }
 
