@@ -210,7 +210,14 @@ export interface PlannedScripture {
 /** `autopilot:request`: what Autopilot asks the control window to lay out and send Live (or to Preview). */
 export type AutopilotRequest =
   | { kind: "open"; requestId: string; passage: AutopilotPassage; fromVerse: number | null; live: boolean }
-  | { kind: "word"; requestId: string; itemId: string; index: number; live: boolean };
+  | { kind: "slide"; requestId: string; itemId: string; index: number; live: boolean };
+
+/** `autopilot:following`: the slide and line Autopilot hears in the live item (null: not following). */
+export interface AutopilotFollowing {
+  itemId: string;
+  slide: number;
+  line: number | null;
+}
 
 /* ---------------- Autopilot ---------------- */
 export type AutopilotMode = "off" | "suggest" | "auto";
@@ -227,6 +234,8 @@ export interface AutopilotStatus {
   message?: string | null;
   /** The computer Autopilot runs on, while connected. */
   peer?: { host: string; version: string; local: boolean; deviceId?: string | null } | null;
+  /** How Autopilot's suggestions went in this service. */
+  stats?: { suggestions: number; taken: number; other: number; expired: number; missed: number; moves: number; refused: number; takeMs: number } | null;
   listening?: { state: "off" | "loading" | "listening" | "error"; model?: string | null; input?: string | null; message?: string | null; silent: boolean } | null;
   downloadUrl: string;
   /** Autopilot runs on another computer on the network. */

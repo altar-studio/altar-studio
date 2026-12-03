@@ -128,6 +128,9 @@ pub enum ToStudio {
     },
     /// Autopilot's listening state, shown in Altar Studio's status pill.
     Listening(ListeningStatus),
+    /// Where Autopilot hears the live item: the slide and the line being sung or read (lines of the
+    /// slide's text, from 0), so Altar Studio can highlight it. `line` none: not following.
+    Following { item_id: String, slide: usize, line: Option<usize> },
     Ping { at: u64 },
     Pong { at: u64 },
     /// Network mode, first message of a pairing connection: Autopilot's half of the key exchange
@@ -177,8 +180,10 @@ pub enum Command {
     OpenScripture { passage: Passage, from_verse: Option<u32>, live: bool },
     /// Go back to The Word: the slide the scripture left, or the next one. Never further.
     ReturnToWord { item_id: String, index: usize },
-    /// Put a Word slide in Preview as a suggestion (a long commentary on a verse). Never Live.
-    SuggestWord { item_id: String, index: usize },
+    /// Put a slide in Preview for the operator to take: the next point of The Word, the next lyric
+    /// slide, or the Word slide a long commentary on a verse belongs to. Of the live item, or of
+    /// the Word item a live passage came from. Never Live.
+    Suggest { item_id: String, index: usize },
 }
 
 /// A Bible passage: a chapter and verse ranges in it. The book is the Bible pack's id ("JHN").

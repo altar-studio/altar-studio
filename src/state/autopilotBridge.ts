@@ -34,13 +34,19 @@ async function open(req: Extract<AutopilotRequest, { kind: "open" }>) {
   await carryOut(req, target);
 }
 
-async function word(req: Extract<AutopilotRequest, { kind: "word" }>) {
+async function slide(req: Extract<AutopilotRequest, { kind: "slide" }>) {
+  const present = usePresent.getState();
+  // A slide of the live item: the live target itself (its arrangement and split), at that slide.
+  const live = present.live?.live;
+  if (live && live.itemId === req.itemId) {
+    if (req.index >= live.slides.length) return api.autopilotRequestDone(req.requestId, false, "notFound");
+    return carryOut(req, { ...live, index: req.index });
+  }
+  // Back to The Word the way Back does: its entry in the live history, at the slide asked for.
   const svc = useService.getState().current;
   const entry = svc ? flattenItems(svc.data.items).find((f) => f.item.id === req.itemId) : undefined;
-  // Back to The Word the way Back does: its entry in the live history, at the slide asked for.
-  const { history } = usePresent.getState();
-  const historyIndex = history.findIndex((h) => h.target.itemId === req.itemId);
-  const base = historyIndex >= 0 ? history[historyIndex].target : entry ? targetForItem(entry.item, entry.group?.id) : null;
+  const historyIndex = present.history.findIndex((h) => h.target.itemId === req.itemId);
+  const base = historyIndex >= 0 ? present.history[historyIndex].target : entry ? targetForItem(entry.item, entry.group?.id) : null;
   if (!base || req.index >= base.slides.length) return api.autopilotRequestDone(req.requestId, false, "notFound");
   await carryOut(req, { ...base, index: req.index }, historyIndex >= 0 ? historyIndex : undefined);
 }
@@ -55,6 +61,9 @@ async function carryOut(req: AutopilotRequest, target: LiveTarget, historyIndex?
     return;
   }
   const ok = await present.sendPreview(target);
+  // Say what it is: the operator takes it with GO LIVE (or PageDown for the next slide).
+  if (ok) present.flash(`Autopilot suggests: ${target.title} · ${target.slides[target.index]?.label ?? `slide ${target.index + 1}`}`, "preview");
+  if (ok && import.meta.env.DEV && demoTakes) setTimeout(() => void usePresent.getState().goLive(target, { skipTransition: true }), 2500);
   await api.autopilotRequestDone(req.requestId, ok, ok ? undefined : "unavailable");
 }
 
@@ -90,9 +99,15 @@ function syncPlanned() {
   void api.autopilotPlanned(live.itemId, scriptures).catch(() => {});
 }
 
+/** Development only (`demo2`): the operator takes each of Autopilot's suggestions 2.5 s after it
+ *  appears in Preview. */
+let demoTakes = false;
+
 /** Development only: the sample sermon Live at its second slide, then (as the operator would) a
- *  passage opened from it, so Autopilot can be tried with a scripted sermon. */
-async function devDemo() {
+ *  passage opened from it (`demo`) or the sample hymn (`demo2`), so Autopilot can be tried with a
+ *  scripted sermon. */
+async function devDemo(mode: string) {
+  demoTakes = mode === "demo2";
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const svc = useService.getState().current;
   const entry = svc ? flattenItems(svc.data.items).find((f) => f.item.kind === "sermon") : undefined;
@@ -101,6 +116,13 @@ async function devDemo() {
   console.info("[autopilot demo] The Word Live at slide 2");
   await usePresent.getState().goLive({ ...target, index: 1 }, { skipTransition: true });
   await sleep(27_000);
+  if (mode === "demo2") {
+    const hymn = svc ? flattenItems(svc.data.items).find((f) => f.item.title.startsWith("Amazing Grace")) : undefined;
+    const t = hymn ? targetForItem(hymn.item, hymn.group?.id) : null;
+    console.info("[autopilot demo] the operator puts Amazing Grace Live");
+    if (t) await usePresent.getState().goLive(t, { skipTransition: true });
+    return;
+  }
   const pack = currentBiblePack();
   if (!pack) return;
   console.info("[autopilot demo] the operator opens 1 Corinthians 13:4-7");
@@ -115,7 +137,7 @@ export async function installAutopilotBridge() {
   if (installed) return;
   installed = true;
   await listen<AutopilotRequest>("autopilot:request", (req) => {
-    const run = req.kind === "open" ? open(req) : word(req);
+    const run = req.kind === "open" ? open(req) : slide(req);
     void run.catch((e) => {
       console.error("Autopilot request failed:", errorMessage(e));
       void api.autopilotRequestDone(req.requestId, false, "unavailable").catch(() => {});
@@ -135,5 +157,5 @@ export async function installAutopilotBridge() {
     if (s.bibles !== prev.bibles || s.settings.defaultTranslation !== prev.settings.defaultTranslation) syncPlanned();
   });
   syncPlanned();
-  if (import.meta.env.DEV) await listen("autopilot:dev-demo", () => void devDemo());
+  if (import.meta.env.DEV) await listen<string>("autopilot:dev-demo", (mode) => void devDemo(mode ?? "demo"));
 }

@@ -23,7 +23,18 @@ export function startFollowing() {
   if (started) return;
   started = true;
   const f = new Follower();
-  const publish = () => useFollower.setState({ view: f.view() });
+  let sentPosition = "";
+  const publish = () => {
+    const view = f.view();
+    useFollower.setState({ view });
+    // Altar Studio highlights the line being sung: tell it when it changes.
+    const p = view.position;
+    const key = p ? `${p.itemId}|${p.slide}|${p.line}` : "";
+    if (p && key !== sentPosition) {
+      sentPosition = key;
+      void api.sendFollowing(p.itemId, p.slide, p.line).catch(() => {});
+    }
+  };
   const record = (patch: (d: Decision[]) => Decision[]) => useFollower.setState((s) => ({ decisions: patch(s.decisions).slice(0, 12) }));
 
   const send = (action: Action | null) => {

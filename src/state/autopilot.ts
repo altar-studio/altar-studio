@@ -8,7 +8,7 @@
  * Autopilot turns off, stops or cannot start, Listen resumes if it was on before. */
 import { create } from "zustand";
 import { toast } from "sonner";
-import { api, errorMessage, listen, type AutopilotMode, type AutopilotStatus, type AutopilotTypes } from "@/lib/api";
+import { api, errorMessage, listen, type AutopilotFollowing, type AutopilotMode, type AutopilotStatus, type AutopilotTypes } from "@/lib/api";
 import { useSpeech } from "./speech";
 
 export type AutopilotType = keyof AutopilotTypes;
@@ -54,6 +54,8 @@ function rememberModes(modes: Modes) {
 
 interface AutopilotStore {
   status: AutopilotStatus;
+  /** The slide and line Autopilot hears in the live item, for the Live panel's highlight. */
+  following: AutopilotFollowing | null;
   /** Listen was on when Autopilot took over. */
   resumeListen: boolean;
   /** The mode each type uses when switched on. */
@@ -103,11 +105,13 @@ export const useAutopilot = create<AutopilotStore>((set, get) => {
   return {
     status: { phase: "off", types: OFF, paused: false, message: null, peer: null, listening: null, downloadUrl: "", remote: false, network: null },
     resumeListen: false,
+    following: null,
     modes: rememberedModes(),
 
     init: () => {
       initialised ??= (async () => {
         await listen<AutopilotStatus>("autopilot:status", apply);
+        await listen<AutopilotFollowing>("autopilot:following", (following) => set({ following }));
         await listen<string>("autopilot:paired", (name) => toast.success(`Paired with ${name}`, { description: "Autopilot on that computer can now connect." }));
         set({ status: await api.autopilotStatus() });
         // Network mode was chosen on this computer: listen on the network from the start.

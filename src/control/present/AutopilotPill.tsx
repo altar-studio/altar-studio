@@ -139,14 +139,16 @@ function AutopilotPanel({ status }: { status: AutopilotStatus }) {
           );
         })}
         <p className="text-[11px] leading-snug text-muted-foreground">
-          Suggest puts Autopilot's next slide in Preview for you to confirm. Auto moves Live within the safety rules: never past the last slide, never during Black, Logo or Clear Text, and it holds back
-          whenever you act. In this beta Autopilot listens and shows what it hears; following the speaker comes next.
+          Autopilot puts the next slide of The Word or a song in Preview for you to take (GO LIVE, or PageDown for the next slide). Scriptures inside The Word go Live by themselves in Auto
+          (planned ones; others go to Preview), within the safety rules: never during Black, Logo or Clear Text, never past the last slide, and it holds back whenever you act.
         </p>
       </div>
 
       <RunsOn status={status} />
 
       {on && <Listening status={status} />}
+
+      {status.stats && (status.stats.suggestions > 0 || status.stats.moves > 0 || status.stats.missed > 0) && <Score stats={status.stats} />}
 
       {on && (
         <div className="flex flex-wrap items-center gap-1.5 border-t border-hairline px-3.5 py-2.5">
@@ -173,6 +175,26 @@ function AutopilotPanel({ status }: { status: AutopilotStatus }) {
           </Button>
         </div>
       )}
+    </div>
+  );
+}
+
+/** How Autopilot's suggestions went in this service: the decision log's running score. */
+function Score({ stats }: { stats: NonNullable<AutopilotStatus["stats"]> }) {
+  const decided = stats.taken + stats.other + stats.expired;
+  const pct = decided ? Math.round((stats.taken / decided) * 100) : null;
+  const parts = [
+    stats.suggestions ? `${stats.suggestions} suggested` : null,
+    stats.taken ? `${stats.taken} taken${pct !== null ? ` (${pct}%)` : ""}${stats.takeMs ? `, after ${(stats.takeMs / 1000).toFixed(1)} s` : ""}` : null,
+    stats.other ? `${stats.other} went elsewhere` : null,
+    stats.expired ? `${stats.expired} not used` : null,
+    stats.missed ? `${stats.missed} moves it missed` : null,
+    stats.moves ? `${stats.moves} moves by Autopilot` : null,
+  ].filter(Boolean);
+  return (
+    <div className="border-t border-hairline px-3.5 py-2.5 text-[11.5px] text-muted-foreground">
+      <span className="font-medium text-foreground">This service:</span> {parts.join(" · ")}
+      <div className="mt-0.5 text-[10.5px] opacity-80">Logged on this computer only, to see how often Autopilot is right.</div>
     </div>
   );
 }

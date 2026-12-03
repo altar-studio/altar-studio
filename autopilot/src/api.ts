@@ -117,6 +117,8 @@ export const api = {
   step: () => invoke<void>("step"),
   /** Send one of the follower's commands; resolves to its id (the answer comes as `lastResult`). */
   sendCommand: (command: Record<string, unknown>) => invoke<string>("send_command", { command }),
+  /** Where the singer or speaker is, for Altar Studio's highlight. */
+  sendFollowing: (itemId: string, slide: number, line: number | null) => invoke<void>("send_following", { itemId, slide, line }),
   hide: () => invoke<void>("hide"),
   listenStatus: () => invoke<SpeechStatus>("listen_status"),
   models: () => invoke<SpeechModel[]>("speech_models"),

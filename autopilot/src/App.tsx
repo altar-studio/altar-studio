@@ -234,7 +234,22 @@ function LinkPill({ view }: { view: View }) {
   );
 }
 
+/** A slide's lines, with the one being sung highlighted. */
+function SlideLines({ text, line }: { text: string; line: number | null }) {
+  const lines = text.split("\n").filter((l) => l.trim());
+  return (
+    <div>
+      {lines.map((l, i) => (
+        <div key={i} className={cn("rounded px-1 transition-colors", i === line && "bg-brand/25 font-medium text-foreground")}>
+          {l}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function LiveCard({ view }: { view: View }) {
+  const position = useFollower((s) => s.view?.position ?? null);
   const live = view.live;
   const item = view.item && live?.itemId === view.item.itemId ? view.item : null;
   const current = React.useRef<HTMLDivElement>(null);
@@ -275,7 +290,7 @@ function LiveCard({ view }: { view: View }) {
               <span>{s.section ? `${s.section} · ${s.label}` : s.label}</span>
               {i === live.index && <span className="ml-auto text-live">Live</span>}
             </div>
-            <div className="whitespace-pre-line">{s.text || <span className="text-muted-foreground">(no text)</span>}</div>
+            {s.text ? <SlideLines text={s.text} line={position && position.itemId === live.itemId && position.slide === i ? position.line : null} /> : <span className="text-muted-foreground">(no text)</span>}
           </div>
         ))}
       </div>
@@ -330,8 +345,10 @@ function FollowingCard({ view, connected, onTest, error }: { view: View; connect
       ? "Autopilot is off for The Word in Altar Studio."
       : !f || f.state === "idle"
         ? "Waiting for The Word to go Live."
-        : f.state === "word"
-          ? `Following The Word${f.planned.length ? ` · ${f.planned.length} planned ${f.planned.length === 1 ? "scripture" : "scriptures"}` : ""}. Listening for scriptures.`
+        : f.state === "song"
+          ? `Following ${view.live?.title ?? "the song"}${f.position?.line != null ? ` · ${view.item?.slides[f.position.slide]?.label ?? `slide ${f.position.slide + 1}`}, line ${f.position.line + 1}` : ""}`
+          : f.state === "word"
+          ? `Following The Word${f.planned.length ? ` · ${f.planned.length} planned ${f.planned.length === 1 ? "scripture" : "scriptures"}` : ""}. Listening for scriptures and the next point.`
           : f.state === "reading"
             ? `Reading ${f.passage}${f.verse ? ` · verse ${f.verse}` : ""}`
             : f.state === "commenting"
@@ -344,6 +361,9 @@ function FollowingCard({ view, connected, onTest, error }: { view: View; connect
         <span className="font-medium">{line}</span>
       </div>
       {view.types.word === "suggest" && <div className="text-[11px] text-muted-foreground">Suggest mode: scriptures and returns go to Preview for the operator to confirm.</div>}
+      {(f?.state === "word" || f?.state === "song") && (
+        <div className="text-[11px] text-muted-foreground">The next slide is suggested in Preview; the operator takes it with GO LIVE or PageDown.</div>
+      )}
       {f && f.remembered.length > 0 && (
         <div className="text-[11.5px] text-muted-foreground">
           {f.remembered.map((r) => (

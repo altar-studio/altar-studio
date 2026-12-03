@@ -5,11 +5,17 @@ speaker. Altar Studio stays in charge of Live: it runs the Autopilot Link (a Web
 tells Autopilot what is live and what the live item says, and carries out Autopilot's commands only
 when its own safety rules allow them.
 
-Status: **Phase 1 (beta branch)**: scriptures inside The Word. While a Word item is live Autopilot
-opens announced scriptures (planned ones Live, others in Preview), steps verse by verse as they are
-read, holds the verse during commentary, and goes back to the Word slide it left when the reading
-ends, when The Word is heard again or on a cue. A passage left unfinished resumes at its next unread
-verse. Advancing The Word's own slides, songs and Suggest mode come in later phases.
+Status: **Phase 2 (beta branch)**.
+
+- **Phase 1, scriptures inside The Word:** while a Word item is live Autopilot opens announced
+  scriptures (planned ones Live, others in Preview), steps verse by verse as they are read, holds
+  the verse during commentary, and goes back to the Word slide it left when the reading ends, when
+  The Word is heard again or on a cue. A passage left unfinished resumes at its next unread verse.
+- **Phase 2, suggestions:** The Word's next slide and the next lyric slide of a song or hymn go to
+  Preview for the operator to take (GO LIVE, or PageDown for the next slide), in Suggest and Auto
+  mode alike; Autopilot moving them Live itself is Phase 4. The line being sung is highlighted
+  under Altar Studio's Live monitor and in Autopilot's window. A decision log per service records
+  every suggestion and what the operator did, and the Autopilot menu shows the score.
 
 ## How the follower decides (Phase 1)
 
@@ -30,6 +36,24 @@ Studio's spoken-reference parser (`src/lib/spokenRefs.ts`).
   when that slide is clearly heard. After 45 s of commentary, slide n goes to Preview once.
 - **Unfinished readings:** remembered at the next unread verse while that Word item stays live;
   resumed on "let's continue reading", the verse's number, or its first words read aloud.
+
+**Phase 2 additions:**
+
+- **The Word's next slide:** suggested when its point number is spoken ("secondly", "point number
+  three"), when its heading's words are said in order (all of its uncommon ones, at least two, the
+  number left out), or when a run of its text is heard.
+- **Songs and hymns**, following the research on sung lyrics (Claude memory
+  `sung-lyrics-recognition-research`): matched against the song's own lines rather than trusting
+  the transcript; followed line by line in the arrangement, with jumps to the first line of any
+  other slide (a repeated chorus, the bridge) on stronger evidence; the next slide is suggested as
+  soon as the last line of the current one is being sung, so it is ready in time. The transcript
+  still comes from the speech model; the research's next step, recognising the sung sounds directly
+  (sherpa-onnx's streaming keyword spotter, given the song's lines), needs a model and recordings
+  to evaluate (Phase 3).
+- **Decision log** (`src-tauri/src/autopilot_log.rs`): one JSON line per event in
+  `<Altar Studio app data>/autopilot/logs/<date>-<service>.jsonl`, never leaving the computer.
+  Outcomes: taken (the operator sent the suggestion Live within a minute), other (went elsewhere
+  first), expired, missed (the operator moved within a followed item with no suggestion).
 
 Altar Studio enforces its own rules on every command (coordinator.rs): the Word context (the Word
 item and slide a passage was opened from), Live only for planned or reopened passages, returns only
@@ -107,6 +131,9 @@ ALTAR_AUTOPILOT_DEV=word:auto,show npm run tauri dev
 (`word` / `songs` with `auto`, `suggest` or `off`; `show` also brings Autopilot's window up;
 `network` switches to network mode first, and `pair` opens pairing and prints the code.) Both apps
 print `[autopilot]` and `[speech]` lines to that terminal.
+
+`ALTAR_AUTOPILOT_DEV=word:suggest,songs:suggest,demo2` is the Phase 2 variant: the sermon, then the
+sample "Amazing Grace" at 27 s, with the operator taking each suggestion 2.5 s after it appears.
 
 To try Phase 1 without speaking: `ALTAR_AUTOPILOT_DEV=word:auto,demo` has the control window put
 the sample sermon Live (and, 27 s later, open 1 Corinthians 13:4-7 as the operator would), and

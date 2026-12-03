@@ -214,7 +214,7 @@ describe("going back to The Word", () => {
   it("suggests the Word slide in Preview after a long commentary, once", () => {
     const f = reading();
     expect(f.tick(30_000)).toBeNull();
-    expect(f.tick(52_000)).toMatchObject({ kind: "suggestWord", itemId: WORD, index: 1 });
+    expect(f.tick(52_000)).toMatchObject({ kind: "suggest", itemId: WORD, index: 1 });
     expect(f.tick(120_000)).toBeNull();
   });
 });
@@ -264,5 +264,136 @@ describe("unfinished readings", () => {
     say(f, "because he hath not believed in the name of the only begotten Son of God", 6000);
     f.setLive(wordAt(1), 9000);
     expect(f.view().remembered).toEqual([]);
+  });
+});
+
+describe("suggesting The Word's next slide", () => {
+  /** The sample sermon's shape: numbered points. */
+  const points: ItemText = {
+    itemId: "word-2",
+    kind: "sermon",
+    title: "Love Never Fails",
+    sourceRevision: 1,
+    slides: [
+      { label: "Love Never Fails", section: "Love Never Fails", text: "Love Never Fails", verse: null },
+      { label: "1. Love is patient", section: null, text: "1. Love is patient\nLove waits without resentment and gives others room to grow.", verse: null },
+      { label: "2. Love is kind", section: null, text: "2. Love is kind\nKindness turns patience into action.", verse: null },
+      { label: "3. Love endures", section: null, text: "3. Love endures\nLove bears, believes, hopes and endures all things.", verse: null },
+    ],
+  };
+  const at = (index: number): LiveInfo => ({ ...wordAt(index), itemId: "word-2", count: 4 });
+  function onPoint(index: number) {
+    const f = new Follower();
+    f.setTypes({ word: "suggest", songs: "off" }, false);
+    f.setItem(points);
+    f.setLive(at(index), 0);
+    return f;
+  }
+
+  it("suggests the next point when its number is spoken", () => {
+    expect(onPoint(1).hear(1, "and secondly we see that", true, 1000)).toMatchObject({ kind: "suggest", itemId: "word-2", index: 2 });
+    expect(onPoint(2).hear(1, "which brings me to point number three", true, 1000)).toMatchObject({ kind: "suggest", index: 3 });
+  });
+
+  it("suggests the next point when its heading is said", () => {
+    expect(onPoint(1).hear(1, "you see love is kind", true, 1000)).toMatchObject({ kind: "suggest", index: 2 });
+  });
+
+  it("suggests each slide once, and nothing past the last", () => {
+    const f = onPoint(1);
+    expect(f.hear(1, "secondly", true, 1000)).not.toBeNull();
+    expect(f.hear(2, "secondly", true, 5000)).toBeNull();
+    expect(onPoint(3).hear(1, "point number four", true, 1000)).toBeNull();
+  });
+
+  it("does not suggest on ordinary talk", () => {
+    expect(onPoint(1).hear(1, "think about the people you live with every day", true, 1000)).toBeNull();
+  });
+
+  it("suggests even while the operator is acting, since it only fills Preview", () => {
+    const f = onPoint(1);
+    f.setHold(10_000);
+    expect(f.hear(1, "secondly", true, 1000)).toMatchObject({ kind: "suggest", index: 2 });
+  });
+});
+
+describe("following songs and hymns", () => {
+  /* Amazing Grace (John Newton, public domain), two lines a slide, verse 1 sung again at the end. */
+  const LINES = [
+    ["Amazing grace how sweet the sound", "That saved a wretch like me"],
+    ["I once was lost but now am found", "Was blind but now I see"],
+    ["'Twas grace that taught my heart to fear", "And grace my fears relieved"],
+    ["How precious did that grace appear", "The hour I first believed"],
+    ["Amazing grace how sweet the sound", "That saved a wretch like me"],
+  ];
+  const hymn: ItemText = {
+    itemId: "hymn-1",
+    kind: "hymn",
+    title: "Amazing Grace",
+    sourceRevision: 1,
+    slides: LINES.map((l, i) => ({ label: ["V1 1/2", "V1 2/2", "V2 1/2", "V2 2/2", "V1 1/2"][i], section: i < 2 || i === 4 ? "Verse 1" : "Verse 2", text: l.join("\n"), verse: null })),
+  };
+  const at = (index: number): LiveInfo => ({ ...wordAt(index), itemId: "hymn-1", kind: "hymn", title: "Amazing Grace", count: 5 });
+  function singing(index: number, songs: "suggest" | "auto" = "suggest") {
+    const f = new Follower();
+    f.setTypes({ word: "off", songs }, false);
+    f.setItem(hymn);
+    f.setLive(at(index), 0);
+    return f;
+  }
+  let u = 1;
+  const sing = (f: Follower, text: string, t: number, final = false) => f.hear(u++, text, final, t);
+
+  it("follows the line being sung, for the highlight", () => {
+    const f = singing(0);
+    expect(sing(f, "amazing grace how sweet", 1000)).toBeNull();
+    expect(f.view()).toMatchObject({ state: "song", position: { itemId: "hymn-1", slide: 0, line: 0 } });
+  });
+
+  it("suggests the next slide as soon as the last line of this one is sung", () => {
+    const f = singing(0);
+    sing(f, "amazing grace how sweet the sound", 1000);
+    expect(sing(f, "that saved a wretch", 4000)).toMatchObject({ kind: "suggest", itemId: "hymn-1", index: 1 });
+    expect(f.view().position).toMatchObject({ slide: 0, line: 1 });
+  });
+
+  it("copes with a misheard transcript, since only the song's own lines are candidates", () => {
+    const f = singing(1);
+    // "I once was lost but now am found" heard badly.
+    expect(sing(f, "i want was lost but now i'm found", 1000)).toBeNull();
+    expect(f.view().position).toMatchObject({ slide: 1, line: 0 });
+    expect(sing(f, "was blind but now i see", 4000)).toMatchObject({ kind: "suggest", index: 2 });
+  });
+
+  it("recognises a jump to another section and suggests it", () => {
+    const f = singing(2);
+    // Back to the first verse instead of carrying on: the later repeat (slide 5) is suggested.
+    expect(sing(f, "amazing grace how sweet the sound", 1000)).toMatchObject({ kind: "suggest", index: 4 });
+  });
+
+  it("does not jump on a couple of common words", () => {
+    const f = singing(2);
+    expect(sing(f, "and grace", 1000)).toBeNull();
+  });
+
+  it("follows on from a slide the operator moved to", () => {
+    const f = singing(0);
+    f.setLive(at(1), 2000);
+    f.setHold(8000);
+    expect(sing(f, "was blind but now i see", 3000)).toMatchObject({ kind: "suggest", index: 2 });
+  });
+
+  it("only suggests in Phase 2, even in Auto mode", () => {
+    const f = singing(0, "auto");
+    sing(f, "amazing grace how sweet the sound", 1000);
+    expect(sing(f, "that saved a wretch like me", 4000)).toMatchObject({ kind: "suggest" });
+  });
+
+  it("stays idle when songs are off", () => {
+    const f = new Follower();
+    f.setTypes({ word: "auto", songs: "off" }, false);
+    f.setItem(hymn);
+    f.setLive(at(0), 0);
+    expect(f.hear(1, "that saved a wretch like me", true, 1000)).toBeNull();
   });
 });

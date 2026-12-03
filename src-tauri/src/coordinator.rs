@@ -137,6 +137,9 @@ pub struct LiveState {
     /// When Autopilot last moved Live, for the minimum gap between its moves.
     #[serde(skip)]
     pub autopilot_at: Option<Instant>,
+    /// The last move on Live was Autopilot's (not the operator's), for the decision log.
+    #[serde(skip)]
+    pub moved_by_autopilot: bool,
     /// The Word item and slide the scripture on Live was opened from (by anyone). Autopilot may
     /// step through such a passage and return to that slide; it is kept while the passage and any
     /// scripture after it are live, and while that Word item is live again.
@@ -167,6 +170,7 @@ impl Default for LiveState {
             recent_commands: VecDeque::new(),
             operator_at: None,
             autopilot_at: None,
+            moved_by_autopilot: false,
             word_context: None,
         }
     }
@@ -316,6 +320,7 @@ impl LiveState {
         }
         self.live.as_mut().unwrap().index = next;
         self.autopilot_at = Some(now);
+        self.moved_by_autopilot = true;
         self.revision += 1;
         Ok(())
     }
@@ -340,6 +345,7 @@ impl LiveState {
         self.cancel_transition();
         self.take += 1;
         self.autopilot_at = Some(now);
+        self.moved_by_autopilot = true;
         self.revision += 1;
         Ok(())
     }
@@ -424,6 +430,7 @@ pub fn broadcast(app: &AppHandle, st: &LiveState) {
 /// for a few seconds).
 fn operator_acted(app: &AppHandle, st: &mut LiveState) {
     st.operator_at = Some(Instant::now());
+    st.moved_by_autopilot = false;
     crate::autopilot::operator_acted(app);
 }
 
@@ -590,6 +597,7 @@ pub async fn live_go(
             return Err(AppError::invalid(refusal.message()));
         }
         st.autopilot_at = Some(Instant::now());
+        st.moved_by_autopilot = true;
     } else {
         if !st.accept_command(&command_id) {
             return Ok(st.revision);

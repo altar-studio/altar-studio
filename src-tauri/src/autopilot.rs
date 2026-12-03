@@ -95,6 +95,8 @@ pub struct AutopilotStatus {
     pub peer: Option<Peer>,
     pub listening: Option<ListeningStatus>,
     pub download_url: &'static str,
+    /// How Autopilot's suggestions went in this service (Suggest mode's score).
+    pub stats: Option<crate::autopilot_log::Stats>,
     /// Autopilot runs on another computer (mode B).
     pub remote: bool,
     /// Network mode's server, pairing and paired computers, while `remote`.
@@ -145,6 +147,8 @@ pub struct Inner {
     /// Passages opened while a Word item was live, by Word item: opening one again counts as
     /// planned (an unfinished reading resumed).
     opened: HashMap<String, Vec<Passage>>,
+    /// Suggestions, commands and what the operator did, for the service on Live.
+    pub log: Option<crate::autopilot_log::DecisionLog>,
 }
 
 impl Inner {
@@ -157,6 +161,7 @@ impl Inner {
             peer: self.conn.as_ref().map(|c| c.peer.clone()),
             listening: self.conn.as_ref().and_then(|c| c.listening.clone()),
             download_url: DOWNLOAD_URL,
+            stats: self.log.as_ref().map(|l| l.stats.clone()),
             remote: self.remote,
             network: self.net.status(self.remote, self.connected_device()),
         }
@@ -224,14 +229,15 @@ pub enum Request {
     /// Lay out the passage and send it Live (or to Preview when `live` is false), starting at
     /// `from_verse` when set.
     Open { request_id: String, passage: Passage, from_verse: Option<u32>, live: bool },
-    /// Send the Word item Live at this slide, or to Preview when `live` is false.
-    Word { request_id: String, item_id: String, index: usize, live: bool },
+    /// Send this slide of an item Live (a return to The Word) or to Preview when `live` is false
+    /// (a suggestion).
+    Slide { request_id: String, item_id: String, index: usize, live: bool },
 }
 
 impl Request {
     fn live(&self) -> bool {
         match self {
-            Request::Open { live, .. } | Request::Word { live, .. } => *live,
+            Request::Open { live, .. } | Request::Slide { live, .. } => *live,
         }
     }
 }
@@ -256,6 +262,7 @@ pub fn emit_status(app: &AppHandle, inner: &Inner) {
 /// held, so updates reach Autopilot in the order they happened.
 pub fn on_live(app: &AppHandle, st: &LiveState) {
     let Some(mut s) = inner(app) else { return };
+    record(app, &mut s, st);
     if s.conn.is_none() {
         return;
     }
@@ -270,6 +277,35 @@ pub fn on_live(app: &AppHandle, st: &LiveState) {
     if s.sent_live.as_ref() != Some(&info) {
         s.send(ToAutopilot::Live(info.clone()));
         s.sent_live = Some(info);
+    }
+}
+
+/// The decision log for the service on Live: where Live is, and who moved it.
+fn record(app: &AppHandle, s: &mut Inner, st: &LiveState) {
+    if !s.types.any_on() {
+        return;
+    }
+    let service = st.live.as_ref().and_then(|l| l.service_id.clone());
+    // A log starts with the first item of a service on Live.
+    if service.is_none() && s.log.is_none() {
+        return;
+    }
+    if s.log.as_ref().is_none_or(|l| service.is_some() && l.service_id != service) {
+        let dir = app.path().app_local_data_dir().ok().map(|d| d.join("autopilot").join("logs"));
+        s.log = Some(crate::autopilot_log::DecisionLog::new(service, dir));
+    }
+    let followed = match st.live.as_ref().map(|l| l.kind.as_str()) {
+        Some("scripture") => st.word_context.is_some() && s.types.word != TypeMode::Off,
+        Some(kind) => s.types.for_kind(kind) != TypeMode::Off,
+        None => false,
+    };
+    let before = s.log.as_ref().map(|l| l.stats.clone());
+    if let Some(log) = s.log.as_mut() {
+        let index = st.live.as_ref().map(|l| l.index).unwrap_or(0);
+        log.live_at(st.live.as_ref().map(|l| l.item_id.as_str()), index, st.moved_by_autopilot, followed, Instant::now());
+    }
+    if s.log.as_ref().map(|l| l.stats.clone()) != before {
+        emit_status(app, s);
     }
 }
 
@@ -826,12 +862,12 @@ fn admit(
     // Development only: `demo` in ALTAR_AUTOPILOT_DEV has the control window put the sample sermon
     // Live (see src/state/autopilotBridge.ts), for trying Autopilot without clicking.
     #[cfg(debug_assertions)]
-    if std::env::var("ALTAR_AUTOPILOT_DEV").is_ok_and(|v| v.split(',').any(|p| p.trim() == "demo")) {
+    if let Some(demo) = std::env::var("ALTAR_AUTOPILOT_DEV").ok().and_then(|v| v.split(',').map(|p| p.trim().to_string()).find(|p| p == "demo" || p == "demo2")) {
         // A few seconds later, so the control window has loaded and is listening.
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_secs(4)).await;
-            let _ = app.emit("autopilot:dev-demo", ());
+            let _ = app.emit("autopilot:dev-demo", demo);
         });
     }
     Ok(id)
@@ -843,11 +879,14 @@ fn admit(
 /// Live only in Auto mode, and for a passage only when it is planned in the Word item or was
 /// opened earlier while that Word item was live; everything else goes to Preview.
 fn request(app: &AppHandle, command_id: String, expected_revision: u64, command: Command, types: Types) -> Result<(), Refusal> {
-    if types.word == TypeMode::Off {
+    let (live, _) = coordinator::autopilot_snapshot(app).map_err(|_| Refusal::Unavailable)?;
+    // Suggestions for a song follow the songs' switch; everything else is The Word's.
+    let song = matches!(command, Command::Suggest { ref item_id, .. } if live.item_id.as_deref() == Some(item_id.as_str()) && matches!(live.kind.as_deref(), Some("song" | "hymn")));
+    let mode = if song { types.songs } else { types.word };
+    if mode == TypeMode::Off {
         return Err(Refusal::NotEnabled);
     }
-    let auto = types.word == TypeMode::Auto;
-    let (live, _) = coordinator::autopilot_snapshot(app).map_err(|_| Refusal::Unavailable)?;
+    let auto = mode == TypeMode::Auto;
     // The Word item this is asked from: the live Word item, or the one a live passage came from.
     let word_item = match (live.kind.as_deref(), &live.word) {
         (Some("sermon"), _) => live.item_id.clone(),
@@ -873,13 +912,20 @@ fn request(app: &AppHandle, command_id: String, expected_revision: u64, command:
                 return Err(Refusal::TooFar);
             }
             // In Suggest mode the return is a suggestion in Preview.
-            Request::Word { request_id: request_id.clone(), item_id, index, live: auto }
+            Request::Slide { request_id: request_id.clone(), item_id, index, live: auto }
         }
-        Command::SuggestWord { item_id, index } => {
-            if word_item.as_deref() != Some(item_id.as_str()) {
-                return Err(Refusal::NotInWord);
+        Command::Suggest { item_id, index } => {
+            let of_live = live.item_id.as_deref() == Some(item_id.as_str()) && live.kind.as_deref() != Some("scripture");
+            if !of_live && word_item.as_deref() != Some(item_id.as_str()) {
+                return Err(Refusal::NotEnabled);
             }
-            Request::Word { request_id: request_id.clone(), item_id, index, live: false }
+            if of_live && (index == live.index || index >= live.count) {
+                return Err(Refusal::NotFound);
+            }
+            if let Some(log) = s.log.as_mut() {
+                log.suggested(&item_id, index);
+            }
+            Request::Slide { request_id: request_id.clone(), item_id, index, live: false }
         }
         Command::Step | Command::Goto { .. } => return Err(Refusal::Unavailable),
     };
@@ -900,7 +946,10 @@ fn request(app: &AppHandle, command_id: String, expected_revision: u64, command:
 }
 
 fn answer(app: &AppHandle, command_id: &str, revision: u64, refusal: Option<Refusal>, previewed: bool) {
-    if let Some(s) = inner(app) {
+    if let Some(mut s) = inner(app) {
+        if let Some(log) = s.log.as_mut() {
+            log.command(if previewed { "request (in Preview)" } else { "request" }, refusal.map(|r| r.message()));
+        }
         s.send(ToAutopilot::Result { id: command_id.to_string(), accepted: refusal.is_none(), refusal, revision, previewed });
     }
 }
@@ -921,7 +970,7 @@ pub fn take_request(app: &AppHandle, request_id: &str) -> Option<(AutopilotGo, A
             }
             AutopilotGoKind::Open
         }
-        Request::Word { item_id, index, .. } => AutopilotGoKind::Return { item_id: item_id.clone(), index: *index },
+        Request::Slide { item_id, index, .. } => AutopilotGoKind::Return { item_id: item_id.clone(), index: *index },
     };
     let gate = AutopilotGate { types: s.types, operator_hold: OPERATOR_HOLD, min_gap: MIN_GAP };
     Some((AutopilotGo { command_id: p.command_id, expected_revision: p.expected_revision, kind }, gate))
@@ -991,6 +1040,11 @@ fn handle(app: &AppHandle, id: u64, msg: ToStudio) {
                 }
             };
             dev_log(&format!("command {command_id} at revision {expected_revision}: {}", refusal.map(|r| r.message()).unwrap_or("carried out")));
+            if let Some(mut s) = inner(app) {
+                if let Some(log) = s.log.as_mut() {
+                    log.command(&format!("{command:?}"), refusal.map(|r| r.message()));
+                }
+            }
             reply(app, id, ToAutopilot::Result { id: command_id, accepted: refusal.is_none(), refusal, revision, previewed: false });
         }
         ToStudio::Transcript { utterance, text, is_final } => {
@@ -1003,6 +1057,9 @@ fn handle(app: &AppHandle, id: u64, msg: ToStudio) {
                     emit_status(app, &s);
                 }
             }
+        }
+        ToStudio::Following { item_id, slide, line } => {
+            let _ = app.emit("autopilot:following", serde_json::json!({ "itemId": item_id, "slide": slide, "line": line }));
         }
         ToStudio::Ping { at } => reply(app, id, ToAutopilot::Pong { at }),
         ToStudio::Pong { .. } | ToStudio::Hello(_) | ToStudio::Pair { .. } | ToStudio::PairConfirm { .. } | ToStudio::Secure { .. } => {}
@@ -1025,7 +1082,7 @@ mod tests {
     fn requests_reach_the_control_window_in_its_field_names() {
         let open = Request::Open { request_id: "r".into(), passage: Passage { book: "1CO".into(), chapter: 13, verses: vec![(4, 7)] }, from_verse: Some(6), live: true };
         assert_eq!(serde_json::to_string(&open).unwrap(), r#"{"kind":"open","requestId":"r","passage":{"book":"1CO","chapter":13,"verses":[[4,7]]},"fromVerse":6,"live":true}"#);
-        let word = Request::Word { request_id: "r".into(), item_id: "w".into(), index: 1, live: false };
-        assert_eq!(serde_json::to_string(&word).unwrap(), r#"{"kind":"word","requestId":"r","itemId":"w","index":1,"live":false}"#);
+        let slide = Request::Slide { request_id: "r".into(), item_id: "w".into(), index: 1, live: false };
+        assert_eq!(serde_json::to_string(&slide).unwrap(), r#"{"kind":"slide","requestId":"r","itemId":"w","index":1,"live":false}"#);
     }
 }

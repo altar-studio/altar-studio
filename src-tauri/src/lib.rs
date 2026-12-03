@@ -6,6 +6,7 @@
 
 mod assets;
 mod autopilot;
+mod autopilot_log;
 mod autopilot_net;
 mod backup;
 mod bible;

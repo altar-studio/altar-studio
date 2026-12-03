@@ -163,6 +163,12 @@ fn send_command(state: State<'_, Arc<App>>, command: wire::Command) -> Result<St
     Ok(id)
 }
 
+/// Tell Altar Studio which line of the live item is being sung or read, for its highlight.
+#[tauri::command]
+fn send_following(state: State<'_, Arc<App>>, item_id: String, slide: usize, line: Option<usize>) {
+    state.send(wire::ToStudio::Following { item_id, slide, line });
+}
+
 #[tauri::command]
 fn hide(app: AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -229,6 +235,7 @@ pub fn run() {
             view,
             step,
             send_command,
+            send_following,
             hide,
             listen::speech_models,
             listen::speech_devices,

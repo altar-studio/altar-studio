@@ -1,4 +1,4 @@
-/* The follower (Phase 1: scriptures inside The Word).
+/* The follower: scriptures inside The Word (Phase 1), The Word's next point and songs (Phase 2).
  *
  * While a Word item is live it listens for announced references: a scripture planned in the Word
  * item (or one opened earlier and left unfinished) is opened Live, anything else goes to Preview.
@@ -8,6 +8,14 @@
  * reading is finished, when the speech matches The Word again, or on a cue ("as I was saying"). A
  * passage left unfinished is remembered at its next unread verse while that Word item stays live,
  * and resumes there when the reader reads on, says the verse, or says "let's continue reading".
+ *
+ * Phase 2 adds suggestions, always in Preview for the operator to take: The Word's next slide when
+ * its point number ("secondly"), heading or text is heard, and the next lyric slide of a song. Songs
+ * follow the research on sung lyrics (memory: sung-lyrics-recognition-research): match against the
+ * song's own lines rather than trusting the transcript, follow line by line in the arrangement but
+ * allow jumps to any section (a repeated chorus, the bridge) on stronger evidence, and suggest the
+ * next slide as soon as the last line of the current one is being sung, so it is ready in time.
+ * The line being sung is reported for highlighting.
  *
  * It is pure: transcripts, Live changes and the time go in, the commands to send come out. Altar
  * Studio decides whether each is carried out. */
@@ -32,7 +40,7 @@ export type Action =
   | { kind: "goto"; index: number; why: string }
   | { kind: "openScripture"; passage: Passage; fromVerse: number | null; live: boolean; why: string }
   | { kind: "returnToWord"; itemId: string; index: number; why: string }
-  | { kind: "suggestWord"; itemId: string; index: number; why: string };
+  | { kind: "suggest"; itemId: string; index: number; why: string };
 
 export interface FollowerSettings {
   /** Commentary on a verse longer than this puts the Word slide in Preview (a suggestion). */
@@ -46,8 +54,11 @@ export interface FollowerSettings {
 export const DEFAULT_SETTINGS: FollowerSettings = { commentaryMs: 45_000, dedupeMs: 15_000, busyMs: 2_500 };
 
 export interface FollowerView {
-  /** idle: nothing to follow · word: The Word is live · reading / commenting / finished: a passage from it. */
-  state: "idle" | "word" | "reading" | "commenting" | "finished";
+  /** idle: nothing to follow · word: The Word is live · reading / commenting / finished: a passage
+   *  from it · song: following a song or hymn. */
+  state: "idle" | "word" | "reading" | "commenting" | "finished" | "song";
+  /** Where the speaker or singer is in the live item; `line` only for songs. */
+  position: { itemId: string; slide: number; line: number | null } | null;
   passage: string | null;
   /** The verse being read. */
   verse: number | null;
@@ -64,6 +75,24 @@ interface Remembered {
   title: string;
   nextVerse: number;
   slides: SlideText[];
+}
+
+/** A lyric line of the live song. */
+interface SongLine {
+  slide: number;
+  line: number;
+  words: string[];
+  strong: number;
+}
+
+/** Following a live song or hymn. */
+interface Song {
+  itemId: string;
+  lines: SongLine[];
+  /** For each slide, its lines (indexes into `lines`). */
+  bySlide: number[][];
+  /** The line being sung (-1: before the first line of the slide). */
+  at: { slide: number; line: number };
 }
 
 /** Following a live passage. */
@@ -90,6 +119,19 @@ const CUE_RETURN =
   /\b(as i was saying|back to (our|the|my) (message|point|sermon|text|study|topic)|(let us|lets|let me) go back|going back to (our|the|my)|my (first|second|third|fourth|fifth|next|last|final) point|point number|secondly|thirdly|fourthly|in conclusion|to conclude)\b/;
 const CUE_RESUME = /\b(continue reading|continue to read|continue our reading|read on|reading on|(let us|lets) continue|keep reading|read further)\b/;
 
+const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+const ORDINALS = ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+
+/** "Secondly", "my second point", "point number two", "point 2": a spoken cue for point `n`. */
+export function pointCue(text: string, n: number): boolean {
+  const word = NUMBER_WORDS[n];
+  const ord = ORDINALS[n];
+  if (!word || !ord) return false;
+  return new RegExp(`\\b(${ord}ly|${ord} point|point (number )?(${word}|${n})|number (${word}|${n}) (is|says))\\b`).test(text);
+}
+
+const isSong = (kind: string | null) => kind === "song" || kind === "hymn";
+
 export const passageKey = (p: Passage) => `${p.book} ${p.chapter}:${p.verses.map(([a, b]) => `${a}-${b}`).join(",")}`;
 
 const overlaps = (a: Passage, b: Passage) =>
@@ -115,6 +157,9 @@ export class Follower {
   private paused = false;
   private holdUntil = 0;
   private reading: Reading | null = null;
+  private song: Song | null = null;
+  /** Slides already suggested in the live item, so each is suggested once. */
+  private suggestedKeys = new Set<string>();
   private refContext: SpokenContext | null = null;
   private contextFor = new Map<number, SpokenContext | null>();
   private partialRefs = new Map<number, string>();
@@ -150,6 +195,7 @@ export class Follower {
     this.items.set(text.itemId, text);
     if (this.items.size > 40) this.items.delete(this.items.keys().next().value!);
     if (this.live?.itemId === text.itemId && this.live.kind === "scripture" && this.live.word && this.reading?.itemId !== text.itemId) this.startReading(this.live, this.now);
+    if (this.live?.itemId === text.itemId && isSong(this.live.kind) && this.song?.itemId !== text.itemId) this.startSong(this.live);
   }
 
   setLive(info: LiveInfo | null, now: number) {
@@ -159,10 +205,14 @@ export class Follower {
     if (!info || info.revision !== prev?.revision) this.busyUntil = 0;
     if (!info?.itemId) {
       this.reading = null;
+      this.song = null;
       return;
     }
     const changedItem = info.itemId !== prev?.itemId;
     if (changedItem) {
+      this.suggestedKeys.clear();
+      this.song = null;
+      if (isSong(info.kind)) this.startSong(info);
       // Leaving a passage for the Word slide it came from: remember it if it was not finished.
       if (this.reading && prev?.word && info.itemId === prev.word.itemId) this.rememberReading(prev.word.itemId);
       this.reading = null;
@@ -170,6 +220,9 @@ export class Follower {
       // Unfinished passages are kept only while their Word item (or scripture from it) is live.
       const wordId = info.kind === "sermon" ? info.itemId : info.word?.itemId;
       for (const id of [...this.remembered.keys()]) if (id !== wordId) this.remembered.delete(id);
+    } else if (this.song && prev && info.index !== prev.index) {
+      // The slide changed: the singer is at (or about to start) its first line.
+      if (this.song.at.slide !== info.index) this.song.at = { slide: info.index, line: -1 };
     } else if (this.reading && prev && info.index !== prev.index) {
       // Moved within the passage (by Autopilot or the operator): follow from that slide.
       const start = this.reading.starts[info.index];
@@ -182,7 +235,9 @@ export class Follower {
   hear(utterance: number, text: string, final: boolean, now: number): Action | null {
     this.now = now;
     const live = this.live;
-    if (!live?.itemId || this.types.word === "off") return null;
+    if (!live?.itemId) return null;
+    if (isSong(live.kind)) return this.types.songs === "off" ? null : this.onSong(live, words(text), now);
+    if (this.types.word === "off") return null;
     // Scripture references, read with the book and chapter spoken last ("verse 17").
     if (!this.contextFor.has(utterance)) this.contextFor.set(utterance, this.refContext);
     const { refs, context } = findSpokenReferences(text, this.contextFor.get(utterance) ?? null);
@@ -207,7 +262,7 @@ export class Follower {
     if (!r || !ctx || r.suggested || r.finished || this.types.word === "off") return null;
     if (now - r.lastMatchAt < this.settings.commentaryMs) return null;
     r.suggested = true;
-    return this.act({ kind: "suggestWord", itemId: ctx.itemId, index: ctx.index, why: `No reading for ${Math.round(this.settings.commentaryMs / 1000)} s: The Word in Preview` }, now);
+    return this.act({ kind: "suggest", itemId: ctx.itemId, index: ctx.index, why: `No reading for ${Math.round(this.settings.commentaryMs / 1000)} s: The Word in Preview` }, now);
   }
 
   /** A reference to act on: final text, or the same one in two partials of an utterance. */
@@ -234,7 +289,7 @@ export class Follower {
     // Resuming an unfinished passage: a cue, or the next unread verse read aloud.
     const memory = this.remembered.get(wordId) ?? [];
     const latest = memory[memory.length - 1];
-    if (!latest) return null;
+    if (!latest) return this.wordNext(live, toks, now);
     const joined = toks.join(" ");
     if (final && CUE_RESUME.test(joined)) return this.open(latest.passage, latest.nextVerse, true, `“Continue reading”: ${latest.title} from verse ${latest.nextVerse}`, now);
     for (const m of memory) {
@@ -244,7 +299,102 @@ export class Follower {
       const a = align(toks.slice(-14), verseWords);
       if (a.count >= 4 && a.strong >= 2) return this.open(m.passage, m.nextVerse, true, `Reading on: ${m.title} from verse ${m.nextVerse}`, now);
     }
+    return this.wordNext(live, toks, now);
+  }
+
+  /** The Word's next slide is being reached: its point number, its heading, or its text heard. */
+  private wordNext(live: LiveInfo, toks: string[], now: number): Action | null {
+    const item = this.items.get(live.itemId!);
+    const next = live.index + 1;
+    if (!item || next >= item.slides.length) return null;
+    const lines = item.slides[next].text.split("\n").filter((l) => l.trim());
+    const heading = lines[0] ?? "";
+    const joined = toks.join(" ");
+    const number = /^\s*(?:point\s+)?(\d+)\s*[.):-]/i.exec(heading)?.[1];
+    if (number && pointCue(joined, Number(number))) return this.suggestSlide(live, next, `Heard point ${number}: “${heading}”`, now);
+    // The heading's own words, in order (all of its uncommon ones, at least two), without its number.
+    const hw = words(heading.replace(/^\s*(?:point\s+)?\d+\s*[.):-]\s*/i, ""));
+    const strongHeading = hw.filter((w) => !isStop(w)).length;
+    if (strongHeading >= 2) {
+      const a = align(toks.slice(-14), hw);
+      if (a.strong >= Math.min(strongHeading, 3)) return this.suggestSlide(live, next, `Heard the next heading: “${heading}”`, now);
+    }
+    // Or a run of the slide's text.
+    const body = words(lines.slice(1).join(" "));
+    if (body.length >= 6 && align(toks.slice(-20), body).strong >= 4) return this.suggestSlide(live, next, `Heard the next slide's text: “${heading}”`, now);
     return null;
+  }
+
+  private suggestSlide(live: LiveInfo, index: number, why: string, now: number): Action | null {
+    const key = `${live.itemId}:${index}`;
+    if (this.suggestedKeys.has(key) || index === live.index) return null;
+    const action = this.act({ kind: "suggest", itemId: live.itemId!, index, why }, now);
+    if (action) this.suggestedKeys.add(key);
+    return action;
+  }
+
+  /* ---------------- A song or hymn is live ---------------- */
+
+  /** Follow the singing line by line against the song's own lines, and suggest the next slide as
+   *  its last line begins (or the slide being sung, when the singer has jumped). */
+  private onSong(live: LiveInfo, toks: string[], now: number): Action | null {
+    const song = this.song;
+    if (!song || song.itemId !== live.itemId) return null;
+    const tail = toks.slice(-10);
+    if (tail.length < 2) return null;
+    const cur = live.index;
+    // Where the singer can be: the rest of this slide, the start of the next, or the first line of
+    // any other slide (a section repeated or skipped to), later ones first.
+    const cands: { li: number; jump: boolean }[] = [];
+    const fromLine = song.at.slide === cur ? Math.max(0, song.at.line - 1) : 0;
+    for (const li of song.bySlide[cur] ?? []) if (song.lines[li].line >= fromLine) cands.push({ li, jump: false });
+    for (const li of (song.bySlide[cur + 1] ?? []).slice(0, 2)) cands.push({ li, jump: false });
+    const others = song.bySlide.map((_, si) => si).filter((si) => si !== cur && si !== cur + 1);
+    for (const si of [...others.filter((si) => si > cur), ...others.filter((si) => si < cur)]) if (song.bySlide[si].length) cands.push({ li: song.bySlide[si][0], jump: true });
+
+    let best: { li: number; score: number } | null = null;
+    for (const c of cands) {
+      const line = song.lines[c.li];
+      if (!line.words.length) continue;
+      const a = align(tail, line.words);
+      const cover = a.count / line.words.length;
+      if (a.count < Math.min(3, line.words.length) || (line.strong > 0 && a.strong < 1)) continue;
+      // A jump needs stronger evidence than carrying on.
+      if (c.jump && (a.strong < 2 || cover < 0.6)) continue;
+      const score = a.strong * 2 + a.count + cover - (c.jump ? 2 : 0);
+      if (!best || score > best.score) best = { li: c.li, score };
+    }
+    if (!best) return null;
+    const line = song.lines[best.li];
+    song.at = { slide: line.slide, line: line.line };
+    const label = (si: number) => this.items.get(song.itemId)?.slides[si]?.label ?? `slide ${si + 1}`;
+    if (line.slide === cur) {
+      const last = song.bySlide[cur].length - 1;
+      if (line.line === last && cur + 1 < song.bySlide.length) return this.suggestSlide(live, cur + 1, `Last line of ${label(cur)}: ${label(cur + 1)} next`, now);
+      return null;
+    }
+    return this.suggestSlide(live, line.slide, line.slide === cur + 1 ? `${label(line.slide)} is being sung` : `Jumped to ${label(line.slide)}`, now);
+  }
+
+  private startSong(info: LiveInfo) {
+    const text = this.items.get(info.itemId!);
+    if (!text) return;
+    const lines: SongLine[] = [];
+    const bySlide: number[][] = [];
+    text.slides.forEach((s, si) => {
+      const ids: number[] = [];
+      s.text
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .forEach((l, line) => {
+          const w = words(l);
+          ids.push(lines.length);
+          lines.push({ slide: si, line, words: w, strong: w.filter((x) => !isStop(x)).length });
+        });
+      bySlide.push(ids);
+    });
+    this.song = { itemId: info.itemId!, lines, bySlide, at: { slide: info.index, line: -1 } };
   }
 
   /** Open a heard reference: planned or remembered ones Live, others to Preview. */
@@ -356,7 +506,8 @@ export class Follower {
   /* ---------------- Bookkeeping ---------------- */
 
   private act(action: Action, now: number): Action | null {
-    if (this.paused || now < this.holdUntil || now < this.busyUntil) return null;
+    // A suggestion only fills Preview, so it does not wait for the operator to finish acting.
+    if (this.paused || now < this.busyUntil || (action.kind !== "suggest" && now < this.holdUntil)) return null;
     this.busyUntil = now + this.settings.busyMs;
     this.last = { text: action.why, at: now };
     return action;
@@ -424,10 +575,28 @@ export class Follower {
     const live = this.live;
     const r = this.reading;
     const wordId = live?.kind === "sermon" ? live.itemId : live?.word?.itemId;
-    const state: FollowerView["state"] =
-      this.types.word === "off" || !live?.itemId ? "idle" : r ? (r.finished ? "finished" : r.commenting ? "commenting" : "reading") : live.kind === "sermon" ? "word" : "idle";
+    const song = this.song && live?.itemId === this.song.itemId && this.types.songs !== "off" ? this.song : null;
+    const state: FollowerView["state"] = song
+      ? "song"
+      : this.types.word === "off" || !live?.itemId
+        ? "idle"
+        : r
+          ? r.finished
+            ? "finished"
+            : r.commenting
+              ? "commenting"
+              : "reading"
+          : live.kind === "sermon"
+            ? "word"
+            : "idle";
+    const position = song
+      ? { itemId: song.itemId, slide: song.at.slide, line: song.at.line >= 0 ? song.at.line : null }
+      : r && live?.itemId && r.cursor >= 0
+        ? { itemId: live.itemId, slide: r.slideOf[r.cursor], line: null }
+        : null;
     return {
       state,
+      position,
       passage: r?.title ?? null,
       verse: r && live ? (this.items.get(r.itemId)?.slides[live.index]?.verse ?? null) : null,
       remembered: wordId ? (this.remembered.get(wordId) ?? []).map((m) => ({ title: m.title, nextVerse: m.nextVerse })) : [],
