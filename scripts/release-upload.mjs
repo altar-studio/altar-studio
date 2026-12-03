@@ -180,13 +180,31 @@ function buildTargets(version) {
   }
 }
 
-/** Every bundle folder the builds on this machine write to. */
+/** Every bundle folder the builds on this machine write to, and where finished installers are kept. */
 function bundleDirs(targetDir) {
   const bases =
     process.platform === 'darwin'
       ? ['aarch64-apple-darwin', 'x86_64-apple-darwin'].map((t) => path.join(targetDir, t, 'release', 'bundle'))
       : [path.join(targetDir, 'release', 'bundle')];
-  return bases.flatMap((base) => ['dmg', 'nsis', 'msi', 'deb', 'rpm', 'appimage'].map((kind) => path.join(base, kind)));
+  return [...bases.flatMap((base) => ['dmg', 'nsis', 'msi', 'deb', 'rpm', 'appimage'].map((kind) => path.join(base, kind))), keptDir(targetDir)];
+}
+
+/** Installers moved out of the bundle folders as soon as they are built (see keepInstallers). */
+function keptDir(targetDir) {
+  return path.join(targetDir, 'release-installers');
+}
+
+/**
+ * A tauri build empties its bundle folders first, so building Autopilot after Altar Studio (same
+ * target folder) would delete Altar Studio's installers. Each app's are moved aside right after
+ * its build; findInstallers looks there too.
+ */
+function keepInstallers(targetDir, version, autopilot) {
+  const kept = keptDir(targetDir);
+  fs.mkdirSync(kept, { recursive: true });
+  for (const f of findInstallers(targetDir, version, autopilot)) {
+    if (path.dirname(f.path) !== kept) fs.renameSync(f.path, path.join(kept, path.basename(f.path)));
+  }
 }
 
 /** A tauri.conf.json at a commit, or null when the file is not there. */
@@ -253,7 +271,11 @@ function build(tag, commit, targetDir, version, autopilotVersion) {
 
     if (!run('npm', ['ci'], { cwd: dir, env })) throw new ReleaseError('npm ci failed in the release worktree.');
     buildApp('Altar Studio', dir, version, env);
-    if (autopilotVersion) buildApp(AUTOPILOT.name, path.join(dir, AUTOPILOT.dir), autopilotVersion, env);
+    keepInstallers(targetDir, version, false);
+    if (autopilotVersion) {
+      buildApp(AUTOPILOT.name, path.join(dir, AUTOPILOT.dir), autopilotVersion, env);
+      keepInstallers(targetDir, autopilotVersion, true);
+    }
   } finally {
     removeWorktree(dir);
   }
