@@ -66,8 +66,8 @@ pub fn run() {
                 eprintln!("Failed to open workspace: {e}");
             }
             outputs::spawn_display_watch(app.handle().clone());
-            #[cfg(debug_assertions)]
             autopilot::load_track(app.handle());
+            #[cfg(debug_assertions)]
             autopilot::dev_autostart(app.handle());
             // Splash window first; it opens the control window after two seconds.
             splash::start(app.handle(), launched);
