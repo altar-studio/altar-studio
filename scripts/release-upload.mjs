@@ -1,0 +1,489 @@
+#!/usr/bin/env node
+/**
+ * Release upload: builds this machine's installers for a release tag, uploads
+ * them to Cloudflare R2, and writes a release txt with the tag, the commit
+ * hash, what's new and the download URLs.
+ *
+ * .husky/pre-push runs it on every push. git passes one line per ref:
+ *   <local ref> <local sha> <remote ref> <remote sha>
+ * Only v* tags (v1.2.3) start a build; every other push goes straight through.
+ *
+ *   Manual run:      npm run release:upload -- v0.2.11 [--dry-run] [--skip-build]
+ *   Skip once:       SKIP_RELEASE_UPLOAD=1 git push origin v0.2.11   (or --no-verify)
+ *   Reuse a build:   RELEASE_SKIP_BUILD=1 git push origin v0.2.11
+ *
+ * R2 settings come from .env: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID,
+ * R2_SECRET_ACCESS_KEY, R2_BUCKET, R2_PUBLIC_URL. Without them the hook warns
+ * and lets the push go on without uploading.
+ *
+ * Installers land at releases/<tag>/build/<macOS|Windows|Linux>/ with
+ * GitHub-style names (spaces become dots), both in the bucket and in the local
+ * releases/ folder. releases/<tag>/release.txt lists every platform's builds
+ * in the bucket, so a second machine (Windows) adding its installers rewrites
+ * it with all of them.
+ * releases/latest.json (read by the website's download page) then gets this
+ * platform's version and download links; pre-release tags leave it alone.
+ * A tag annotation (git tag -a v1.2.3 -m "...") replaces the generated
+ * "What's new" list, which otherwise comes from the PRs merged since the
+ * previous tag.
+ */
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const TAG_RE = /^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+const R2_KEYS = ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'R2_PUBLIC_URL'];
+const TXT_NAME = 'release.txt';
+const LATEST_KEY = 'releases/latest.json';
+const PLATFORM_DIRS = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
+
+// Download labels, in the order the txt lists them.
+const PLATFORMS = [
+  [/_aarch64\.dmg$/, 'macOS (Apple Silicon)'],
+  [/_x64\.dmg$/, 'macOS (Intel)'],
+  [/\.dmg$/, 'macOS'],
+  [/\.exe$/, 'Windows (.exe installer)'],
+  [/\.msi$/, 'Windows (.msi)'],
+  [/\.deb$/, 'Linux (.deb)'],
+  [/\.rpm$/, 'Linux (.rpm)'],
+  [/\.AppImage$/, 'Linux (AppImage)'],
+];
+const CONTENT_TYPES = {
+  '.dmg': 'application/x-apple-diskimage',
+  '.exe': 'application/vnd.microsoft.portable-executable',
+  '.msi': 'application/x-msi',
+  '.deb': 'application/vnd.debian.binary-package',
+  '.rpm': 'application/x-rpm',
+};
+
+const argv = process.argv.slice(2);
+const manualTags = argv.filter((a) => !a.startsWith('--'));
+const fromHook = manualTags.length === 0;
+const dryRun = argv.includes('--dry-run');
+const skipBuild = argv.includes('--skip-build') || process.env.RELEASE_SKIP_BUILD === '1';
+
+class ReleaseError extends Error {}
+
+const log = (msg) => console.log(`[release] ${msg}`);
+
+function git(args) {
+  const r = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
+  if (r.status !== 0) throw new ReleaseError(`git ${args.join(' ')} failed: ${(r.stderr || '').trim()}`);
+  return r.stdout.trim();
+}
+
+/** Runs a command with its output shown; returns true when it succeeds. */
+function run(cmd, args, opts) {
+  log(`$ ${cmd} ${args.join(' ')}`);
+  const options = { stdio: ['ignore', 'inherit', 'inherit'], ...opts };
+  // npm is a .cmd on Windows, which Node only starts through a shell.
+  const r =
+    process.platform === 'win32'
+      ? spawnSync([cmd, ...args].join(' '), { ...options, shell: true })
+      : spawnSync(cmd, args, options);
+  return r.status === 0;
+}
+
+/** Release tags in this push, as { tag, sha }. Deleted tags are ignored. */
+function tagsFromPush() {
+  let input = '';
+  try {
+    input = fs.readFileSync(0, 'utf8');
+  } catch {
+    return [];
+  }
+  const found = new Map();
+  for (const line of input.split('\n')) {
+    const [, localSha, remoteRef] = line.trim().split(/\s+/);
+    if (!remoteRef?.startsWith('refs/tags/') || !localSha || /^0+$/.test(localSha)) continue;
+    const tag = remoteRef.slice('refs/tags/'.length);
+    if (TAG_RE.test(tag)) found.set(tag, { tag, sha: localSha });
+  }
+  return [...found.values()];
+}
+
+function loadR2Settings() {
+  try {
+    process.loadEnvFile(path.join(ROOT, '.env'));
+  } catch {
+    // No .env (or an old Node): fall back to whatever the shell exported.
+  }
+  const missing = R2_KEYS.filter((k) => !process.env[k]?.trim());
+  const settings = Object.fromEntries(R2_KEYS.map((k) => [k, process.env[k]?.trim()]));
+  return { missing, settings };
+}
+
+/** Lines for "What's new": the tag annotation if there is one, else merged PRs since the last tag. */
+function whatsNew(sha, commit) {
+  if (git(['cat-file', '-t', sha]) === 'tag') {
+    const raw = git(['cat-file', 'tag', sha]);
+    const message = raw
+      .slice(raw.indexOf('\n\n') + 2)
+      .replace(/-----BEGIN (PGP|SSH) SIGNATURE-----[\s\S]*$/, '')
+      .trim();
+    if (message) return { since: null, lines: message.split('\n') };
+  }
+
+  let since = null;
+  try {
+    since = git(['describe', '--tags', '--abbrev=0', '--match', 'v*', `${commit}^`]);
+  } catch {
+    // First release: list everything.
+  }
+  const history = git(['log', '--first-parent', '--format=%s%x1f%b%x1e', since ? `${since}..${commit}` : commit]);
+  const items = [];
+  for (const entry of history.split('\x1e')) {
+    const [subject = '', body = ''] = entry.replace(/^\n+/, '').split('\x1f');
+    if (!subject || /^Bump version/i.test(subject)) continue;
+    const pr = subject.match(/^Merge pull request #(\d+)/);
+    if (pr) {
+      const title = body.split('\n').map((s) => s.trim()).find(Boolean);
+      items.push(`- ${title || subject} (#${pr[1]})`);
+    } else if (!/^Merge /.test(subject)) {
+      items.push(`- ${subject}`);
+    }
+  }
+  return { since, lines: items.length ? items.reverse() : ['- No changes listed.'] };
+}
+
+/** tauri build arguments for this machine, one entry per build. */
+function buildTargets() {
+  switch (process.platform) {
+    case 'darwin':
+      return [
+        ['--target', 'aarch64-apple-darwin', '--bundles', 'dmg'],
+        ['--target', 'x86_64-apple-darwin', '--bundles', 'dmg'],
+      ];
+    case 'win32':
+      return [['--bundles', 'nsis,msi']];
+    default:
+      return [['--bundles', 'deb,rpm,appimage']];
+  }
+}
+
+/** The bundle folders the builds above write to. */
+function bundleDirs(targetDir) {
+  return buildTargets().flatMap((args) => {
+    const t = args.indexOf('--target');
+    const base = t >= 0 ? path.join(targetDir, args[t + 1], 'release', 'bundle') : path.join(targetDir, 'release', 'bundle');
+    return args[args.indexOf('--bundles') + 1].split(',').map((kind) => path.join(base, kind));
+  });
+}
+
+/**
+ * macOS: the x64 dmg step sometimes fails with hdiutil "Resource busy",
+ * leaving a rw.*.dmg mounted. Detach and delete those before a retry.
+ */
+function detachLeftoverDmgs() {
+  const info = spawnSync('hdiutil', ['info'], { encoding: 'utf8' }).stdout || '';
+  for (const block of info.split(/^=+$/m)) {
+    const image = block.match(/^image-path\s*:\s*(.+)$/m)?.[1]?.trim();
+    const device = block.match(/^(\/dev\/disk\d+)\b/m)?.[1];
+    if (!image || !device || !image.includes('/bundle/macos/rw.')) continue;
+    log(`Detaching leftover ${path.basename(image)}`);
+    spawnSync('hdiutil', ['detach', device, '-force'], { stdio: 'inherit' });
+    fs.rmSync(image, { force: true });
+  }
+}
+
+function removeWorktree(dir) {
+  if (!fs.existsSync(dir)) return;
+  spawnSync('git', ['worktree', 'remove', '--force', dir], { cwd: ROOT });
+  fs.rmSync(dir, { recursive: true, force: true });
+  spawnSync('git', ['worktree', 'prune'], { cwd: ROOT });
+}
+
+/** Builds from a clean worktree at the tagged commit, never from the current checkout. */
+function build(tag, commit, targetDir) {
+  const dir = path.join(os.tmpdir(), `altar-release-${tag}`);
+  removeWorktree(dir);
+  git(['worktree', 'add', '--detach', dir, commit]);
+  try {
+    // HUSKY=0 keeps npm ci's prepare script away from the hooks; the GIT_*
+    // variables a hook inherits would point git in the worktree at the main repo.
+    const env = { ...process.env, HUSKY: '0', CARGO_TARGET_DIR: targetDir };
+    for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete env[k];
+
+    if (!run('npm', ['ci'], { cwd: dir, env })) throw new ReleaseError('npm ci failed in the release worktree.');
+    for (const args of buildTargets()) {
+      const cmd = ['run', 'tauri', 'build', '--', ...args];
+      if (run('npm', cmd, { cwd: dir, env })) continue;
+      if (process.platform === 'darwin') {
+        detachLeftoverDmgs();
+        log('Build failed; retrying once.');
+        if (run('npm', cmd, { cwd: dir, env })) continue;
+      }
+      throw new ReleaseError(`tauri build ${args.join(' ')} failed.`);
+    }
+  } finally {
+    removeWorktree(dir);
+  }
+}
+
+/** This version's installers from this machine's bundle folders, renamed the way GitHub names assets. */
+function findInstallers(targetDir, version) {
+  const versionRe = new RegExp(`(^|[_-])${version.replace(/[.]/g, '\\.')}([_-]|$)`);
+  const files = [];
+  for (const dir of bundleDirs(targetDir)) {
+    if (!fs.existsSync(dir)) continue;
+    for (const name of fs.readdirSync(dir)) {
+      const ext = path.extname(name);
+      if (!['.dmg', '.exe', '.msi', '.deb', '.rpm', '.AppImage'].includes(ext)) continue;
+      if (!versionRe.test(name)) continue;
+      files.push({ path: path.join(dir, name), name: name.replace(/\s+/g, '.') });
+    }
+  }
+  const names = files.map((f) => f.name);
+  const dup = names.find((n, i) => names.indexOf(n) !== i);
+  if (dup) throw new ReleaseError(`Two installers would both upload as ${dup}.`);
+  return files;
+}
+
+function platformRank(name) {
+  const i = PLATFORMS.findIndex(([re]) => re.test(name));
+  return i < 0 ? PLATFORMS.length : i;
+}
+
+function releaseText({ productName, tag, commit, notes, downloads }) {
+  const sorted = [...downloads].sort((a, b) => platformRank(a.name) - platformRank(b.name) || a.name.localeCompare(b.name));
+  return [
+    `${productName} ${tag}`,
+    '',
+    `Release tag: ${tag}`,
+    `Commit: ${commit}`,
+    `Date: ${new Date().toISOString().replace(/\.\d+Z$/, 'Z')}`,
+    '',
+    notes.since ? `What's new (since ${notes.since})` : "What's new",
+    ...notes.lines,
+    '',
+    'Downloads',
+    ...sorted.map((d) => `${PLATFORMS[platformRank(d.name)]?.[1] ?? d.name}: ${d.url}`),
+    '',
+  ].join('\n');
+}
+
+/** R2_ACCOUNT_ID may be the bare account ID or the bucket's S3 API URL from the dashboard. */
+function r2Endpoint(accountId) {
+  if (/^https?:\/\//.test(accountId)) return new URL(accountId).origin;
+  return `https://${accountId}.r2.cloudflarestorage.com`;
+}
+
+async function r2Client(r2) {
+  const { S3Client } = await import('@aws-sdk/client-s3');
+  return new S3Client({
+    region: 'auto',
+    endpoint: r2Endpoint(r2.R2_ACCOUNT_ID),
+    forcePathStyle: true,
+    credentials: { accessKeyId: r2.R2_ACCESS_KEY_ID, secretAccessKey: r2.R2_SECRET_ACCESS_KEY },
+    // Only send checksums when an operation needs them; R2 rejects some of the SDK's defaults.
+    requestChecksumCalculation: 'WHEN_REQUIRED',
+    responseChecksumValidation: 'WHEN_REQUIRED',
+  });
+}
+
+async function uploadFile(client, bucket, key, body, contentType, size) {
+  const { Upload } = await import('@aws-sdk/lib-storage');
+  const upload = new Upload({
+    client,
+    params: { Bucket: bucket, Key: key, Body: body, ContentType: contentType },
+    partSize: 16 * 1024 * 1024,
+    queueSize: 4,
+  });
+  if (size) {
+    let shown = 0;
+    upload.on('httpUploadProgress', ({ loaded }) => {
+      const pct = Math.floor((loaded / size) * 4) * 25;
+      if (pct > shown && pct < 100) log(`  ${path.basename(key)} ${(shown = pct)}%`);
+    });
+  }
+  await upload.done();
+}
+
+async function listNames(client, bucket, prefix) {
+  const { ListObjectsV2Command } = await import('@aws-sdk/client-s3');
+  const names = [];
+  let token;
+  do {
+    const res = await client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: token }));
+    for (const o of res.Contents ?? []) names.push(o.Key.slice(prefix.length));
+    token = res.IsTruncated ? res.NextContinuationToken : undefined;
+  } while (token);
+  return names;
+}
+
+async function release({ tag, sha }, r2) {
+  const version = tag.slice(1);
+  const commit = git(['rev-parse', `${sha}^{commit}`]);
+  const conf = JSON.parse(git(['show', `${commit}:src-tauri/tauri.conf.json`]));
+  if (conf.version !== version) {
+    throw new ReleaseError(
+      `${tag} points at ${commit.slice(0, 7)}, whose src-tauri/tauri.conf.json says ${conf.version}. ` +
+        `Bump the version to ${version} and move the tag first.`,
+    );
+  }
+  const notes = whatsNew(sha, commit);
+  const targetDir = process.env.CARGO_TARGET_DIR || path.join(ROOT, 'src-tauri', 'target');
+
+  if (skipBuild) {
+    log(`Skipping the build; using ${version} installers already in ${targetDir}.`);
+  } else {
+    log(`Building ${tag} (${commit.slice(0, 7)}) for ${process.platform}. The push waits until the upload finishes.`);
+    build(tag, commit, targetDir);
+  }
+
+  const files = findInstallers(targetDir, version);
+  if (!files.length) throw new ReleaseError(`No ${version} installers found in ${bundleDirs(targetDir).join(', ')}.`);
+
+  // Same layout on R2 and locally: releases/<tag>/build/<platform>/<installer>
+  // and releases/<tag>/release.txt.
+  const prefix = `releases/${tag}/`;
+  const platformName = PLATFORM_DIRS[process.platform] ?? process.platform;
+  const buildDir = `build/${platformName}/`;
+  const publicBase = r2.R2_PUBLIC_URL.replace(/\/+$/, '');
+  const urlFor = (name) => `${publicBase}/${prefix}${name.split('/').map(encodeURIComponent).join('/')}`;
+  const localRelease = path.join(ROOT, prefix);
+
+  fs.mkdirSync(path.join(localRelease, buildDir), { recursive: true });
+  for (const f of files) fs.copyFileSync(f.path, path.join(localRelease, buildDir, f.name));
+
+  let client;
+  let names = files.map((f) => buildDir + f.name);
+  if (dryRun) {
+    log(`Dry run: would upload ${names.join(', ')} to ${r2.R2_BUCKET}/${prefix}`);
+  } else {
+    client = await r2Client(r2);
+    for (const f of files) {
+      const size = fs.statSync(f.path).size;
+      log(`Uploading ${buildDir}${f.name} (${(size / 1024 / 1024).toFixed(1)} MB)`);
+      const type = CONTENT_TYPES[path.extname(f.name)] ?? 'application/octet-stream';
+      await uploadFile(client, r2.R2_BUCKET, prefix + buildDir + f.name, fs.createReadStream(f.path), type, size);
+    }
+    // Every platform's builds, so installers another machine uploaded stay listed.
+    names = (await listNames(client, r2.R2_BUCKET, prefix + 'build/')).map((n) => 'build/' + n);
+  }
+
+  const text = releaseText({
+    productName: conf.productName ?? 'Release',
+    tag,
+    commit,
+    notes,
+    downloads: names.map((name) => ({ name, url: urlFor(name) })),
+  });
+  const localTxt = path.join(localRelease, TXT_NAME);
+  fs.writeFileSync(localTxt, text);
+  if (!dryRun) {
+    await putSmall(client, r2.R2_BUCKET, prefix + TXT_NAME, text, 'text/plain; charset=utf-8');
+  }
+
+  console.log(`\n${text}`);
+  log(`Release txt: ${path.relative(ROOT, localTxt)}${dryRun ? ' (dry run, nothing uploaded)' : ` and ${urlFor(TXT_NAME)}`}`);
+
+  if (dryRun) return;
+  if (tag.includes('-')) {
+    log(`${tag} is a pre-release, so ${LATEST_KEY} is left alone.`);
+    return;
+  }
+  const updated = await updateLatest(client, r2.R2_BUCKET, platformName, {
+    version,
+    tag,
+    commit,
+    date: new Date().toISOString(),
+    notes: urlFor(TXT_NAME),
+    files: files.map((f) => ({ name: f.name, url: urlFor(buildDir + f.name), size: fs.statSync(f.path).size })),
+  });
+  if (updated) log(`Website download links now point at ${tag} for ${platformName}: ${publicBase}/${LATEST_KEY}`);
+}
+
+/** Small text objects (txt, json) that get rewritten, so browsers and caches always revalidate them. */
+async function putSmall(client, bucket, key, body, contentType) {
+  const { PutObjectCommand } = await import('@aws-sdk/client-s3');
+  await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType, CacheControl: 'no-cache' }));
+}
+
+/** Compares x.y.z versions: negative when a is older than b. */
+function compareVersions(a, b) {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return (pa[i] || 0) - (pb[i] || 0);
+  return 0;
+}
+
+/**
+ * releases/latest.json is what the website's download page reads. Each machine
+ * replaces only its own platform's entry, so Windows can follow macOS a day
+ * later. An older tag (a re-upload) never replaces a newer entry.
+ */
+async function updateLatest(client, bucket, platformName, entry) {
+  const { GetObjectCommand } = await import('@aws-sdk/client-s3');
+  let latest = {};
+  try {
+    const res = await client.send(new GetObjectCommand({ Bucket: bucket, Key: LATEST_KEY }));
+    latest = JSON.parse(await res.Body.transformToString());
+  } catch (err) {
+    if (err.name !== 'NoSuchKey' && err.$metadata?.httpStatusCode !== 404) throw err;
+  }
+  const platforms = latest.platforms ?? {};
+  const current = platforms[platformName];
+  if (current?.version && compareVersions(current.version, entry.version) > 0) {
+    log(`${LATEST_KEY} keeps ${platformName} at ${current.version}, which is newer than ${entry.version}.`);
+    return false;
+  }
+  platforms[platformName] = entry;
+  const version = Object.values(platforms)
+    .map((p) => p.version)
+    .reduce((a, b) => (compareVersions(a, b) >= 0 ? a : b));
+  const next = { version, updated: entry.date, platforms };
+  await putSmall(client, bucket, LATEST_KEY, `${JSON.stringify(next, null, 2)}\n`, 'application/json; charset=utf-8');
+  return true;
+}
+
+async function main() {
+  let releases;
+  if (fromHook) {
+    if (process.stdin.isTTY) {
+      console.log('Usage: npm run release:upload -- v1.2.3 [--dry-run] [--skip-build]');
+      return 1;
+    }
+    releases = tagsFromPush();
+    if (!releases.length) return 0; // An ordinary push.
+  } else {
+    const bad = manualTags.find((t) => !TAG_RE.test(t));
+    if (bad) throw new ReleaseError(`"${bad}" is not a release tag like v1.2.3.`);
+    releases = manualTags.map((tag) => ({ tag, sha: tag }));
+  }
+  const tags = releases.map((r) => r.tag).join(', ');
+
+  if (process.env.SKIP_RELEASE_UPLOAD === '1') {
+    log(`SKIP_RELEASE_UPLOAD=1: not uploading ${tags}.`);
+    return 0;
+  }
+  const { missing, settings } = loadR2Settings();
+  if (missing.length) {
+    log(`${missing.join(', ')} missing from .env, so ${tags} ${fromHook ? 'is pushed' : 'was not built'} without uploading release files.`);
+    return fromHook ? 0 : 1;
+  }
+  if (!/^[0-9a-f]{32}$/i.test(settings.R2_ACCESS_KEY_ID)) {
+    throw new ReleaseError(
+      `R2_ACCESS_KEY_ID in .env is ${settings.R2_ACCESS_KEY_ID.length} characters; an R2 Access Key ID is 32 hex characters. ` +
+        'It looks like the API token value was pasted instead. Use the "Access Key ID" shown when the R2 API token was created.',
+    );
+  }
+
+  for (const r of releases) await release(r, settings);
+  return 0;
+}
+
+main().then(
+  (code) => process.exit(code),
+  (err) => {
+    log(err instanceof ReleaseError ? err.message : `${err.name}: ${err.message}`);
+    if (fromHook) {
+      log('Push stopped, so the tag is not on GitHub yet. Fix the problem and push again,');
+      log('or push without uploading: SKIP_RELEASE_UPLOAD=1 git push ...');
+    }
+    process.exit(1);
+  },
+);

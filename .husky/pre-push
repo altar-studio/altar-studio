@@ -1,0 +1,4 @@
+# Pushing a release tag (v1.2.3) builds this machine's installers, uploads them
+# to Cloudflare R2 and writes releases/<tag>.txt. Other pushes pass straight
+# through. See scripts/release-upload.mjs.
+node scripts/release-upload.mjs
