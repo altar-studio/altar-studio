@@ -337,6 +337,32 @@ export interface LowerThirdField {
   value: string; // text, or an asset hash for image fields
   binding?: "none" | "scripture.reference" | "scripture.text" | "item.title" | "clock.time";
   type?: "text" | "image"; // default text
+  /** Image fields: how the picked image sits in its slot; absent = fitted as is. */
+  adjust?: LtImageAdjust;
+}
+
+/** How a picked image (a logo) sits in its slot: size, position, crop, turn, colour and opacity.
+ *  Kept with the field, so the original image is untouched and can be adjusted again. */
+export interface LtImageAdjust {
+  /** The image's own size in px, measured when it was adjusted. */
+  src: { w: number; h: number };
+  /** Size relative to fitting the slot (1 = fits). */
+  zoom: number;
+  /** Offset from centred, as a fraction of the slot's width and height. */
+  x: number;
+  y: number;
+  /** Show the whole picture in the slot, or fill the slot; default the slot's own fit. */
+  fit?: "contain" | "cover";
+  /** Trimmed off each edge, as a fraction of the image: top, right, bottom, left. */
+  crop: [number, number, number, number];
+  /** Degrees clockwise. */
+  rotate: number;
+  flipX?: boolean;
+  flipY?: boolean;
+  /** 0..1 */
+  opacity: number;
+  /** Recolour: a tint over its own colours, one solid colour in its shape, or black and white. */
+  color?: { mode: "tint" | "solid" | "mono"; value: string; amount: number };
 }
 
 /** Where an installed template came from (lower-third packs). */
