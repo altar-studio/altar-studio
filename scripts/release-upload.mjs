@@ -21,6 +21,8 @@
  * releases/ folder. releases/<tag>/release.txt lists every platform's builds
  * in the bucket, so a second machine (Windows) adding its installers rewrites
  * it with all of them.
+ * releases/latest.json (read by the website's download page) then gets this
+ * platform's version and download links; pre-release tags leave it alone.
  * A tag annotation (git tag -a v1.2.3 -m "...") replaces the generated
  * "What's new" list, which otherwise comes from the PRs merged since the
  * previous tag.
@@ -35,6 +37,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TAG_RE = /^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 const R2_KEYS = ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'R2_PUBLIC_URL'];
 const TXT_NAME = 'release.txt';
+const LATEST_KEY = 'releases/latest.json';
 const PLATFORM_DIRS = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
 
 // Download labels, in the order the txt lists them.
@@ -337,7 +340,8 @@ async function release({ tag, sha }, r2) {
   // Same layout on R2 and locally: releases/<tag>/build/<platform>/<installer>
   // and releases/<tag>/release.txt.
   const prefix = `releases/${tag}/`;
-  const buildDir = `build/${PLATFORM_DIRS[process.platform] ?? process.platform}/`;
+  const platformName = PLATFORM_DIRS[process.platform] ?? process.platform;
+  const buildDir = `build/${platformName}/`;
   const publicBase = r2.R2_PUBLIC_URL.replace(/\/+$/, '');
   const urlFor = (name) => `${publicBase}/${prefix}${name.split('/').map(encodeURIComponent).join('/')}`;
   const localRelease = path.join(ROOT, prefix);
@@ -371,11 +375,69 @@ async function release({ tag, sha }, r2) {
   const localTxt = path.join(localRelease, TXT_NAME);
   fs.writeFileSync(localTxt, text);
   if (!dryRun) {
-    await uploadFile(client, r2.R2_BUCKET, prefix + TXT_NAME, text, 'text/plain; charset=utf-8');
+    await putSmall(client, r2.R2_BUCKET, prefix + TXT_NAME, text, 'text/plain; charset=utf-8');
   }
 
   console.log(`\n${text}`);
   log(`Release txt: ${path.relative(ROOT, localTxt)}${dryRun ? ' (dry run, nothing uploaded)' : ` and ${urlFor(TXT_NAME)}`}`);
+
+  if (dryRun) return;
+  if (tag.includes('-')) {
+    log(`${tag} is a pre-release, so ${LATEST_KEY} is left alone.`);
+    return;
+  }
+  const updated = await updateLatest(client, r2.R2_BUCKET, platformName, {
+    version,
+    tag,
+    commit,
+    date: new Date().toISOString(),
+    notes: urlFor(TXT_NAME),
+    files: files.map((f) => ({ name: f.name, url: urlFor(buildDir + f.name), size: fs.statSync(f.path).size })),
+  });
+  if (updated) log(`Website download links now point at ${tag} for ${platformName}: ${publicBase}/${LATEST_KEY}`);
+}
+
+/** Small text objects (txt, json) that get rewritten, so browsers and caches always revalidate them. */
+async function putSmall(client, bucket, key, body, contentType) {
+  const { PutObjectCommand } = await import('@aws-sdk/client-s3');
+  await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType, CacheControl: 'no-cache' }));
+}
+
+/** Compares x.y.z versions: negative when a is older than b. */
+function compareVersions(a, b) {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return (pa[i] || 0) - (pb[i] || 0);
+  return 0;
+}
+
+/**
+ * releases/latest.json is what the website's download page reads. Each machine
+ * replaces only its own platform's entry, so Windows can follow macOS a day
+ * later. An older tag (a re-upload) never replaces a newer entry.
+ */
+async function updateLatest(client, bucket, platformName, entry) {
+  const { GetObjectCommand } = await import('@aws-sdk/client-s3');
+  let latest = {};
+  try {
+    const res = await client.send(new GetObjectCommand({ Bucket: bucket, Key: LATEST_KEY }));
+    latest = JSON.parse(await res.Body.transformToString());
+  } catch (err) {
+    if (err.name !== 'NoSuchKey' && err.$metadata?.httpStatusCode !== 404) throw err;
+  }
+  const platforms = latest.platforms ?? {};
+  const current = platforms[platformName];
+  if (current?.version && compareVersions(current.version, entry.version) > 0) {
+    log(`${LATEST_KEY} keeps ${platformName} at ${current.version}, which is newer than ${entry.version}.`);
+    return false;
+  }
+  platforms[platformName] = entry;
+  const version = Object.values(platforms)
+    .map((p) => p.version)
+    .reduce((a, b) => (compareVersions(a, b) >= 0 ? a : b));
+  const next = { version, updated: entry.date, platforms };
+  await putSmall(client, bucket, LATEST_KEY, `${JSON.stringify(next, null, 2)}\n`, 'application/json; charset=utf-8');
+  return true;
 }
 
 async function main() {
