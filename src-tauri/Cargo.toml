@@ -1,6 +1,6 @@
 [package]
 name = "altar-studio"
-version = "0.2.10"
+version = "0.2.11"
 description = "Altar Studio — prepare and present church services"
 authors = ["Milton Black"]
 license = "MIT"
