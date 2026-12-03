@@ -6,6 +6,7 @@ import { api, errorMessage, listen } from "@/lib/api";
 import { contentHash, findNode, flattenItems, mergeScriptureSnapshots } from "@/lib/items";
 import type { FxSettings, LiveState, LiveTarget, RenderSlide, ScheduleGroup, ScheduleItem, ScheduleNode, ScriptureSnapshot } from "@/lib/types";
 import { uid } from "@/lib/utils";
+import { resolveLiveSlides } from "@/lib/liveSlides";
 import { breakerSlide, buildItemSlides, isRenderable } from "@/render/layout";
 import { useScriptureHistory } from "./scriptureHistory";
 import { useService } from "./service";
@@ -190,8 +191,22 @@ export const usePresent = create<PresentStore>((set, get) => ({
   },
 
   init: async () => {
-    set({ live: await api.liveState() });
-    const un1 = await listen<LiveState>("live:state", (live) => {
+    /** Apply a full state from `live_state` unless an event already brought something newer. */
+    const applyFull = (full: LiveState) => {
+      const cur = get().live;
+      const resolved = resolveLiveSlides(full, cur);
+      if (!resolved) return;
+      if (cur && (full.revision < cur.revision || full.previewRevision < cur.previewRevision)) return;
+      set({ live: resolved });
+    };
+    applyFull(await api.liveState());
+    const un1 = await listen<LiveState>("live:state", (event) => {
+      const live = resolveLiveSlides(event, get().live);
+      if (!live) {
+        // Slides were sent in an event this window missed: fetch everything once.
+        void api.liveState().then(applyFull).catch(() => {});
+        return;
+      }
       set({ live });
       // Remember the slide reached by stepping (PageDown etc.) so going back returns to it.
       const { history, historyCursor } = get();
@@ -403,8 +418,7 @@ export const usePresent = create<PresentStore>((set, get) => ({
         if (passage) void useScriptureHistory.getState().record(passage);
       }
       // A verse range that goes Live is listed beside Main View (LiveScriptureRail); staging stays as it is.
-      // Keep Preview in step with what was committed.
-      void api.livePreview(pinned).catch(() => {});
+      // The coordinator moves Preview to what was committed (no second upload of the slides).
       const what = opts?.autopilot ? `Autopilot: ${t.title}` : "Live";
       get().flash(transition ? `${what} after ${transition.durationMs} ms transition` : what, "live");
       return true;

@@ -33,8 +33,9 @@ export function PresentationsPanel({ subtype }: { subtype: PresentationSubtype }
   const [q, setQ] = React.useState("");
   const refresh = useLibraryRefresh();
   const { items } = useLibraryList<PresentationData>("presentation", q, refresh, true);
-  const decks = useLibraryList<DeckData>("deck", q, refresh, true).items;
-  const list: Resource[] = [...items.filter((r) => r.data.subtype === subtype), ...(subtype === "slides" ? decks : [])];
+  // Only Presentations lists PowerPoint decks; the Prayers, The Word and Announcements panels skip loading them.
+  const decks = useLibraryList<DeckData>("deck", q, refresh, true, subtype === "slides").items;
+  const list: Resource[] = [...items.filter((r) => r.data.subtype === subtype), ...decks];
   const [selected, setSelected] = React.useState<string | null>(null);
   const meta = META[subtype];
   const Icon = meta.icon;

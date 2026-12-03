@@ -59,7 +59,7 @@ pub fn fts_query(q: &str) -> Option<String> {
     if tokens.is_empty() { None } else { Some(tokens.join(" ")) }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn library_list(
     state: State<AppState>,
     kind: Option<String>,
@@ -99,7 +99,7 @@ pub fn library_list(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn library_get(state: State<AppState>, id: String) -> AppResult<Resource> {
     let ws = state.workspace()?;
     ws.with(|c| {
@@ -109,7 +109,7 @@ pub fn library_get(state: State<AppState>, id: String) -> AppResult<Resource> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn library_get_many(state: State<AppState>, ids: Vec<String>) -> AppResult<Vec<Resource>> {
     let ws = state.workspace()?;
     ws.with(|c| {
@@ -126,7 +126,7 @@ pub fn library_get_many(state: State<AppState>, ids: Vec<String>) -> AppResult<V
 
 /// Insert or update a resource. When `expected_revision` is provided and does not match the stored
 /// revision, the save is rejected so concurrent edits are never silently overwritten.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn library_save(state: State<AppState>, resource: Resource, expected_revision: Option<i64>) -> AppResult<Resource> {
     if resource.id.trim().is_empty() || resource.kind.trim().is_empty() {
         return Err(AppError::invalid("Resource id and kind are required"));
@@ -178,7 +178,7 @@ pub fn library_save(state: State<AppState>, resource: Resource, expected_revisio
 }
 
 /// Save several resources atomically (document import batches, package import).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn library_save_batch(state: State<AppState>, resources: Vec<Resource>) -> AppResult<Vec<Resource>> {
     let ws = state.workspace()?;
     ws.with(|c| {
@@ -212,7 +212,7 @@ pub fn library_save_batch(state: State<AppState>, resources: Vec<Resource>) -> A
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn library_delete(state: State<AppState>, ids: Vec<String>, permanent: Option<bool>) -> AppResult<()> {
     let ws = state.workspace()?;
     ws.with(|c| {
@@ -232,7 +232,7 @@ pub fn library_delete(state: State<AppState>, ids: Vec<String>, permanent: Optio
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn library_restore(state: State<AppState>, id: String) -> AppResult<()> {
     let ws = state.workspace()?;
     ws.with(|c| {
@@ -241,7 +241,7 @@ pub fn library_restore(state: State<AppState>, id: String) -> AppResult<()> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn library_counts(state: State<AppState>) -> AppResult<Value> {
     let ws = state.workspace()?;
     ws.with(|c| {
@@ -293,7 +293,7 @@ fn row_to_service(r: &rusqlite::Row, with_data: bool) -> rusqlite::Result<Servic
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn service_list(state: State<AppState>) -> AppResult<Vec<Service>> {
     let ws = state.workspace()?;
     ws.with(|c| {
@@ -303,7 +303,7 @@ pub fn service_list(state: State<AppState>) -> AppResult<Vec<Service>> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn service_get(state: State<AppState>, id: String) -> AppResult<Service> {
     let ws = state.workspace()?;
     ws.with(|c| {
@@ -313,7 +313,7 @@ pub fn service_get(state: State<AppState>, id: String) -> AppResult<Service> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn service_save(state: State<AppState>, service: Service) -> AppResult<Service> {
     if service.name.trim().is_empty() {
         return Err(AppError::invalid("A service needs a name"));
@@ -345,7 +345,7 @@ pub fn service_save(state: State<AppState>, service: Service) -> AppResult<Servi
     Ok(saved)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn service_delete(state: State<AppState>, id: String) -> AppResult<()> {
     let ws = state.workspace()?;
     ws.with(|c| {
@@ -358,12 +358,12 @@ pub fn service_delete(state: State<AppState>, id: String) -> AppResult<()> {
 /* Settings and history                                                */
 /* ------------------------------------------------------------------ */
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn settings_get(state: State<AppState>, key: String) -> AppResult<Option<Value>> {
     state.workspace()?.get_setting(&key)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn settings_set(state: State<AppState>, key: String, value: Value) -> AppResult<()> {
     state.workspace()?.set_setting(&key, &value)
 }
@@ -393,7 +393,7 @@ pub fn history_add(state: &AppState, service_id: Option<&str>, command: &str, re
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn history_list(state: State<AppState>, limit: Option<i64>) -> AppResult<Vec<HistoryEntry>> {
     let ws = state.workspace()?;
     ws.with(|c| {

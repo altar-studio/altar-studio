@@ -292,9 +292,9 @@ export interface LowerThirdGradient {
   stops: { color: string; at: number }[]; // at: 0..100 %
 }
 
-/** Decorative fill laid over a shape: low-poly facets, diagonal stripes, a glossy top highlight or soft curves. */
+/** Decorative fill laid over a shape: low-poly facets, diagonal stripes, a glossy top highlight, soft curves or a halftone dot grid. */
 export interface LowerThirdTexture {
-  kind: "facets" | "stripes" | "gloss" | "curves";
+  kind: "facets" | "stripes" | "gloss" | "curves" | "dots";
   color?: string; // default white
   opacity?: number; // 0..1, default 0.18
   scale?: number; // pattern size in px, default depends on kind
@@ -326,6 +326,9 @@ export interface LowerThirdElement {
   texture?: LowerThirdTexture;
   field?: string; // image elements: key of an image field whose value (an asset hash) is shown
   fit?: "contain" | "cover"; // image elements; default contain
+  /** How this shape builds on, instead of its design's move for its kind; `at` (0..1) is when it
+   *  starts within the design's build, instead of by its place from left to right. */
+  build?: { move?: LtMove; at?: number };
 }
 
 export interface LowerThirdField {
@@ -334,6 +337,32 @@ export interface LowerThirdField {
   value: string; // text, or an asset hash for image fields
   binding?: "none" | "scripture.reference" | "scripture.text" | "item.title" | "clock.time";
   type?: "text" | "image"; // default text
+  /** Image fields: how the picked image sits in its slot; absent = fitted as is. */
+  adjust?: LtImageAdjust;
+}
+
+/** How a picked image (a logo) sits in its slot: size, position, crop, turn, colour and opacity.
+ *  Kept with the field, so the original image is untouched and can be adjusted again. */
+export interface LtImageAdjust {
+  /** The image's own size in px, measured when it was adjusted. */
+  src: { w: number; h: number };
+  /** Size relative to fitting the slot (1 = fits). */
+  zoom: number;
+  /** Offset from centred, as a fraction of the slot's width and height. */
+  x: number;
+  y: number;
+  /** Show the whole picture in the slot, or fill the slot; default the slot's own fit. */
+  fit?: "contain" | "cover";
+  /** Trimmed off each edge, as a fraction of the image: top, right, bottom, left. */
+  crop: [number, number, number, number];
+  /** Degrees clockwise. */
+  rotate: number;
+  flipX?: boolean;
+  flipY?: boolean;
+  /** 0..1 */
+  opacity: number;
+  /** Recolour: a tint over its own colours, one solid colour in its shape, or black and white. */
+  color?: { mode: "tint" | "solid" | "mono"; value: string; amount: number };
 }
 
 /** Where an installed template came from (lower-third packs). */
@@ -357,6 +386,29 @@ export interface OverlayKey {
   tolerance: number; // 0..1
   softness: number; // 0..1
   spill: number; // 0..1 spill suppression (chroma)
+}
+
+/** How a lower-third shape builds on; it builds off the same way in reverse. */
+export type LtMove =
+  | "wipe" | "wipe-r" | "wipe-up" | "wipe-down" | "wipe-c"
+  | "grow" | "grow-r" | "stretch" | "pop" | "spin"
+  | "slide" | "slide-r" | "drop" | "rise" | "swing" | "flip" | "slam" | "fade";
+
+/** A design's own build on and off: the move for each kind of shape (long bars, blocks, round
+ *  badges, logos), the side it starts from and its pace. Pack templates carry it, so a pack can
+ *  animate its own way without an app update. */
+export interface LtBuild {
+  bar: LtMove;
+  block: LtMove;
+  round: LtMove;
+  image: LtMove;
+  /** Shapes build from this side (or out from the middle). */
+  from: "left" | "right" | "center";
+  /** ms between the first and the last shape starting. */
+  spread: number;
+  /** ms each shape takes. */
+  dur: number;
+  ease: "out" | "back" | "snap";
 }
 
 /** How lower-third text comes in; it leaves word by word the same way (typewriter text deletes). */
@@ -389,6 +441,8 @@ export interface LowerThirdData {
   pack?: LowerThirdPackRef;
   /** Never animates, even with lower-third animation on in Settings (a pack's still version). */
   still?: boolean;
+  /** The design's own build (Settings → Lower thirds → design animation); packs set it. */
+  build?: LtBuild;
 }
 
 /** A lower-third cue as sent live. */
@@ -682,6 +736,9 @@ export interface LiveTarget {
   sourceRevision: number;
   slides: RenderSlide[];
   index: number;
+  /** Set by the coordinator when the target is pinned. `live:state` events leave out slides the
+   *  control window already received under this number (see `resolveLiveSlides`). */
+  slidesRev?: number;
 }
 
 export type OutputMode = "content" | "black" | "logo";

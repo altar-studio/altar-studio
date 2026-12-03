@@ -27,11 +27,13 @@ import { addToSchedule, ListRow, SearchBox, stageLibraryItem, useDebounced } fro
 import { useMultiSelect } from "./multiselect";
 import { SongImportDialog } from "../editors/SongImportDialog";
 
-export function useLibraryList<T>(kind: Resource["kind"], query: string, refreshKey: number, withData = false) {
+/** `enabled: false` skips the query (and returns no items), for a list a panel does not show. */
+export function useLibraryList<T>(kind: Resource["kind"], query: string, refreshKey: number, withData = false, enabled = true) {
   const [items, setItems] = React.useState<Resource<T>[]>([]);
   const [loading, setLoading] = React.useState(false);
   const dq = useDebounced(query, 120);
   React.useEffect(() => {
+    if (!enabled) return;
     let alive = true;
     setLoading(true);
     api
@@ -42,7 +44,7 @@ export function useLibraryList<T>(kind: Resource["kind"], query: string, refresh
     return () => {
       alive = false;
     };
-  }, [kind, dq, refreshKey, withData]);
+  }, [kind, dq, refreshKey, withData, enabled]);
   return { items, loading };
 }
 

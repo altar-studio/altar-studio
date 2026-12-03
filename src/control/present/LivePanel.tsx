@@ -30,9 +30,10 @@ import { Badge, ScrollArea, Slider } from "@/components/ui/misc";
 import { Popover, PopoverContent, PopoverTrigger, Tip } from "@/components/ui/overlay";
 import { api } from "@/lib/api";
 import { frameFromState } from "@/lib/frame";
+import type { RenderSlide } from "@/lib/types";
 import { uid, cn } from "@/lib/utils";
 import { SceneView } from "@/render/SceneView";
-import { SlideView } from "@/render/SlideRenderer";
+import { LazySlideView, SlideView } from "@/render/SlideRenderer";
 import { canvasFor } from "@/render/layout";
 import { usePresent } from "@/state/present";
 import { useAutopilot } from "@/state/autopilot";
@@ -329,7 +330,8 @@ function AutopilotHears() {
   );
 }
 
-function LiveStrip() {
+/** Memoized: LivePanel re-renders on every live update, and a sermon puts every slide here. */
+const LiveStrip = React.memo(function LiveStrip() {
   const live = usePresent((s) => s.live?.live);
   if (!live || live.slides.length < 2) return null;
   return (
@@ -337,22 +339,28 @@ function LiveStrip() {
       <div className="mb-1.5 text-[10.5px] font-semibold tracking-wider text-muted-foreground uppercase">Live item slides</div>
       <div className="grid grid-cols-3 gap-1.5">
         {live.slides.map((s, i) => (
-          <button
-            key={s.id}
-            onClick={() => void api.liveGoto(uid(), live.itemId, i)}
-            className={cn("overflow-hidden rounded border-2 text-left", i === live.index ? "border-live" : "border-transparent hover:border-hairline-strong")}
-            aria-label={`Go to live slide ${i + 1}`}
-          >
-            <SlideView slide={s} className="aspect-video w-full" />
-            <div className="truncate px-1 py-0.5 text-[9.5px] text-muted-foreground">
-              {i + 1}. {s.label}
-            </div>
-          </button>
+          <LiveStripSlide key={s.id} slide={s} itemId={live.itemId} index={i} active={i === live.index} />
         ))}
       </div>
     </div>
   );
-}
+});
+
+/** Stepping Live redraws only the two slides whose border changes. */
+const LiveStripSlide = React.memo(function LiveStripSlide({ slide, itemId, index, active }: { slide: RenderSlide; itemId: string; index: number; active: boolean }) {
+  return (
+    <button
+      onClick={() => void api.liveGoto(uid(), itemId, index)}
+      className={cn("overflow-hidden rounded border-2 text-left", active ? "border-live" : "border-transparent hover:border-hairline-strong")}
+      aria-label={`Go to live slide ${index + 1}`}
+    >
+      <LazySlideView slide={slide} className="aspect-video w-full" />
+      <div className="truncate px-1 py-0.5 text-[9.5px] text-muted-foreground">
+        {index + 1}. {slide.label}
+      </div>
+    </button>
+  );
+});
 
 function MediaTransport() {
   const live = usePresent((s) => s.live);

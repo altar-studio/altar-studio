@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { LowerThirdElement } from "@/lib/types";
+import type { LowerThirdElement, LtBuild } from "@/lib/types";
 import { lowerThirdPackDesigns } from "@/lowerthirds/packs";
 import { DEFAULT_LT_MOTION } from "./defaults";
 import { designMotion, ltSchedule, ltTimings, overlayTexts, roleOf, textInTiming, textOutTiming } from "./ltMotion";
@@ -68,6 +68,38 @@ describe("each design's own build", () => {
       return m.in[bar.id].keyframes[0];
     };
     expect(first(slant)).not.toEqual(first(citrus));
+  });
+});
+
+describe("builds carried by templates", () => {
+  it("uses the template's own build before its pack's", () => {
+    const els = [el("bar", 100, 900, 120)];
+    const own = designMotion({ elements: els, pack: { id: "altar.slant-blue", name: "", version: "", key: "" }, build: { bar: "grow", block: "pop", round: "pop", image: "pop", from: "left", spread: 0, dur: 400, ease: "out" } });
+    expect(own.in.bar.origin).toBe("left center");
+    expect(own.in.bar.duration).toBe(400);
+    const pack = designMotion({ elements: els, pack: { id: "altar.slant-blue", name: "", version: "", key: "" } });
+    expect(pack.in.bar.keyframes[0]).toEqual({ transform: "translateX(-225px)", opacity: 0 });
+  });
+
+  it("lets a shape choose its own move and start", () => {
+    const m = designMotion({ elements: [el("a", 100, 900, 120), el("b", 1200, 300, 60, { build: { move: "swing", at: 0 } })] });
+    expect(m.in.b.origin).toBe("center top");
+    // The rightmost shape would start last; its `at` makes it start first.
+    expect(m.in.b.delay).toBe(0);
+    expect(m.in.a.delay).toBeGreaterThan(0);
+  });
+
+  it("falls back on bad pack data instead of failing", () => {
+    const bad = { bar: "explode", block: 3, from: "up", spread: Number.NaN, dur: -5, ease: "linear(" } as unknown as LtBuild;
+    const m = designMotion({ elements: [el("a", 100, 900, 120, { build: { move: "boom" as never, at: Number.POSITIVE_INFINITY } })], build: bad });
+    expect(m.in.a.keyframes).toHaveLength(2);
+    expect(m.in.a.easing).toMatch(/^cubic-bezier/);
+    expect(m.in.a.duration).toBeGreaterThanOrEqual(120);
+    expect(Number.isFinite(m.in.a.delay)).toBe(true);
+  });
+
+  it("gives every new pack template its own build", () => {
+    for (const p of lowerThirdPackDesigns().slice(7)) for (const t of p.templates) expect(t.data.build, t.title).toBeDefined();
   });
 });
 

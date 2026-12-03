@@ -1,8 +1,9 @@
 /* Shared slide/scene renderer used by thumbnails, Preview, Live and the audience window. */
 import * as React from "react";
 import { CameraOff, Film, Video } from "lucide-react";
-import type { FeedData, LowerThirdData, LowerThirdElement, LowerThirdMotion, LtTextEffect, OverlayCue, RenderMarquee, RenderSlide, RenderText, ResolvedBackground, SlideObject, TextStyle } from "@/lib/types";
+import type { FeedData, LowerThirdData, LowerThirdElement, LowerThirdMotion, LtImageAdjust, LtTextEffect, OverlayCue, RenderMarquee, RenderSlide, RenderText, ResolvedBackground, SlideObject, TextStyle } from "@/lib/types";
 import { shapeStyles, textureCss } from "./ltShapes";
+import { cleanAdjust, colorLayers, hiddenByLogo, imageLayout, type Box, type Slot } from "./ltImage";
 import { AnimatedText, designMotion, ltSchedule, LtTimelineContext, overlayTexts, useElementMotion, useLtTimeline, type LtTimeline, type TextAnimMode } from "./ltMotion";
 import { DEFAULT_LT_MOTION } from "./defaults";
 import { assetUrl } from "@/lib/api";
@@ -807,6 +808,40 @@ export function SlideView({
   );
 }
 
+/** Nearest ancestor that scrolls, so a thumbnail can start drawing a little before it scrolls in. */
+function scrollParent(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    if (/(auto|scroll|overlay)/.test(getComputedStyle(p).overflowY)) return p;
+  }
+  return null;
+}
+
+/** A thumbnail SlideView that draws its slide only once it comes near view, and then keeps it.
+ *  Each slide is a full-size scene scaled down, and a sermon can have a hundred of them: drawing
+ *  them all at once when an item is staged stalls the interface. The placeholder takes the same
+ *  box (give it a size through `className`, e.g. `aspect-video w-full`). */
+export function LazySlideView(props: React.ComponentProps<typeof SlideView>) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  const [near, setNear] = React.useState(() => typeof IntersectionObserver === "undefined");
+  React.useEffect(() => {
+    const el = ref.current;
+    if (near || !el) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setNear(true);
+          io.disconnect();
+        }
+      },
+      { root: scrollParent(el), rootMargin: "400px 0px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [near]);
+  if (near) return <SlideView {...props} />;
+  return <div ref={ref} className={cn("bg-black", props.className)} />;
+}
+
 /* ---------------- Lower thirds ---------------- */
 
 export function resolveFieldText(text: string, data: LowerThirdData) {
@@ -846,9 +881,13 @@ export function LowerThirdElementView({ el, data, timeline = null }: { el: Lower
   const ref = React.useRef<HTMLDivElement>(null);
   useElementMotion(ref, el.id, timeline);
   const { outer, inner } = shapeStyles(el);
-  const image = el.type === "image" ? (el.field ? data.fields.find((f) => f.key === el.field)?.value || el.assetHash : el.assetHash) : undefined;
+  const imageField = el.type === "image" && el.field ? data.fields.find((f) => f.key === el.field) : undefined;
+  const image = el.type === "image" ? imageField?.value || el.assetHash : undefined;
+  // The field's adjustment applies to the image picked for it, not to the element's own image.
+  const adjust = imageField?.value ? imageField.adjust : undefined;
   // An image slot with nothing chosen draws nothing (not even its backing fill).
   if (el.type === "image" && !image) return null;
+  if (hiddenByLogo(el, data)) return null;
   const content = el.type === "text" ? resolveFieldText(el.text ?? "", data) : "";
   let text: React.ReactNode = content;
   if (timeline && el.type === "text" && timeline.motion.enabled) {
@@ -868,7 +907,7 @@ export function LowerThirdElementView({ el, data, timeline = null }: { el: Lower
             <div style={{ ...textCss({ ...LT_TEXT_BASE, ...el.style } as TextStyle, el.style.fontSize ?? 40), whiteSpace: "pre-wrap" }}>{text}</div>
           </div>
         )}
-        {image && <AssetImg hash={image} className="relative h-full w-full" style={{ objectFit: el.fit ?? "contain" }} />}
+        {image && (adjust ? <AdjustedImage hash={image} adjust={adjust} slot={{ w: el.w, h: el.h, fit: el.fit }} /> : <AssetImg hash={image} className="relative h-full w-full" style={{ objectFit: el.fit ?? "contain" }} />)}
       </div>
     </div>
   );
@@ -1025,7 +1064,8 @@ function ImportedOverlay({ imp, mode }: { imp: NonNullable<LowerThirdData["impor
 }
 
 const assetCache = new Map<string, string | undefined>();
-export function AssetImg({ hash, className, style }: { hash?: string; className?: string; style?: React.CSSProperties }) {
+/** URL of an asset by hash (cached across the window). */
+export function useAssetSrc(hash?: string) {
   const [src, setSrc] = React.useState<string | undefined>(hash ? assetCache.get(hash) : undefined);
   React.useEffect(() => {
     if (!hash) return;
@@ -1041,8 +1081,32 @@ export function AssetImg({ hash, className, style }: { hash?: string; className?
       }),
     );
   }, [hash]);
+  return hash ? src : undefined;
+}
+
+export function AssetImg({ hash, className, style }: { hash?: string; className?: string; style?: React.CSSProperties }) {
+  const src = useAssetSrc(hash);
   if (!src) return null;
   return <img src={src} className={className} style={style} draggable={false} />;
+}
+
+/** An image placed in a w×h slot as its field's adjustment says (size, position, crop, turn, colour). */
+export function AdjustedImage({ hash, adjust, slot }: { hash?: string; adjust: LtImageAdjust; slot: Slot }) {
+  const src = useAssetSrc(hash);
+  if (!src) return null;
+  return <AdjustedImageView src={src} adjust={adjust} slot={slot} />;
+}
+
+export function AdjustedImageView({ src, adjust, slot, style }: { src: string; adjust: LtImageAdjust; slot: Slot; style?: React.CSSProperties }) {
+  const { view, img, transform } = imageLayout(adjust, slot);
+  const { filter, overlay } = colorLayers(adjust, src);
+  const px = (b: Box) => ({ left: b.left, top: b.top, width: b.width, height: b.height });
+  return (
+    <div className="absolute overflow-hidden" style={{ ...px(view), transform, isolation: "isolate", opacity: cleanAdjust(adjust).opacity, ...style }}>
+      <img src={src} draggable={false} className="absolute" style={{ ...px(img), maxWidth: "none", filter }} />
+      {overlay && <div className="absolute" style={{ ...px(img), ...(overlay as React.CSSProperties) }} />}
+    </div>
+  );
 }
 
 /** The overlay cues on air. A cue taken off air stays drawn while it clears its text and builds off. */
