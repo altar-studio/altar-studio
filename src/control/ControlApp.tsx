@@ -11,6 +11,7 @@ import { useUI } from "@/state/ui";
 import { useAppearance } from "@/state/appearance";
 import { useWorkspace } from "@/state/workspace";
 import { migrateSampleBible } from "@/lib/bundledBible";
+import { migrateLogoAnimation } from "@/lib/logoAnimation";
 import { loadBundledFonts } from "@/render/fonts";
 import { installKeyboard } from "./keyboard";
 import { TopBar } from "./TopBar";
@@ -52,6 +53,7 @@ export function ControlApp() {
       await openLastService();
       void syncLogo();
       void migrateSampleBible().catch((e) => console.error("KJV upgrade failed:", errorMessage(e)));
+      void migrateLogoAnimation().catch((e) => console.error("Logo animation install failed:", errorMessage(e)));
     })()
       .catch((e) => console.error(errorMessage(e)))
       // The splash screen covers this whole startup, so the operator lands on a ready workspace.

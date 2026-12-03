@@ -46,7 +46,7 @@ In a 100-unit box: 9-unit gutters, crossbar at 33% of the height, 8-unit radius 
 
 ## Logo animation
 
-`src/assets/media/altar-studio-logo.mp4` is a 5-second sting: one slide appears and splits into the four, with light through the gutters as the cross opens; the bottom-right slide goes live in blue, the mark rises and the wordmark comes in under it. It ends on the empty background it starts on, so it loops cleanly. First-run sample content adds it to Media and uses it in the timed "Logo Animation (5 s)" breaker. The light is only behind the mark while it opens; from 3 s the lockup is shown exactly as the master.
+`src/assets/media/altar-studio-logo.mp4` is a 5-second sting: one slide appears and splits into the four, with light through the gutters as the cross opens; the bottom-right slide goes live in blue, the mark rises and the wordmark comes in under it. It ends on the empty background it starts on, so it loops cleanly. First-run sample content adds it to Media and uses it in the timed "Logo Animation (5 s)" breaker. Workspaces that got the sample library before it existed (before 0.2.7) get both once, on their next start (`src/lib/logoAnimation.ts`). The light is only behind the mark while it opens; from 3 s the lockup is shown exactly as the master.
 
 ## Changing the artwork
 
