@@ -410,6 +410,46 @@ describe("following songs and hymns", () => {
     expect(f.hear(9, "and grace my fears relieved", false, 9000)).toMatchObject({ kind: "suggest", index: 3 });
   });
 
+  describe("lines spotted by the lyric spotter", () => {
+    it("follows a spotted line and suggests the next slide on the last line", () => {
+      const f = singing(0);
+      expect(f.heardLine("hymn-1", "Amazing grace! how sweet the sound", 1000)).toBeNull();
+      expect(f.view().position).toMatchObject({ slide: 0, line: 0 });
+      expect(f.heardLine("hymn-1", "That saved a wretch like me!", 4000)).toMatchObject({ kind: "suggest", index: 1, why: expect.stringContaining("(spotted)") });
+    });
+
+    it("takes the repeat nearest the singer: this slide first, then later ones", () => {
+      const f = singing(0);
+      // Verse 1 is slides 1 and 5: on slide 1, its last line is slide 1's.
+      expect(f.heardLine("hymn-1", "that saved a wretch like me", 1000)).toMatchObject({ kind: "suggest", index: 1 });
+      // From slide 3, the same line is the later repeat: a jump to slide 5.
+      const g = singing(2);
+      expect(g.heardLine("hymn-1", "that saved a wretch like me", 1000)).toMatchObject({ kind: "suggest", index: 4, why: expect.stringContaining("Jumped") });
+    });
+
+    it("works beside the transcript without disturbing it", () => {
+      const f = singing(0);
+      sing(f, "amazing grace how sweet the sound", 1000);
+      expect(f.heardLine("hymn-1", "That saved a wretch like me", 3000)).toMatchObject({ kind: "suggest", index: 1 });
+      // The transcript catching up suggests nothing more (already suggested).
+      expect(sing(f, "that saved a wretch like me", 3500)).toBeNull();
+      f.setLive(at(1), 4000);
+      expect(sing(f, "i once was lost but now am found", 6000)).toBeNull();
+      expect(f.heardLine("hymn-1", "Was blind, but now I see.", 8000)).toMatchObject({ kind: "suggest", index: 2 });
+    });
+
+    it("ignores lines of another item, unknown lines, and songs turned off", () => {
+      const f = singing(0);
+      expect(f.heardLine("hymn-2", "That saved a wretch like me", 1000)).toBeNull();
+      expect(f.heardLine("hymn-1", "Holy, holy, holy", 1000)).toBeNull();
+      const off = new Follower();
+      off.setTypes({ word: "auto", songs: "off" }, false);
+      off.setItem(hymn);
+      off.setLive(at(0), 0);
+      expect(off.heardLine("hymn-1", "That saved a wretch like me", 1000)).toBeNull();
+    });
+  });
+
   it("only suggests in Phase 2, even in Auto mode", () => {
     const f = singing(0, "auto");
     sing(f, "amazing grace how sweet the sound", 1000);

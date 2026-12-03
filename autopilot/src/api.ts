@@ -56,6 +56,8 @@ export interface View {
   /** Network mode (started on its own): paired and discovered Altar Studios. */
   network: NetworkView | null;
   studioName: string | null;
+  /** Also spot the live song's lines as they are sung (saved on this computer). */
+  lyricSpotting: boolean;
 }
 
 export interface SavedStudio {
@@ -98,6 +100,13 @@ export interface Transcript {
   final: boolean;
 }
 
+/** A line of the live song the lyric spotter heard sung (`song` is its item id). */
+export interface LyricHit {
+  session: number;
+  song: string;
+  text: string;
+}
+
 export interface SpeechModel {
   id: string;
   name: string;
@@ -125,6 +134,9 @@ export const api = {
   devices: () => invoke<InputDevice[]>("speech_devices"),
   download: (id: string) => invoke<SpeechModel[]>("speech_model_download", { id }),
   setListenChoice: (model: string, device: string | null) => invoke<void>("set_listen_choice", { model, device }),
+  /** The lyric-spotting model (download it with `download`). */
+  lyricModel: () => invoke<SpeechModel>("lyric_model"),
+  setLyricSpotting: (on: boolean) => invoke<void>("set_lyric_spotting", { on }),
   /** Pair with the Altar Studio at `address` ("192.168.1.20" or "192.168.1.20:47820") using its code. */
   pair: (address: string, port: number | null, code: string) => invoke<string>("pair", { address, port, code }),
   connectTo: (studioId: string | null) => invoke<void>("connect_to", { studioId }),

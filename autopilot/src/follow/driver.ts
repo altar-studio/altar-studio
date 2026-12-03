@@ -1,9 +1,10 @@
-/* Runs the follower in Autopilot's window: Live, the live item's text, the planned scriptures and
- * every transcript go in; its decisions go to Altar Studio as commands, against the Live they were
- * made on. The window keeps running while hidden (backgroundThrottling is off), so this works when
- * Altar Studio starts Autopilot in the background. */
+/* Runs the follower in Autopilot's window: Live, the live item's text, the planned scriptures,
+ * every transcript and every spotted lyric line go in; its decisions go to Altar Studio as
+ * commands, against the Live they were made on. The window keeps running while hidden
+ * (backgroundThrottling is off), so this works when Altar Studio starts Autopilot in the
+ * background. */
 import { create } from "zustand";
-import { api, listen, type Transcript, type View } from "../api";
+import { api, listen, type LyricHit, type Transcript, type View } from "../api";
 import { Follower, type Action, type FollowerView } from "./follower";
 
 export interface Decision {
@@ -69,6 +70,10 @@ export function startFollowing() {
   void listen<Transcript>("speech:transcript", (e) => {
     const t = e.payload;
     send(f.hear(t.session * 10_000 + t.utterance, t.text, t.final, Date.now()));
+    publish();
+  });
+  void listen<LyricHit>("speech:lyric", (e) => {
+    send(f.heardLine(e.payload.song, e.payload.text, Date.now()));
     publish();
   });
   setInterval(() => send(f.tick(Date.now())), 1000);

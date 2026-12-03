@@ -15,7 +15,9 @@
  * song's own lines rather than trusting the transcript, follow line by line in the arrangement but
  * allow jumps to any section (a repeated chorus, the bridge) on stronger evidence, and suggest the
  * next slide as soon as the last line of the current one is being sung, so it is ready in time.
- * The line being sung is reported for highlighting.
+ * The line being sung is reported for highlighting. With lyric spotting on, the speech engine also
+ * names lines of the live song it hears sung (heardLine); those go straight to that line, beside
+ * the transcript, since the two miss different lines.
  *
  * It is pure: transcripts, Live changes and the time go in, the commands to send come out. Altar
  * Studio decides whether each is carried out. */
@@ -381,15 +383,42 @@ export class Follower {
       if (!best || score > best.score) best = { li: c.li, score };
     }
     if (!best) return null;
-    const line = song.lines[best.li];
+    return this.singingAt(live, song, best.li, "", now);
+  }
+
+  /** A line of the live song that the speech engine's lyric spotter heard sung. It names the exact
+   *  line, so there is no alignment: of the song's lines with that text, the one where the singer
+   *  most likely is (the rest of this slide, the next slide, later slides, then earlier ones). It
+   *  leaves the transcript's own state alone. */
+  heardLine(itemId: string, text: string, now: number): Action | null {
+    this.now = now;
+    const live = this.live;
+    const song = this.song;
+    if (!live?.itemId || live.itemId !== itemId || !isSong(live.kind) || this.types.songs === "off" || song?.itemId !== itemId) return null;
+    const want = words(text).join(" ");
+    const cur = live.index;
+    const fromLine = song.at.slide === cur ? Math.max(0, song.at.line - 1) : 0;
+    const rank = (l: SongLine) => (l.slide === cur && l.line >= fromLine ? 0 : l.slide === cur + 1 ? 1 : l.slide > cur ? 2 : 3);
+    let best = -1;
+    song.lines.forEach((l, li) => {
+      if (l.words.join(" ") === want && (best < 0 || rank(l) < rank(song.lines[best]))) best = li;
+    });
+    return best < 0 ? null : this.singingAt(live, song, best, " (spotted)", now);
+  }
+
+  /** The singer is at line `li`: report it, and suggest the next slide on this slide's last line,
+   *  or the slide being sung when it is not the live one. */
+  private singingAt(live: LiveInfo, song: Song, li: number, source: string, now: number): Action | null {
+    const cur = live.index;
+    const line = song.lines[li];
     song.at = { slide: line.slide, line: line.line };
     const label = (si: number) => this.items.get(song.itemId)?.slides[si]?.label ?? `slide ${si + 1}`;
     if (line.slide === cur) {
       const last = song.bySlide[cur].length - 1;
-      if (line.line === last && cur + 1 < song.bySlide.length) return this.suggestSlide(live, cur + 1, `Last line of ${label(cur)}: ${label(cur + 1)} next`, now);
+      if (line.line === last && cur + 1 < song.bySlide.length) return this.suggestSlide(live, cur + 1, `Last line of ${label(cur)}: ${label(cur + 1)} next${source}`, now);
       return null;
     }
-    return this.suggestSlide(live, line.slide, line.slide === cur + 1 ? `${label(line.slide)} is being sung` : `Jumped to ${label(line.slide)}`, now);
+    return this.suggestSlide(live, line.slide, `${line.slide === cur + 1 ? `${label(line.slide)} is being sung` : `Jumped to ${label(line.slide)}`}${source}`, now);
   }
 
   private startSong(info: LiveInfo) {

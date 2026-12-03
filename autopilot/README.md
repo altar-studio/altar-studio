@@ -46,10 +46,18 @@ Studio's spoken-reference parser (`src/lib/spokenRefs.ts`).
   `sung-lyrics-recognition-research`): matched against the song's own lines rather than trusting
   the transcript; followed line by line in the arrangement, with jumps to the first line of any
   other slide (a repeated chorus, the bridge) on stronger evidence; the next slide is suggested as
-  soon as the last line of the current one is being sung, so it is ready in time. The transcript
-  still comes from the speech model; the research's next step, recognising the sung sounds directly
-  (sherpa-onnx's streaming keyword spotter, given the song's lines), needs a model and recordings
-  to evaluate (Phase 3).
+  soon as the last line of the current one is being sung, so it is ready in time. Only words heard
+  since Live moved count: the transcript's partials repeat the whole utterance, and the previous
+  slide's words would otherwise read as a jump to a slide that repeats them.
+- **Lyric spotting** (experimental, off at first; *Also spot lyric lines* under Listening, saved on
+  this computer): sherpa-onnx's streaming keyword spotter (`crates/altar-speech/src/lyrics.rs`,
+  an 18 MB model downloaded like the speech models) is given the live song's lines (the first
+  four words of each, more where two lines start alike) and reports each line it hears sung; the
+  follower takes it straight to that line (`Follower.heardLine`), beside the transcript. On test
+  singing the two missed different lines: together they suggested 36 of 47 slide changes in time
+  against 28 for either alone, with no wrong suggestions (`autopilot/docs/kws-findings.md` on
+  branch `research/kws-lyrics`). Spotted lines show in Heard with a note icon, and their
+  suggestions say "(spotted)".
 - **Decision log** (`src-tauri/src/autopilot_log.rs`): one JSON line per event in
   `<Altar Studio app data>/autopilot/logs/<date>-<service>.jsonl`, never leaving the computer.
   Outcomes: taken (the operator sent the suggestion Live within a minute), other (went elsewhere

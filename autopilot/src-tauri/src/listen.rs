@@ -1,16 +1,20 @@
 //! Listening in Autopilot, with the same engine as Altar Studio's Listen. It runs while Autopilot is
 //! connected and on for any resource type. The text goes to Autopilot's window and to Altar
 //! Studio, whose Heard list keeps working while Autopilot does the listening.
+//!
+//! With lyric spotting on (a setting here, off at first), the listener is also given the live
+//! song's lines and reports each one it hears sung; the window's follower takes those beside the
+//! transcript.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use altar_speech::{DownloadProgress, Events, InputDevice, Level, Listener, SpeechModel, SpeechStatus, Transcript};
+use altar_speech::{DownloadProgress, Events, InputDevice, Level, Listener, LyricHit, LyricSong, SpeechModel, SpeechStatus, Transcript};
 use autopilot_link::{ListenState as WireState, ListeningStatus, ToStudio};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::{App, update};
+use crate::{App, View, update};
 
 #[derive(Default)]
 pub struct ListenState {
@@ -41,6 +45,9 @@ impl Events for LinkEvents {
         if state.silent.swap(level.silent, Ordering::SeqCst) != level.silent {
             report(&self.0);
         }
+    }
+    fn lyric(&self, hit: &LyricHit) {
+        let _ = self.0.emit("speech:lyric", hit);
     }
 }
 
@@ -97,6 +104,21 @@ pub fn sync(app: &AppHandle) {
     }
 }
 
+/// Give the listener the live song's lines while lyric spotting is on (it does the rest only if the
+/// lyric model is installed), and nothing otherwise. Called on every change of the view.
+pub fn sync_lyrics(app: &AppHandle, v: &View) {
+    if app.try_state::<ListenState>().is_none() {
+        return;
+    }
+    let live = v.live.as_ref().filter(|_| v.lyric_spotting && v.link == "connected");
+    let song = live.filter(|l| matches!(l.kind.as_deref(), Some("song" | "hymn"))).and_then(|l| {
+        let item = v.item.as_ref().filter(|i| Some(&i.item_id) == l.item_id.as_ref())?;
+        let lines = item.slides.iter().flat_map(|s| s.text.lines()).map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+        Some(LyricSong { id: item.item_id.clone(), lines })
+    });
+    listener(app).set_lyrics(song);
+}
+
 /* ---------------- Commands ---------------- */
 
 #[tauri::command]
@@ -107,6 +129,24 @@ pub fn listen_status(app: AppHandle) -> SpeechStatus {
 #[tauri::command]
 pub fn speech_models(state: State<'_, Arc<App>>) -> Vec<SpeechModel> {
     altar_speech::list_models(&state.models_dir)
+}
+
+/// The lyric-spotting model, and whether it is downloaded (with `speech_model_download`).
+#[tauri::command]
+pub fn lyric_model(state: State<'_, Arc<App>>) -> SpeechModel {
+    altar_speech::lyric_model(&state.models_dir)
+}
+
+/// Turn lyric spotting on or off, and remember it on this computer.
+#[tauri::command]
+pub fn set_lyric_spotting(app: AppHandle, on: bool) -> Result<(), String> {
+    let path = app.state::<Arc<App>>().settings_path.clone();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&path, serde_json::json!({ "lyricSpotting": on }).to_string()).map_err(|e| format!("Could not save the setting: {e}"))?;
+    update(&app, |v| v.lyric_spotting = on);
+    Ok(())
 }
 
 #[tauri::command]

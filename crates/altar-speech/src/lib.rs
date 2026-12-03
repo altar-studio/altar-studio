@@ -8,11 +8,18 @@
 //! Models come from the sherpa-onnx release page, downloaded once or installed from the same
 //! archive file, into a models folder (per computer, not per workspace; Altar Studio and Autopilot
 //! on the same computer share one). The VAD model is small and ships inside the app.
+//!
+//! Given a song's lines ([`Listener::set_lyrics`], Autopilot only), a session also spots them as
+//! they are sung, with a small keyword-spotting model of its own ([`lyrics`]).
+
+mod lyrics;
+
+pub use lyrics::{LyricHit, LyricSong};
 
 use std::fmt;
 use std::fs;
 use std::io::{self, BufReader, Read, Write};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -26,8 +33,10 @@ const SAMPLE_RATE: i32 = 16_000;
 /// Silero VAD reads 512-sample windows at 16 kHz.
 const VAD_WINDOW: usize = 512;
 const SILERO_VAD: &[u8] = include_bytes!("../resources/silero_vad.onnx");
-const RELEASE_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models";
+const RELEASE_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
 pub const DEFAULT_MODEL: &str = "moonshine-base-en";
+/// The lyric-spotting model (downloaded, installed and removed like the speech models).
+pub const LYRICS_MODEL: &str = "lyrics-en";
 
 /* ---------------- Errors ---------------- */
 
@@ -61,6 +70,8 @@ fn err(msg: impl Into<String>) -> SpeechError {
 enum Engine {
     Moonshine,
     NemoTransducer,
+    /// The lyric-spotting model: not a speech model to choose, an addition to one.
+    Keywords,
 }
 
 impl Engine {
@@ -68,6 +79,7 @@ impl Engine {
         match self {
             Engine::Moonshine => &["encoder_model.ort", "decoder_model_merged.ort", "tokens.txt"],
             Engine::NemoTransducer => &["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"],
+            Engine::Keywords => lyrics::FILES,
         }
     }
 }
@@ -80,6 +92,8 @@ struct CatalogModel {
     folder: &'static str,
     download_mb: u32,
     engine: Engine,
+    /// The sherpa-onnx release it is published in.
+    release: &'static str,
 }
 
 const CATALOG: &[CatalogModel] = &[
@@ -90,6 +104,7 @@ const CATALOG: &[CatalogModel] = &[
         folder: "sherpa-onnx-moonshine-base-en-quantized-2026-02-27",
         download_mb: 106,
         engine: Engine::Moonshine,
+        release: "asr-models",
     },
     CatalogModel {
         id: "parakeet-tdt-0.6b-v2-en",
@@ -98,6 +113,16 @@ const CATALOG: &[CatalogModel] = &[
         folder: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
         download_mb: 460,
         engine: Engine::NemoTransducer,
+        release: "asr-models",
+    },
+    CatalogModel {
+        id: LYRICS_MODEL,
+        name: "Lyric spotting · English",
+        description: "Spots the live song's own lines as they are sung, beside the speech model.",
+        folder: "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01",
+        download_mb: 18,
+        engine: Engine::Keywords,
+        release: "kws-models",
     },
     CatalogModel {
         id: "moonshine-tiny-en",
@@ -106,6 +131,7 @@ const CATALOG: &[CatalogModel] = &[
         folder: "sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27",
         download_mb: 28,
         engine: Engine::Moonshine,
+        release: "asr-models",
     },
 ];
 
@@ -119,7 +145,7 @@ pub fn model_name(id: &str) -> Option<&'static str> {
 }
 
 fn archive_url(m: &CatalogModel) -> String {
-    format!("{RELEASE_URL}/{}.tar.bz2", m.folder)
+    format!("{RELEASE_URL}/{}/{}.tar.bz2", m.release, m.folder)
 }
 
 fn is_installed(dir: &Path, m: &CatalogModel) -> bool {
@@ -138,19 +164,18 @@ pub struct SpeechModel {
     pub url: String,
 }
 
-/// Every model in the catalog, and whether it is in `dir`.
+fn speech_model(dir: &Path, m: &CatalogModel) -> SpeechModel {
+    SpeechModel { id: m.id, name: m.name, description: m.description, download_mb: m.download_mb, installed: is_installed(dir, m), url: archive_url(m) }
+}
+
+/// Every speech model in the catalog (the ones to choose from), and whether it is in `dir`.
 pub fn list_models(dir: &Path) -> Vec<SpeechModel> {
-    CATALOG
-        .iter()
-        .map(|m| SpeechModel {
-            id: m.id,
-            name: m.name,
-            description: m.description,
-            download_mb: m.download_mb,
-            installed: is_installed(dir, m),
-            url: archive_url(m),
-        })
-        .collect()
+    CATALOG.iter().filter(|m| m.engine != Engine::Keywords).map(|m| speech_model(dir, m)).collect()
+}
+
+/// The lyric-spotting model, and whether it is in `dir`.
+pub fn lyric_model(dir: &Path) -> SpeechModel {
+    speech_model(dir, catalog_model(LYRICS_MODEL).expect("in the catalog"))
 }
 
 /// Whether a model is ready to use from `dir`.
@@ -348,6 +373,8 @@ pub trait Events: Send + Sync + 'static {
     fn status(&self, status: &SpeechStatus);
     fn transcript(&self, transcript: &Transcript);
     fn level(&self, level: &Level);
+    /// A line of the song given to [`Listener::set_lyrics`], spotted being sung.
+    fn lyric(&self, _hit: &LyricHit) {}
 }
 
 /// Listening sessions on one computer: one at a time, each replacing the last.
@@ -358,6 +385,8 @@ pub struct Listener {
     next_session: AtomicU64,
     /// The running session's thread, so a stop can wait until the input is released.
     worker: Mutex<Option<thread::JoinHandle<()>>>,
+    /// The song whose lines to spot, and a count of its changes for the session to notice.
+    lyrics: Mutex<(Option<LyricSong>, u64)>,
 }
 
 impl Listener {
@@ -368,6 +397,7 @@ impl Listener {
             stop: Mutex::new(None),
             next_session: AtomicU64::new(0),
             worker: Mutex::new(None),
+            lyrics: Mutex::new((None, 0)),
         })
     }
 
@@ -394,10 +424,24 @@ impl Listener {
         self.events.status(&status);
     }
 
+    /// Spot this song's lines while listening, as well as transcribing (None: no song). Needs the
+    /// lyric-spotting model in the models folder; without it, nothing is spotted. Kept across
+    /// sessions until changed.
+    pub fn set_lyrics(&self, song: Option<LyricSong>) {
+        let Ok(mut l) = self.lyrics.lock() else { return };
+        if l.0 != song {
+            l.0 = song;
+            l.1 += 1;
+        }
+    }
+
     /// Start listening with a model installed in `models_dir` and an input device (`None`: the
     /// system default). Replaces any session already running.
     pub fn start(self: &Arc<Self>, models_dir: &Path, model: &str, device: Option<String>) -> Result<SpeechStatus> {
         let m = catalog_model(model)?;
+        if m.engine == Engine::Keywords {
+            return Err(err(format!("{} is not a speech model", m.name)));
+        }
         if !is_installed(models_dir, m) {
             return Err(err(format!("Download the {} speech model first", m.name)));
         }
@@ -416,9 +460,10 @@ impl Listener {
 
         let this = self.clone();
         let model_dir = models_dir.join(m.folder);
+        let models = models_dir.to_path_buf();
         let handle = thread::Builder::new().name("speech".into()).spawn(move || {
             let base = SpeechStatus { session, state: "off", model: Some(m.id.to_string()), device: device.clone(), input: None, message: None };
-            let end = match this.listen(session, m, &model_dir, &vad, device.as_deref(), &stop) {
+            let end = match this.listen(session, m, &model_dir, &models, &vad, device.as_deref(), &stop) {
                 Ok(()) => base,
                 Err(message) => SpeechStatus { state: "error", message: Some(message), ..base },
             };
@@ -456,7 +501,8 @@ impl Listener {
         true
     }
 
-    fn listen(&self, session: u64, model: &CatalogModel, model_dir: &Path, vad_path: &Path, device: Option<&str>, stop: &AtomicBool) -> std::result::Result<(), String> {
+    #[allow(clippy::too_many_arguments)]
+    fn listen(&self, session: u64, model: &CatalogModel, model_dir: &Path, models_dir: &Path, vad_path: &Path, device: Option<&str>, stop: &AtomicBool) -> std::result::Result<(), String> {
         let mut transcriber = Transcriber::new(create_recognizer(model.engine, model_dir)?, create_vad(vad_path)?);
         if stop.load(Ordering::SeqCst) {
             return Ok(());
@@ -480,6 +526,12 @@ impl Listener {
                 eprintln!("[speech] #{utterance}: {text}");
             }
             events.transcript(&Transcript { session, utterance, text, is_final });
+        };
+        let mut lyrics = SessionLyrics {
+            spotter: None,
+            seen: u64::MAX,
+            dir: models_dir.join(catalog_model(LYRICS_MODEL).map(|m| m.folder).unwrap_or_default()),
+            next_try: Instant::now(),
         };
         let mut meter = InputMeter::new(Instant::now());
         let mut last_level = Instant::now();
@@ -517,15 +569,66 @@ impl Listener {
                 }
                 self.events.level(&Level { session, level: ((db + 60.0) / 60.0).clamp(0.0, 1.0), silent });
             }
+            self.update_lyrics(&mut lyrics);
             let Some(samples) = samples else { continue };
-            match &resampler {
-                Some(r) => transcriber.push(&r.resample(&samples, false), true, &mut emit),
-                None => transcriber.push(&samples, true, &mut emit),
+            let samples = match &resampler {
+                Some(r) => r.resample(&samples, false),
+                None => samples,
+            };
+            transcriber.push(&samples, true, &mut emit);
+            if let Some(spotter) = &mut lyrics.spotter {
+                spotter.push(&samples, &mut |song, text| {
+                    #[cfg(debug_assertions)]
+                    eprintln!("[speech] lyric: {text}");
+                    events.lyric(&LyricHit { session, song: song.to_string(), text: text.to_string() });
+                });
             }
         }
         drop(stream);
         transcriber.finish(&mut emit);
         Ok(())
+    }
+}
+
+/// A session's lyric spotting: the spotter (loaded when a song first arrives), the change of song
+/// it last took, and when to look for the model again if it was not there.
+struct SessionLyrics {
+    spotter: Option<lyrics::LyricSpotter>,
+    seen: u64,
+    dir: PathBuf,
+    next_try: Instant,
+}
+
+impl Listener {
+    /// Take a new song from `set_lyrics`, loading the spotter the first time it is needed (and
+    /// every few seconds while a song waits for the model to be downloaded).
+    fn update_lyrics(&self, l: &mut SessionLyrics) {
+        let song = {
+            let Ok(x) = self.lyrics.lock() else { return };
+            let retry = l.spotter.is_none() && x.0.is_some() && Instant::now() >= l.next_try;
+            if x.1 == l.seen && !retry {
+                return;
+            }
+            l.seen = x.1;
+            x.0.clone()
+        };
+        if song.is_some() && l.spotter.is_none() {
+            l.next_try = Instant::now() + Duration::from_secs(5);
+            if lyrics::FILES.iter().all(|f| l.dir.join(f).is_file()) {
+                match lyrics::LyricSpotter::new(&l.dir) {
+                    Ok(s) => l.spotter = Some(s),
+                    Err(_e) => {
+                        #[cfg(debug_assertions)]
+                        eprintln!("[speech] lyric spotting: {_e}");
+                    }
+                }
+            }
+        }
+        if let Some(s) = &mut l.spotter {
+            s.set_song(song.as_ref());
+            #[cfg(debug_assertions)]
+            eprintln!("[speech] lyric spotting: {}", song.as_ref().map(|s| format!("{} lines of {}", s.lines.len(), s.id)).unwrap_or_else(|| "off".into()));
+        }
     }
 }
 
@@ -579,6 +682,7 @@ fn create_recognizer(engine: Engine, dir: &Path) -> std::result::Result<OfflineR
             c.model_config.transducer.joiner = file("joiner.int8.onnx");
             c.model_config.model_type = Some("nemo_transducer".into());
         }
+        Engine::Keywords => return Err("The lyric-spotting model is not a speech model".into()),
     }
     c.model_config.tokens = file("tokens.txt");
     c.model_config.provider = Some("cpu".into());

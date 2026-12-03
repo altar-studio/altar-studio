@@ -2,20 +2,22 @@
  * and (Phase 0) a test button that asks Altar Studio to step Live forward. Following the speaker
  * arrives in Phase 1; until then Autopilot listens and shows, and the operator stays in control. */
 import * as React from "react";
-import { AlertTriangle, Download, EyeOff, Loader2, Mic, Radio } from "lucide-react";
+import { AlertTriangle, Download, EyeOff, Loader2, Mic, Music, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ConnectPanel } from "./Connect";
 import { useFollower } from "./follow/driver";
-import { api, errorMessage, listen, type InputDevice, type SpeechModel, type SpeechStatus, type Transcript, type TypeMode, type View } from "./api";
+import { api, errorMessage, listen, type InputDevice, type LyricHit, type SpeechModel, type SpeechStatus, type Transcript, type TypeMode, type View } from "./api";
 
 const KIND: Record<string, string> = { sermon: "The Word", song: "Song", hymn: "Hymn", scripture: "Scripture" };
 const MODE: Record<TypeMode, string> = { off: "Off", suggest: "Suggest", auto: "Auto" };
 
 interface Line {
-  utterance: number;
+  /** The utterance, or a spotted lyric line's own key. */
+  key: string;
   text: string;
   final: boolean;
+  spotted?: boolean;
 }
 
 export function App() {
@@ -24,6 +26,7 @@ export function App() {
   const [level, setLevel] = React.useState({ level: 0, silent: false });
   const [lines, setLines] = React.useState<Line[]>([]);
   const [models, setModels] = React.useState<SpeechModel[]>([]);
+  const [lyricModel, setLyricModel] = React.useState<SpeechModel | null>(null);
   const [devices, setDevices] = React.useState<InputDevice[]>([]);
   const [error, setError] = React.useState<string | null>(null);
   const [downloading, setDownloading] = React.useState<{ id: string; received: number; total: number } | null>(null);
@@ -43,13 +46,19 @@ export function App() {
       listen<{ level: number; silent: boolean }>("speech:level", (e) => setLevel({ level: e.payload.level, silent: e.payload.silent })),
       listen<Transcript>("speech:transcript", (e) => {
         const t = e.payload;
-        setLines((prev) => [...prev.filter((l) => l.utterance !== t.utterance), { utterance: t.utterance, text: t.text, final: t.final }].slice(-40));
+        const key = `${t.session}:${t.utterance}`;
+        setLines((prev) => [...prev.filter((l) => l.key !== key), { key, text: t.text, final: t.final }].slice(-40));
+      }),
+      listen<LyricHit>("speech:lyric", (e) => {
+        const key = `lyric:${Date.now()}:${e.payload.text}`;
+        setLines((prev) => [...prev, { key, text: e.payload.text, final: true, spotted: true }].slice(-40));
       }),
       listen<{ id: string; received: number; total: number }>("speech:download", (e) => setDownloading(e.payload)),
     ];
     void api.view().then(setView);
     void api.listenStatus().then(setSpeech);
     void api.models().then(setModels);
+    void api.lyricModel().then(setLyricModel);
     void api.devices().then(setDevices).catch(() => {});
     return () => offs.forEach((p) => void p.then((off) => off()));
   }, []);
@@ -71,6 +80,7 @@ export function App() {
     setDownloading({ id, received: 0, total: 0 });
     try {
       setModels(await api.download(id));
+      setLyricModel(await api.lyricModel());
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -161,6 +171,35 @@ export function App() {
                   </Button>
                 </div>
               )}
+              <label className="flex items-start gap-2 text-[12px]">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 accent-brand"
+                  checked={view.lyricSpotting}
+                  onChange={(e) => {
+                    setError(null);
+                    api.setLyricSpotting(e.target.checked).catch((err) => setError(errorMessage(err)));
+                  }}
+                />
+                <span className="flex flex-col gap-0.5">
+                  <span>Also spot lyric lines</span>
+                  <span className="text-[11px] text-muted-foreground">
+                    Experimental. Listens for the live song&apos;s own lines as they are sung, beside the speech model, so more of the next slides are suggested in time.
+                  </span>
+                </span>
+              </label>
+              {view.lyricSpotting && lyricModel && !lyricModel.installed && (
+                <div className="flex items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-2 text-[11.5px]">
+                  <AlertTriangle className="size-3.5 shrink-0 text-warning" />
+                  <span className="flex-1">Lyric spotting needs its model on this computer.</span>
+                  <Button size="xs" disabled={!!downloading} onClick={() => void download(lyricModel.id)}>
+                    {downloading?.id === lyricModel.id ? <Loader2 className="animate-spin" /> : <Download />}
+                    {downloading?.id === lyricModel.id && downloading.total > 0
+                      ? `${Math.round((downloading.received / downloading.total) * 100)}%`
+                      : `Download ${lyricModel.downloadMb} MB`}
+                  </Button>
+                </div>
+              )}
             </div>
           </section>
 
@@ -169,11 +208,18 @@ export function App() {
             <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto px-3.5 pb-3">
               <div className="flex flex-col gap-1.5 text-[12.5px] leading-snug">
                 {lines.length === 0 && <div className="py-6 text-center text-muted-foreground">What Autopilot hears appears here.</div>}
-                {lines.map((l) => (
-                  <div key={l.utterance} className={cn(!l.final && "text-muted-foreground italic")}>
-                    {l.text}
-                  </div>
-                ))}
+                {lines.map((l) =>
+                  l.spotted ? (
+                    <div key={l.key} className="flex items-center gap-1.5 text-brand" title="Spotted lyric line">
+                      <Music className="size-3 shrink-0" />
+                      {l.text}
+                    </div>
+                  ) : (
+                    <div key={l.key} className={cn(!l.final && "text-muted-foreground italic")}>
+                      {l.text}
+                    </div>
+                  ),
+                )}
               </div>
             </div>
           </section>

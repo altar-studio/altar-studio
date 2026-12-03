@@ -50,6 +50,8 @@ pub struct View {
     pub studio_name: Option<String>,
     /// The scriptures planned in the live Word item.
     pub planned: Option<PlannedView>,
+    /// Also spot the live song's lines as they are sung (saved on this computer; off at first).
+    pub lyric_spotting: bool,
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -81,6 +83,8 @@ pub struct CommandResult {
 pub struct App {
     pub launch: Option<Launch>,
     pub models_dir: PathBuf,
+    /// Autopilot's own settings on this computer (settings.json in its data folder).
+    pub settings_path: PathBuf,
     pub view: Mutex<View>,
     /// Messages for Altar Studio while connected.
     pub out: Mutex<Option<tokio::sync::mpsc::UnboundedSender<wire::ToStudio>>>,
@@ -94,12 +98,24 @@ impl App {
     }
 }
 
-/// Change the view and tell the window.
+/// Change the view and tell the window (and the listener, which spots the live song's lines).
 pub fn update(app: &AppHandle, f: impl FnOnce(&mut View)) {
     let state = app.state::<Arc<App>>();
     let Ok(mut v) = state.view.lock() else { return };
     f(&mut v);
-    let _ = app.emit("autopilot:view", v.clone());
+    let view = v.clone();
+    drop(v);
+    let _ = app.emit("autopilot:view", &view);
+    listen::sync_lyrics(app, &view);
+}
+
+/// Whether lyric spotting is on, from the settings file.
+fn load_lyric_spotting(path: &std::path::Path) -> bool {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("lyricSpotting").and_then(|b| b.as_bool()))
+        .unwrap_or(false)
 }
 
 pub fn show(app: &AppHandle) {
@@ -192,14 +208,16 @@ pub fn run() {
             };
             let model = launch.as_ref().and_then(|l| l.model.clone()).unwrap_or_else(|| altar_speech::DEFAULT_MODEL.to_string());
             let device = launch.as_ref().and_then(|l| l.device.clone());
+            let settings_path = app.path().app_local_data_dir()?.join("settings.json");
             let view = View {
                 link: if launched { "connecting" } else { "standalone" },
                 model,
                 device,
                 version: app.package_info().version.to_string(),
+                lyric_spotting: load_lyric_spotting(&settings_path),
                 ..View::default()
             };
-            app.manage(Arc::new(App { launch: launch.clone(), models_dir, view: Mutex::new(view), out: Mutex::new(None) }));
+            app.manage(Arc::new(App { launch: launch.clone(), models_dir, settings_path, view: Mutex::new(view), out: Mutex::new(None) }));
             app.manage(listen::ListenState::default());
 
             if background {
@@ -242,6 +260,8 @@ pub fn run() {
             listen::speech_model_download,
             listen::set_listen_choice,
             listen::listen_status,
+            listen::lyric_model,
+            listen::set_lyric_spotting,
             net::pair,
             net::connect_to,
             net::forget,
