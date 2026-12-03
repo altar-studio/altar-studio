@@ -318,7 +318,7 @@ pub async fn output_open(app: AppHandle, coord: State<'_, Coordinator>, role: St
     } else {
         st.confidence = Some(info);
     }
-    broadcast(&app, &st);
+    broadcast(&app, &mut st);
     Ok(())
 }
 
@@ -333,7 +333,7 @@ pub async fn output_close(app: AppHandle, coord: State<'_, Coordinator>, role: S
         "confidence" => st.confidence = None,
         _ => {}
     }
-    broadcast(&app, &st);
+    broadcast(&app, &mut st);
     Ok(())
 }
 
@@ -441,7 +441,7 @@ pub fn spawn_display_watch(app: AppHandle) {
                 } else {
                     st.confidence = None;
                 }
-                broadcast(&app, &st);
+                broadcast(&app, &mut st);
             }
             let _ = app.emit("output:lost", serde_json::json!({ "role": role, "monitor": key }));
         }

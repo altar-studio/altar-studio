@@ -795,6 +795,40 @@ export function SlideView({
   );
 }
 
+/** Nearest ancestor that scrolls, so a thumbnail can start drawing a little before it scrolls in. */
+function scrollParent(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    if (/(auto|scroll|overlay)/.test(getComputedStyle(p).overflowY)) return p;
+  }
+  return null;
+}
+
+/** A thumbnail SlideView that draws its slide only once it comes near view, and then keeps it.
+ *  Each slide is a full-size scene scaled down, and a sermon can have a hundred of them: drawing
+ *  them all at once when an item is staged stalls the interface. The placeholder takes the same
+ *  box (give it a size through `className`, e.g. `aspect-video w-full`). */
+export function LazySlideView(props: React.ComponentProps<typeof SlideView>) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  const [near, setNear] = React.useState(() => typeof IntersectionObserver === "undefined");
+  React.useEffect(() => {
+    const el = ref.current;
+    if (near || !el) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setNear(true);
+          io.disconnect();
+        }
+      },
+      { root: scrollParent(el), rootMargin: "400px 0px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [near]);
+  if (near) return <SlideView {...props} />;
+  return <div ref={ref} className={cn("bg-black", props.className)} />;
+}
+
 /* ---------------- Lower thirds ---------------- */
 
 export function resolveFieldText(text: string, data: LowerThirdData) {

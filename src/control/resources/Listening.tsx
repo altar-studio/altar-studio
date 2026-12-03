@@ -312,7 +312,8 @@ export function HeardScriptures({ pack, header = true, onOpenChapter }: { pack: 
   const lines = useSpeech((s) => s.lines);
   const level = useSpeech((s) => s.level);
   const silent = useSpeech((s) => s.silent && s.status.state === "listening");
-  const live = usePresent((s) => s.live);
+  const liveId = usePresent((s) => s.live?.live?.itemId);
+  const previewId = usePresent((s) => s.live?.preview?.itemId);
   const rows = React.useMemo(() => heard.map((h) => toRow(h, pack)), [heard, pack]);
   const [loaded, setLoaded] = React.useState<Loaded>({});
   const [active, setActive] = React.useState(0);
@@ -378,8 +379,6 @@ export function HeardScriptures({ pack, header = true, onOpenChapter }: { pack: 
     void usePresent.getState().enterGesture(e.nativeEvent, "heard-scripture", t);
   };
 
-  const liveId = live?.live?.itemId;
-  const previewId = live?.preview?.itemId;
   const on = isOn(status.state);
   const latest = lines[lines.length - 1];
 

@@ -124,7 +124,16 @@ export function ScheduleTree() {
   const current = useService((s) => s.current);
   const selectedNodeId = useService((s) => s.selectedNodeId);
   const section = useUI((s) => s.section);
-  const live = usePresent((s) => s.live);
+  // The item behind the slide on screen: inside a media group shown as one item, the picture itself.
+  // Selected as plain IDs so live updates that do not change them leave the tree alone.
+  const liveItemId = usePresent((s) => {
+    const l = s.live?.live;
+    return l?.slides[l.index]?.itemId ?? l?.itemId;
+  });
+  const previewItemId = usePresent((s) => {
+    const p = s.live?.preview;
+    return p?.slides[p.index]?.itemId ?? p?.itemId;
+  });
   const stagedNodeId = usePresent((s) => s.staged?.nodeId);
   const [renaming, setRenaming] = React.useState<string | null>(null);
   const listRef = React.useRef<HTMLDivElement>(null);
@@ -342,10 +351,6 @@ export function ScheduleTree() {
       [list[f.index], list[j]] = [list[j], list[f.index]];
     });
   };
-
-  // The item behind the slide on screen: inside a media group shown as one item, the picture itself.
-  const liveItemId = live?.live?.slides[live.live.index]?.itemId ?? live?.live?.itemId;
-  const previewItemId = live?.preview?.slides[live.preview.index]?.itemId ?? live?.preview?.itemId;
 
   return (
     <PanelShell

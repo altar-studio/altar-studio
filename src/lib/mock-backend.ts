@@ -375,6 +375,9 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "live_go": {
       if (live.recent.includes(a.commandId)) return live.revision;
       live.recent.push(a.commandId);
+      // Preview follows what goes Live (as the Rust coordinator does).
+      live.preview = a.target;
+      live.previewRevision++;
       live.take = (live.take ?? 0) + 1;
       live.transition = null;
       live.mode = "content";

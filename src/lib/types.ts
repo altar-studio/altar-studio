@@ -736,6 +736,9 @@ export interface LiveTarget {
   sourceRevision: number;
   slides: RenderSlide[];
   index: number;
+  /** Set by the coordinator when the target is pinned. `live:state` events leave out slides the
+   *  control window already received under this number (see `resolveLiveSlides`). */
+  slidesRev?: number;
 }
 
 export type OutputMode = "content" | "black" | "logo";

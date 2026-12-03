@@ -184,7 +184,7 @@ pub async fn asset_import(state: State<'_, AppState>, paths: Vec<String>) -> App
 
 /// Raw-bytes import (generated thumbnails, images extracted from documents).
 /// The file name is passed in the `x-name` header.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn asset_import_bytes(state: State<AppState>, request: tauri::ipc::Request) -> AppResult<Asset> {
     let ws = state.workspace()?;
     let name = request
@@ -199,7 +199,7 @@ pub fn asset_import_bytes(state: State<AppState>, request: tauri::ipc::Request) 
     import_bytes(&ws, &name, bytes)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn asset_list(state: State<AppState>, kind: Option<String>, include_archived: Option<bool>) -> AppResult<Vec<Asset>> {
     let ws = state.workspace()?;
     let root = ws.root.clone();
@@ -212,13 +212,13 @@ pub fn asset_list(state: State<AppState>, kind: Option<String>, include_archived
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn asset_get(state: State<AppState>, hash: String) -> AppResult<Option<Asset>> {
     let ws = state.workspace()?;
     get_asset(&ws, &hash)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn asset_update(state: State<AppState>, hash: String, name: Option<String>, meta: Option<Value>) -> AppResult<()> {
     let ws = state.workspace()?;
     ws.with(|c| {
@@ -242,7 +242,7 @@ pub fn asset_update(state: State<AppState>, hash: String, name: Option<String>, 
 
 /// Archive (soft-delete). Files remain while snapshots may reference them; garbage collection
 /// is an explicit, previewed operation.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn asset_archive(state: State<AppState>, hash: String, archived: bool) -> AppResult<()> {
     let ws = state.workspace()?;
     ws.with(|c| {
@@ -252,7 +252,7 @@ pub fn asset_archive(state: State<AppState>, hash: String, archived: bool) -> Ap
 }
 
 /// Check which of the given asset hashes are missing from disk (preflight).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn asset_check(state: State<AppState>, hashes: Vec<String>) -> AppResult<Vec<String>> {
     let ws = state.workspace()?;
     let mut missing = Vec::new();
@@ -265,7 +265,7 @@ pub fn asset_check(state: State<AppState>, hashes: Vec<String>) -> AppResult<Vec
     Ok(missing)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_text_file(path: String) -> AppResult<String> {
     let meta = std::fs::metadata(&path)?;
     if meta.len() > 50 * 1024 * 1024 {
@@ -277,7 +277,7 @@ pub fn read_text_file(path: String) -> AppResult<String> {
     String::from_utf8(bytes.to_vec()).map_err(|_| AppError::invalid("File is not valid UTF-8 text"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_binary_file(path: String) -> AppResult<tauri::ipc::Response> {
     let meta = std::fs::metadata(&path)?;
     if meta.len() > 50 * 1024 * 1024 {
@@ -288,7 +288,7 @@ pub fn read_binary_file(path: String) -> AppResult<tauri::ipc::Response> {
 
 /// Write an exported lower-third pack to a path chosen in the native save dialog.
 /// Raw bytes in the body; the target path in the `x-path` header (percent-encoded UTF-8).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn write_pack_file(request: tauri::ipc::Request) -> AppResult<()> {
     let raw = request
         .headers()
@@ -329,7 +329,7 @@ fn percent_decode(s: &str) -> Option<String> {
 }
 
 /// Write a user-reviewed text export (diagnostics) to a path chosen in the native save dialog.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn write_text_file(path: String, contents: String) -> AppResult<()> {
     let p = Path::new(&path);
     let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
