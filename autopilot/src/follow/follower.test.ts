@@ -383,6 +383,33 @@ describe("following songs and hymns", () => {
     expect(sing(f, "was blind but now i see", 3000)).toMatchObject({ kind: "suggest", index: 2 });
   });
 
+  it("does not take words sung before Live moved as a jump to a slide that repeats them", () => {
+    const f = singing(0);
+    // One long utterance: its partials repeat everything sung since it began.
+    const verse1 = "amazing grace how sweet the sound that saved a wretch";
+    expect(f.hear(7, verse1, false, 3000)).toBeNull();
+    // The operator moves on as "I once was lost" begins; the transcript is still catching up.
+    f.setLive(at(1), 4500);
+    // Verse 1's first line is still in the last words heard, and slide 5 repeats it: not a jump.
+    expect(f.hear(7, `${verse1} like`, false, 5000)).toBeNull();
+    expect(f.hear(7, `${verse1} like me i once was lost`, false, 6500)).toBeNull();
+    expect(f.view().position).toMatchObject({ slide: 1, line: 0 });
+    expect(f.hear(7, `${verse1} like me i once was lost but now am found was blind but now i see`, true, 9000)).toMatchObject({ kind: "suggest", index: 2 });
+    // The next utterance is followed whole.
+    f.setLive(at(2), 10000);
+    expect(f.hear(8, "and grace my fears relieved", false, 13000)).toMatchObject({ kind: "suggest", index: 3 });
+  });
+
+  it("follows text that starts again under the same utterance number", () => {
+    const f = singing(1);
+    expect(f.hear(9, "i once was lost but now am found was blind but now i see", false, 3000)).toMatchObject({ kind: "suggest", index: 2 });
+    f.setLive(at(2), 4000);
+    // The transcriber started a new stretch without a new number: these are slide 3's words.
+    expect(f.hear(9, "twas grace that taught", false, 6000)).toBeNull();
+    expect(f.view().position).toMatchObject({ slide: 2, line: 0 });
+    expect(f.hear(9, "and grace my fears relieved", false, 9000)).toMatchObject({ kind: "suggest", index: 3 });
+  });
+
   it("only suggests in Phase 2, even in Auto mode", () => {
     const f = singing(0, "auto");
     sing(f, "amazing grace how sweet the sound", 1000);

@@ -168,6 +168,11 @@ export class Follower {
   /** Passages Autopilot asked to open, by key, so the live item can be matched to its passage. */
   private asked = new Map<string, Passage>();
   private last: { text: string; at: number } | null = null;
+  /** The utterance heard last, and its words. */
+  private heard: { utterance: number; words: string[] } | null = null;
+  /** That utterance as it was when Live last moved onto or within a song: those words were sung
+   *  for the slide before, and would otherwise read as a jump to a slide that repeats them. */
+  private stale: { utterance: number; words: string[] } | null = null;
   /** The latest time given to us (the follower never reads the clock itself). */
   private now = 0;
 
@@ -212,7 +217,10 @@ export class Follower {
     if (changedItem) {
       this.suggestedKeys.clear();
       this.song = null;
-      if (isSong(info.kind)) this.startSong(info);
+      if (isSong(info.kind)) {
+        this.stale = this.heard;
+        this.startSong(info);
+      }
       // Leaving a passage for the Word slide it came from: remember it if it was not finished.
       if (this.reading && prev?.word && info.itemId === prev.word.itemId) this.rememberReading(prev.word.itemId);
       this.reading = null;
@@ -223,6 +231,7 @@ export class Follower {
     } else if (this.song && prev && info.index !== prev.index) {
       // The slide changed: the singer is at (or about to start) its first line.
       if (this.song.at.slide !== info.index) this.song.at = { slide: info.index, line: -1 };
+      this.stale = this.heard;
     } else if (this.reading && prev && info.index !== prev.index) {
       // Moved within the passage (by Autopilot or the operator): follow from that slide.
       const start = this.reading.starts[info.index];
@@ -234,9 +243,17 @@ export class Follower {
 
   hear(utterance: number, text: string, final: boolean, now: number): Action | null {
     this.now = now;
+    const toks = words(text);
+    // Partials repeat the utterance from its start. Another utterance, or text that no longer
+    // starts the same way (the transcriber can start again under the same number when a stretch
+    // decodes to nothing), is all new.
+    const s = this.stale;
+    if (s && (s.utterance !== utterance || toks[0] !== s.words[0] || toks.length < s.words.length / 2)) this.stale = null;
+    this.heard = { utterance, words: toks };
     const live = this.live;
     if (!live?.itemId) return null;
-    if (isSong(live.kind)) return this.types.songs === "off" ? null : this.onSong(live, words(text), now);
+    // A song follows only what was sung since Live moved (partials repeat the whole utterance).
+    if (isSong(live.kind)) return this.types.songs === "off" ? null : this.onSong(live, this.stale ? toks.slice(this.stale.words.length) : toks, now);
     if (this.types.word === "off") return null;
     // Scripture references, read with the book and chapter spoken last ("verse 17").
     if (!this.contextFor.has(utterance)) this.contextFor.set(utterance, this.refContext);
@@ -246,7 +263,6 @@ export class Follower {
       this.contextFor.delete(utterance);
       if (this.contextFor.size > 20) this.contextFor.clear();
     }
-    const toks = words(text);
     const ref = this.stableRef(utterance, refs, final);
 
     if (live.kind === "sermon") return this.onWord(live, ref, toks, final, now);
