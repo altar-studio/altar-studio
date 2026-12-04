@@ -63,5 +63,8 @@ windows-core = "0.62"
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
+# No `panic = "abort"`, although the guideline above suggests it. On macOS, finishing a media
+# request that WebKit has just cancelled raises an Objective-C exception; wry catches it with
+# objc2::exception::catch, which only works when panics unwind. With abort it closed the app
+# ("panic in a function that cannot unwind"), most often while videos were playing.
 strip = true
