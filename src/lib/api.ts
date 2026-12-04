@@ -107,6 +107,14 @@ export const api = {
     if (safe !== name) await tauriInvoke("asset_update", { hash: asset.hash, name });
     return { ...asset, name };
   },
+  /** A photo's subject as a mask (0..255 per pixel at the image's size): Apple Vision, macOS 14+.
+   *  `bytes` is the encoded image (PNG/JPEG), already upright. */
+  subjectMask: async (bytes: Uint8Array): Promise<{ width: number; height: number; mask: Uint8Array }> => {
+    if (!inTauri) throw new Error("Cutting a subject out of a photo needs the desktop app on a Mac");
+    const buf = await tauriInvoke<ArrayBuffer>("image_subject_mask", bytes);
+    const v = new DataView(buf);
+    return { width: v.getUint32(0, true), height: v.getUint32(4, true), mask: new Uint8Array(buf, 8) };
+  },
   /** Save an exported lower-third pack (.altarlt) to a path from the save dialog (desktop only). */
   writePackFile: (path: string, bytes: Uint8Array) => tauriInvoke<void>("write_pack_file", bytes, { headers: { "x-path": encodeURIComponent(path) } }),
   assetList: (kind?: string, includeArchived = false) => invoke<Asset[]>("asset_list", { kind, includeArchived }),

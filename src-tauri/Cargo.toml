@@ -48,6 +48,10 @@ if-addrs = "0.15"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSScreen"] }
+# "Remove background" on photos: Apple Vision's subject mask (cutout.rs).
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSDictionary", "NSArray", "NSError", "NSIndexSet", "NSString"] }
+objc2-vision = { version = "0.3", default-features = false, features = ["std", "VNRequestHandler", "VNRequest", "VNGenerateForegroundInstanceMaskRequest", "VNObservation", "objc2-core-video"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
 
 # WebView2 bindings (same versions Tauri/wry use) for the camera permission handler.
 [target.'cfg(windows)'.dependencies]

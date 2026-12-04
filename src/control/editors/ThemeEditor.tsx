@@ -5,13 +5,14 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge, Checkbox, Field, Label, ScrollArea, Slider, Switch } from "@/components/ui/misc";
+import { fail, warnEmpty } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api";
 import type { Resource, ThemeData } from "@/lib/types";
 import { uid } from "@/lib/utils";
 import { defaultTheme } from "@/render/defaults";
 import { useWorkspace } from "@/state/workspace";
 import { ThemePreview } from "../resources/ThemesPanel";
-import { BackgroundPicker, ColorInput, EditorShell, Section, Segmented, TextStyleControls, useDraft } from "./shared";
+import { BackgroundPicker, ColorInput, EditorShell, Section, Segmented, TextStyleControls, TITLE_FIELD_ID, useDraft } from "./shared";
 
 type Kind = ThemeData["appliesTo"][number];
 
@@ -31,14 +32,14 @@ export function ThemeEditor({ id, subtype, onClose }: { id?: string; subtype?: s
   const contrast = contrastRatio(d.text.color, d.background.type === "color" ? (d.background.color ?? "#000") : "#222", d.background.dim);
 
   const save = async () => {
-    if (!draft.title.trim()) return toast.error("Name the theme");
+    if (!draft.title.trim()) return warnEmpty("Name", { description: "Name the theme, then save again.", focus: TITLE_FIELD_ID });
     try {
       await api.librarySave<ThemeData>({ id: loaded?.id ?? uid(), kind: "theme", title: draft.title.trim(), subtitle: d.appliesTo.join(", "), searchText: `${draft.title} ${d.appliesTo.join(" ")}`, data: d }, loaded?.revision);
       await useWorkspace.getState().reloadKind("theme");
       toast.success("Theme saved", { description: "Items using this theme update in Preview; Live changes only when you go live again." });
       onClose();
     } catch (e) {
-      toast.error("Could not save", { description: errorMessage(e) });
+      fail("Could not save", { description: errorMessage(e) });
     }
   };
 
@@ -72,7 +73,7 @@ export function ThemeEditor({ id, subtype, onClose }: { id?: string; subtype?: s
         <ScrollArea className="border-l border-hairline">
           <Section title="Theme">
             <Field label="Name">
-              <Input value={draft.title} onChange={(e) => set((x) => ({ ...x, title: e.target.value }), { merge: true })} autoFocus={!id} />
+              <Input id={TITLE_FIELD_ID} value={draft.title} onChange={(e) => set((x) => ({ ...x, title: e.target.value }), { merge: true })} autoFocus={!id} />
             </Field>
             <Field label="Use for">
               <div className="flex flex-wrap gap-3">

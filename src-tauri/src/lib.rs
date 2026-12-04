@@ -12,6 +12,7 @@ mod autopilot_net;
 mod backup;
 mod bible;
 mod coordinator;
+mod cutout;
 mod db;
 mod docparse;
 mod error;
@@ -97,6 +98,7 @@ pub fn run() {
             library::history_list,
             assets::asset_import,
             assets::asset_import_bytes,
+            cutout::image_subject_mask,
             assets::asset_list,
             assets::asset_get,
             assets::asset_update,

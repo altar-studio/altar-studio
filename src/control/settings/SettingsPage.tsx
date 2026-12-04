@@ -1,12 +1,13 @@
 /* Settings: church profile, displays, presentation behaviour, confidence, Bibles, workspace storage
  * and backups, shortcuts and about (spec "Navigation and first run"). */
 import * as React from "react";
-import { Archive, BookOpen, Building2, Download, FileInput, FolderOpen, Info, Keyboard, Mic, Monitor, Moon, Paintbrush, PanelBottom, Presentation, Radio, RotateCcw, ScreenShare, Square, Sun, Trash2, Upload } from "lucide-react";
+import { Archive, BookOpen, Building2, Download, FileInput, FolderOpen, Info, Keyboard, Mic, Monitor, Moon, Paintbrush, PanelBottom, Presentation, Radio, RotateCcw, ScreenShare, Square, Sun, Trash2, Upload, Volume2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge, Field, Kbd, Label, ScrollArea, Slider, Switch } from "@/components/ui/misc";
 import { SimpleSelect } from "@/components/ui/menu";
+import { playAlert, useAlertSounds } from "@/lib/alerts";
 import { api, confirmDialog, errorMessage, inTauri, pickFiles, pickSavePath } from "@/lib/api";
 import { formatBytes, cn } from "@/lib/utils";
 import { BUNDLED_KJV_ID, installBundledKjv } from "@/lib/bundledBible";
@@ -195,6 +196,7 @@ function AppearanceSettings() {
         </div>
       </Card>
       <InterfaceFontSettings />
+      <AlertSoundSettings />
       <SectionHeading title="Slide fonts" description="What the audience sees. The interface font above never changes these." className="mt-2" />
       {FONT_KINDS.map((k) => (
         <Card key={k.key}>
@@ -300,6 +302,32 @@ function InterfaceFontSettings() {
             ))}
           </div>
         </Field>
+      </div>
+    </Card>
+  );
+}
+
+/** A sound with warnings and errors (src/lib/alerts.ts). Per computer: its sound may also go to the room. */
+function AlertSoundSettings() {
+  const on = useAlertSounds((s) => s.on);
+  return (
+    <Card>
+      <div className="flex items-start gap-3">
+        <div className="flex-1">
+          <div className="text-sm font-medium">Alert sounds</div>
+          <p className="text-xs text-muted-foreground">
+            A short sound with warnings, such as saving with an empty name, and with errors. This computer only: turn it off if its sound also goes to the room.
+          </p>
+        </div>
+        <Switch checked={on} onCheckedChange={(v) => useAlertSounds.getState().setOn(v)} aria-label="Alert sounds" />
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        <Button size="xs" variant="secondary" onClick={() => playAlert("warning", true)}>
+          <Volume2 /> Play warning
+        </Button>
+        <Button size="xs" variant="secondary" onClick={() => playAlert("error", true)}>
+          <Volume2 /> Play error
+        </Button>
       </div>
     </Card>
   );

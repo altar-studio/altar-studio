@@ -39,6 +39,7 @@
     "allow-history-list",
     "allow-asset-import",
     "allow-asset-import-bytes",
+    "allow-image-subject-mask",
     "allow-asset-list",
     "allow-asset-get",
     "allow-asset-update",
