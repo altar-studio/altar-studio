@@ -286,6 +286,18 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
       if (db.assets[a.hash]) db.assets[a.hash].archived = a.archived;
       persist();
       return null;
+    case "asset_delete":
+      for (const h of a.hashes as string[]) delete db.assets[h];
+      persist();
+      return null;
+    case "asset_replace": {
+      const swap = <T,>(v: T): T => JSON.parse(JSON.stringify(v).split(a.old).join(a.new));
+      for (const r of Object.values(db.resources)) r.data = swap(r.data);
+      for (const sv of Object.values(db.services)) sv.data = swap(sv.data);
+      delete db.assets[a.old];
+      persist();
+      return null;
+    }
     case "asset_check":
       return (a.hashes as string[]).filter((h) => !db.assets[h]);
     case "read_text_file": {

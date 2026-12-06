@@ -6,6 +6,7 @@ import type { Asset, MediaSnapshot } from "@/lib/types";
 import { usePresent } from "@/state/present";
 import { useService } from "@/state/service";
 import { useWorkspace } from "@/state/workspace";
+import { notifyLibraryChanged } from "./SongsPanel";
 
 export const MEDIA_FILTERS = [
   { name: "Media", extensions: ["png", "jpg", "jpeg", "gif", "webp", "mp4", "m4v", "mov", "webm", "mp3", "wav", "m4a", "ogg"] },
@@ -42,36 +43,44 @@ export async function importMedia(filters = MEDIA_FILTERS): Promise<Asset[]> {
 
 const sameName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "accent" }) === 0;
 
-/** A newly imported file replaces library media with the same file name: the older copies are
- *  archived and media cues in the open service switch to the new file. Returns how many were replaced. */
+/** A newly imported file replaces library media with the same file name: everything that used an
+ *  older copy (themes, songs, presentations, services) switches to the new file, and the older copy
+ *  is deleted. Returns how many were replaced. */
 async function replaceSameName(imported: Asset[], before: Asset[]): Promise<number> {
   const swap = new Map<string, Asset>(); // old hash -> new asset
   for (const a of imported) {
     for (const old of before) {
-      if (old.archived || old.hash === a.hash || old.kind !== a.kind || !sameName(old.name, a.name)) continue;
+      if (old.hash === a.hash || old.kind !== a.kind || !sameName(old.name, a.name)) continue;
       swap.set(old.hash, a);
     }
   }
   if (!swap.size) return 0;
-  const ws = useWorkspace.getState();
-  for (const [hash] of swap) {
-    await api.assetArchive(hash, true).catch(() => {});
-    const old = ws.assets[hash];
-    if (old) ws.upsertAsset({ ...old, archived: true });
-  }
+  for (const [hash, next] of swap) await api.assetReplace(hash, next.hash).catch(() => {});
+  // The open service and app settings are saved from memory, so switch them here too.
   const svc = useService.getState();
-  const uses = svc.current ? flattenItems(svc.current.data.items).filter(({ item }) => (item.kind === "media" || item.kind === "audio") && swap.has((item.snapshot as MediaSnapshot)?.assetHash)) : [];
-  if (uses.length) {
+  if (svc.current && swapHashes(JSON.stringify(svc.current.data), swap) !== JSON.stringify(svc.current.data)) {
     svc.mutate((d) => {
+      d.items = JSON.parse(swapHashes(JSON.stringify(d.items), swap));
       for (const { item } of flattenItems(d.items)) {
         const snap = item.snapshot as MediaSnapshot | undefined;
-        const next = snap && (item.kind === "media" || item.kind === "audio") ? swap.get(snap.assetHash) : undefined;
-        if (next) item.snapshot = { ...snap, assetHash: next.hash, name: next.name };
+        const next = snap && (item.kind === "media" || item.kind === "audio") ? imported.find((a) => a.hash === snap.assetHash) : undefined;
+        if (next) item.snapshot = { ...snap, name: next.name };
       }
     });
-    usePresent.getState().restageCurrent();
   }
+  const ws = useWorkspace.getState();
+  const settings = JSON.stringify(ws.settings);
+  if (swapHashes(settings, swap) !== settings) await ws.updateSettings(JSON.parse(swapHashes(settings, swap))).catch(() => {});
+  await Promise.all([ws.reloadKind("theme"), ws.reloadKind("breaker"), ws.reloadKind("feed"), ws.reloadKind("lowerthird"), ws.reloadAssets()]);
+  notifyLibraryChanged();
+  usePresent.getState().restageCurrent();
   return swap.size;
+}
+
+/** Asset hashes are 64 hex characters, so a text replace only touches references. */
+function swapHashes(json: string, swap: Map<string, Asset>): string {
+  for (const [old, next] of swap) json = json.split(old).join(next.hash);
+  return json;
 }
 
 const thumbTried = new Set<string>();

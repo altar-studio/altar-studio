@@ -131,7 +131,7 @@ fn register(ws: &Workspace, hash: &str, name: &str, ext: &str, kind: &str, mime:
     ws.with(|c| {
         c.execute(
             "INSERT INTO assets(hash, name, ext, kind, mime, size, rel_path, created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
-             ON CONFLICT(hash) DO UPDATE SET archived = 0",
+             ON CONFLICT(hash) DO UPDATE SET archived = 0, name = excluded.name",
             params![hash, name, ext, kind, mime, size, rel.to_string_lossy().replace('\\', "/"), now_ms()],
         )?;
         Ok(c.query_row("SELECT * FROM assets WHERE hash = ?1", params![hash], |r| row_to_asset(&root, r))?)
@@ -249,6 +249,66 @@ pub fn asset_archive(state: State<AppState>, hash: String, archived: bool) -> Ap
         c.execute("UPDATE assets SET archived = ?2 WHERE hash = ?1", params![hash, archived as i64])?;
         Ok(())
     })
+}
+
+/// Remove an asset from the library and its file from the store, with its generated poster.
+/// A file that is still open elsewhere (Windows) is left behind; the library entry still goes.
+fn delete_asset(ws: &Workspace, hash: &str) -> AppResult<()> {
+    let Some(asset) = get_asset(ws, hash)? else { return Ok(()) };
+    ws.with(|c| {
+        c.execute("DELETE FROM assets WHERE hash = ?1", params![hash])?;
+        Ok(())
+    })?;
+    let _ = std::fs::remove_file(&asset.path);
+    if let Some(thumb) = asset.meta.get("thumb").and_then(|v| v.as_str()) {
+        // Posters are content-addressed, so another file could share one.
+        let shared: i64 = ws.with(|c| {
+            Ok(c.query_row("SELECT COUNT(*) FROM assets WHERE instr(meta, ?1) > 0", params![thumb], |r| r.get(0))?)
+        })?;
+        if shared == 0 && thumb != hash {
+            delete_asset(ws, thumb)?;
+        }
+    }
+    Ok(())
+}
+
+/// Delete media from the workspace (files included). Anything that still uses it shows it as missing.
+#[tauri::command(async)]
+pub fn asset_delete(state: State<AppState>, hashes: Vec<String>) -> AppResult<()> {
+    let ws = state.workspace()?;
+    for h in hashes {
+        delete_asset(&ws, &h)?;
+    }
+    Ok(())
+}
+
+/// A newly imported file takes the place of an older one: every library item and service that used
+/// the old file now uses the new one, and the old file is deleted. Hashes are 64 hex characters,
+/// so a plain text replace in the stored JSON only ever matches asset references.
+#[tauri::command(async)]
+pub fn asset_replace(state: State<AppState>, old: String, new: String) -> AppResult<()> {
+    let ws = state.workspace()?;
+    let is_hash = |h: &str| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit());
+    if !is_hash(&old) || !is_hash(&new) {
+        return Err(AppError::invalid("Not an asset hash"));
+    }
+    if old == new {
+        return Ok(());
+    }
+    ws.with(|c| {
+        let tx = c.transaction()?;
+        tx.execute(
+            "UPDATE resources SET data = replace(data, ?1, ?2), updated_at = ?3 WHERE instr(data, ?1) > 0",
+            params![old, new, now_ms()],
+        )?;
+        tx.execute(
+            "UPDATE services SET data = replace(data, ?1, ?2) WHERE instr(data, ?1) > 0",
+            params![old, new],
+        )?;
+        tx.commit()?;
+        Ok(())
+    })?;
+    delete_asset(&ws, &old)
 }
 
 /// Check which of the given asset hashes are missing from disk (preflight).

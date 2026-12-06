@@ -93,6 +93,8 @@ pub fn run() {
             assets::asset_get,
             assets::asset_update,
             assets::asset_archive,
+            assets::asset_delete,
+            assets::asset_replace,
             assets::asset_check,
             assets::read_text_file,
             assets::read_binary_file,
