@@ -121,6 +121,10 @@ export const api = {
   assetGet: (hash: string) => invoke<Asset | null>("asset_get", { hash }),
   assetUpdate: (hash: string, patch: { name?: string; meta?: Record<string, unknown> }) => invoke<void>("asset_update", { hash, ...patch }),
   assetArchive: (hash: string, archived: boolean) => invoke<void>("asset_archive", { hash, archived }),
+  /** Deletes media and its files from the workspace. */
+  assetDelete: (hashes: string[]) => invoke<void>("asset_delete", { hashes }),
+  /** Points everything that used `old` at `new`, then deletes `old`. */
+  assetReplace: (old: string, next: string) => invoke<void>("asset_replace", { old, new: next }),
   assetCheck: (hashes: string[]) => invoke<string[]>("asset_check", { hashes }),
   readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
   readBinaryFile: async (path: string) => new Uint8Array(await invoke<ArrayBuffer>("read_binary_file", { path })),
