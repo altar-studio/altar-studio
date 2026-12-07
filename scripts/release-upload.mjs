@@ -11,6 +11,8 @@
  *   Manual run:      npm run release:upload -- v0.2.11 [--dry-run] [--skip-build]
  *   Skip once:       SKIP_RELEASE_UPLOAD=1 git push origin v0.2.11   (or --no-verify)
  *   Reuse a build:   RELEASE_SKIP_BUILD=1 git push origin v0.2.11
+ *   Rewrite the txt and beta.json from what is already in the bucket, building and uploading nothing:
+ *                    npm run release:upload -- v0.3.0-beta.6 --index-only
  *   Linux packages:  npm run release:upload -- v0.2.11 --linux
  *                    (uploads the ones `npm run release:linux` built into releases/<tag>/build/Linux/,
  *                    as the Linux platform: in the bucket, release.txt and latest.json)
@@ -25,7 +27,9 @@
  * in the bucket, so a second machine (Windows) adding its installers rewrites
  * it with all of them.
  * releases/latest.json (read by the website's download page) then gets this
- * platform's version and download links; pre-release tags leave it alone.
+ * platform's version and download links; pre-release tags leave it alone and
+ * rewrite releases/beta.json instead, from every installer the tag has in the
+ * bucket (so the beta Windows installers appear once they are uploaded).
  * A tag annotation (git tag -a v1.2.3 -m "...") replaces the generated
  * "What's new" list, which otherwise comes from the PRs merged since the
  * previous tag.
@@ -51,6 +55,8 @@ const TAG_RE = /^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 const R2_KEYS = ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'R2_PUBLIC_URL'];
 const TXT_NAME = 'release.txt';
 const LATEST_KEY = 'releases/latest.json';
+/** The current pre-release, for the website's beta section (latest.json lists stable releases only). */
+const BETA_KEY = 'releases/beta.json';
 const PLATFORM_DIRS = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
 /** The Autopilot app: its folder, its config and its product name. */
 const AUTOPILOT = { dir: 'autopilot', conf: 'autopilot/src-tauri/tauri.conf.json', name: 'Altar Studio Autopilot' };
@@ -82,6 +88,8 @@ const manualTags = argv.filter((a) => !a.startsWith('--'));
 const fromHook = manualTags.length === 0;
 const dryRun = argv.includes('--dry-run');
 const linux = argv.includes('--linux');
+/** Only rewrite release.txt and beta.json from the installers already in the bucket. */
+const indexOnly = argv.includes('--index-only');
 const skipBuild = linux || argv.includes('--skip-build') || process.env.RELEASE_SKIP_BUILD === '1';
 
 class ReleaseError extends Error {}
@@ -396,13 +404,14 @@ async function uploadFile(client, bucket, key, body, contentType, size) {
   await upload.done();
 }
 
-async function listNames(client, bucket, prefix) {
+/** The objects under a prefix, as { name (after the prefix), size }. */
+async function listObjects(client, bucket, prefix) {
   const { ListObjectsV2Command } = await import('@aws-sdk/client-s3');
   const names = [];
   let token;
   do {
     const res = await client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: token }));
-    for (const o of res.Contents ?? []) names.push(o.Key.slice(prefix.length));
+    for (const o of res.Contents ?? []) names.push({ name: o.Key.slice(prefix.length), size: o.Size });
     token = res.IsTruncated ? res.NextContinuationToken : undefined;
   } while (token);
   return names;
@@ -434,7 +443,10 @@ async function release({ tag, sha }, r2) {
   // --linux: the packages release-linux.sh built (in Docker) are already in the release folder.
   const find = (v, autopilot) => (linux ? findIn([path.join(localRelease, buildDir)], v, autopilot) : findInstallers(targetDir, v, autopilot));
 
-  if (linux) {
+  if (indexOnly && dryRun) throw new ReleaseError('--index-only writes to the bucket; it has no dry run.');
+  if (indexOnly) {
+    log(`Rewriting ${TXT_NAME}${tag.includes('-') ? ` and ${BETA_KEY}` : ''} from the installers already in the bucket.`);
+  } else if (linux) {
     log(`Uploading the Linux packages in ${path.relative(ROOT, path.join(localRelease, buildDir))}.`);
   } else if (skipBuild) {
     log(`Skipping the build; using installers already in ${targetDir}.`);
@@ -443,12 +455,12 @@ async function release({ tag, sha }, r2) {
     build(tag, commit, targetDir, version, autopilotVersion);
   }
 
-  const studioFiles = find(version, false);
-  if (!studioFiles.length) {
+  const studioFiles = indexOnly ? [] : find(version, false);
+  if (!indexOnly && !studioFiles.length) {
     throw new ReleaseError(`No ${version} installers found in ${linux ? path.join(localRelease, buildDir) : bundleDirs(targetDir).join(', ')}.`);
   }
-  const autopilotFiles = autopilotVersion ? find(autopilotVersion, true) : [];
-  if (autopilotVersion && !autopilotFiles.length) {
+  const autopilotFiles = autopilotVersion && !indexOnly ? find(autopilotVersion, true) : [];
+  if (autopilotVersion && !indexOnly && !autopilotFiles.length) {
     throw new ReleaseError(`No ${AUTOPILOT.name} ${autopilotVersion} installers found. Build it, or release without it: RELEASE_SKIP_AUTOPILOT=1.`);
   }
   const files = [...studioFiles, ...autopilotFiles];
@@ -464,6 +476,8 @@ async function release({ tag, sha }, r2) {
 
   let client;
   let names = files.map((f) => buildDir + f.name);
+  /** Every installer of this tag in the bucket, as { name: 'build/<platform>/<file>', size }. */
+  let inBucket = [];
   if (dryRun) {
     log(`Dry run: would upload ${names.join(', ')} to ${r2.R2_BUCKET}/${prefix}`);
   } else {
@@ -475,7 +489,9 @@ async function release({ tag, sha }, r2) {
       await uploadFile(client, r2.R2_BUCKET, prefix + buildDir + f.name, fs.createReadStream(f.path), type, size);
     }
     // Every platform's builds, so installers another machine uploaded stay listed.
-    names = (await listNames(client, r2.R2_BUCKET, prefix + 'build/')).map((n) => 'build/' + n);
+    inBucket = (await listObjects(client, r2.R2_BUCKET, prefix + 'build/')).map((o) => ({ ...o, name: 'build/' + o.name }));
+    names = inBucket.map((o) => o.name);
+    if (indexOnly && !names.length) throw new ReleaseError(`Nothing is uploaded for ${tag} yet (${prefix}build/ is empty).`);
   }
 
   const text = releaseText({
@@ -498,6 +514,12 @@ async function release({ tag, sha }, r2) {
   if (dryRun) return;
   if (tag.includes('-')) {
     log(`${tag} is a pre-release, so ${LATEST_KEY} is left alone.`);
+    const written = await updateBeta(client, r2.R2_BUCKET, { tag, version, commit, autopilotVersion, notes: urlFor(TXT_NAME), inBucket, urlFor });
+    if (written) log(`The website's beta section now offers ${tag} for ${written.join(', ')}: ${publicBase}/${BETA_KEY}`);
+    return;
+  }
+  if (indexOnly) {
+    log(`${LATEST_KEY} is only updated by an upload, so it is left alone.`);
     return;
   }
   const listed = (list) => list.map((f) => ({ name: f.name, url: urlFor(buildDir + f.name), size: fs.statSync(f.path).size }));
@@ -520,12 +542,85 @@ async function putSmall(client, bucket, key, body, contentType) {
   await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType, CacheControl: 'no-cache' }));
 }
 
-/** Compares x.y.z versions: negative when a is older than b. */
+/**
+ * Compares versions the semver way: negative when a is older than b. x.y.z first; then a
+ * pre-release is older than its release, and pre-releases compare part by part
+ * (0.3.0-beta.10 is newer than 0.3.0-beta.9).
+ */
 function compareVersions(a, b) {
-  const pa = a.split('.').map(Number);
-  const pb = b.split('.').map(Number);
-  for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return (pa[i] || 0) - (pb[i] || 0);
+  const [ca, pa = ''] = splitVersion(a);
+  const [cb, pb = ''] = splitVersion(b);
+  const na = ca.split('.').map(Number);
+  const nb = cb.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (na[i] !== nb[i]) return (na[i] || 0) - (nb[i] || 0);
+  if (pa === pb) return 0;
+  if (!pa || !pb) return pa ? -1 : 1;
+  const xa = pa.split('.');
+  const xb = pb.split('.');
+  for (let i = 0; i < Math.max(xa.length, xb.length); i++) {
+    if (xa[i] === undefined || xb[i] === undefined) return xa[i] === undefined ? -1 : 1;
+    if (xa[i] === xb[i]) continue;
+    const numA = /^\d+$/.test(xa[i]);
+    const numB = /^\d+$/.test(xb[i]);
+    if (numA && numB) return Number(xa[i]) - Number(xb[i]);
+    if (numA !== numB) return numA ? -1 : 1;
+    return xa[i] < xb[i] ? -1 : 1;
+  }
   return 0;
+}
+
+function splitVersion(v) {
+  const i = v.indexOf('-');
+  return i < 0 ? [v] : [v.slice(0, i), v.slice(i + 1)];
+}
+
+/**
+ * releases/beta.json is what the website's beta section reads: the newest pre-release, with every
+ * platform it has in the bucket (written whole each time, from the bucket's listing, so a platform
+ * uploaded from another machine is picked up). An older tag never replaces a newer one.
+ * Returns the platforms written, or null when it was left alone.
+ */
+async function updateBeta(client, bucket, { tag, version, commit, autopilotVersion, notes, inBucket, urlFor }) {
+  const current = await readJson(client, bucket, BETA_KEY);
+  if (current?.version && compareVersions(current.version, version) > 0) {
+    log(`${BETA_KEY} stays at ${current.version}, which is newer than ${version}.`);
+    return null;
+  }
+  const date = new Date().toISOString();
+  const platforms = {};
+  for (const o of inBucket) {
+    const [, platform, name] = o.name.split('/');
+    if (!platform || !name) continue;
+    const entry = (platforms[platform] ??= {
+      version,
+      tag,
+      commit,
+      date: current?.tag === tag ? (current.platforms?.[platform]?.date ?? date) : date,
+      notes,
+      files: [],
+    });
+    const file = { name, url: urlFor(o.name), size: o.size };
+    if (isAutopilot(name)) {
+      if (autopilotVersion) (entry.autopilot ??= { version: autopilotVersion, files: [] }).files.push(file);
+    } else {
+      entry.files.push(file);
+    }
+  }
+  const next = { version, tag, updated: date, notes, ...(autopilotVersion ? { autopilotVersion } : {}), platforms };
+  await putSmall(client, bucket, BETA_KEY, `${JSON.stringify(next, null, 2)}\n`, 'application/json; charset=utf-8');
+  return Object.keys(platforms);
+}
+
+/** A JSON object in the bucket, or null when it isn't there. */
+async function readJson(client, bucket, key) {
+  const { GetObjectCommand } = await import('@aws-sdk/client-s3');
+  try {
+    const res = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+    return JSON.parse(await res.Body.transformToString());
+  } catch (err) {
+    if (err.name !== 'NoSuchKey' && err.$metadata?.httpStatusCode !== 404) throw err;
+    return null;
+  }
 }
 
 /**
@@ -561,7 +656,7 @@ async function main() {
   let releases;
   if (fromHook) {
     if (process.stdin.isTTY) {
-      console.log('Usage: npm run release:upload -- v1.2.3 [--dry-run] [--skip-build]');
+      console.log('Usage: npm run release:upload -- v1.2.3 [--dry-run] [--skip-build] [--index-only]');
       return 1;
     }
     releases = tagsFromPush();
