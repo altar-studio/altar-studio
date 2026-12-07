@@ -1,8 +1,10 @@
 /* Camera warm-up. A camera takes one to several seconds to start (longer on Windows and with USB or
  * phone cameras), so the windows that show Live keep every camera the open service uses running:
  * switching to a camera item is then instant. The control window works out the list and tells the
- * output windows; a new output window asks for it. Sessions are shared with CameraView through
- * camera.ts, so a warm camera is never opened twice in one window. */
+ * output windows. Output windows may only listen (capabilities/output.json), so the control window
+ * sends the list again when an output window opens, and every few seconds in case one missed it.
+ * Sessions are shared with CameraView through camera.ts, so a warm camera is never opened twice in
+ * one window. */
 import { emitEvent, listen } from "@/lib/api";
 import type { FeedData } from "@/lib/types";
 import { useService } from "@/state/service";
@@ -10,7 +12,8 @@ import { useWorkspace } from "@/state/workspace";
 import { acquireCamera, hasCamera, keyFor, releaseCamera } from "./camera";
 
 const WARM = "camera:warm";
-const ASK = "camera:warm-ask";
+/** How often the control window repeats the list (holding is idempotent, so this is cheap). */
+const RESEND_MS = 5000;
 
 /* ---------------- holding sessions (any window) ---------------- */
 
@@ -68,8 +71,9 @@ export function serviceFeeds(): FeedData[] {
   return [...ids].map((id) => ws.feeds[id]?.data).filter((f): f is FeedData => !!f && f.type === "local");
 }
 
-/** Control window: keep the service's cameras warm here and in every output window. */
-export function installCameraWarmup(): () => void {
+/** Control window: keep the service's cameras warm here and in every output window.
+ *  `subscribeOutputs` calls back when an output window opens or closes. */
+export function installCameraWarmup(subscribeOutputs?: (cb: () => void) => () => void): () => void {
   let last = "";
   let feeds: FeedData[] = [];
   const update = () => {
@@ -83,14 +87,20 @@ export function installCameraWarmup(): () => void {
   update();
   const unService = useService.subscribe((s, p) => s.current !== p.current && update());
   const unWorkspace = useWorkspace.subscribe((s, p) => s.renderVersion !== p.renderVersion && update());
-  let unAsk: (() => void) | undefined;
-  let alive = true;
-  void listen<null>(ASK, () => void emitEvent(WARM, feeds).catch(() => {})).then((u) => (alive ? (unAsk = u) : u()));
+  const send = () => void emitEvent(WARM, feeds).catch(() => {});
+  // A new output window registers its listener as it starts: send shortly after it appears.
+  let pending: ReturnType<typeof setTimeout> | undefined;
+  const unOutputs = subscribeOutputs?.(() => {
+    clearTimeout(pending);
+    pending = setTimeout(send, 500);
+  });
+  const timer = setInterval(() => feeds.length && send(), RESEND_MS);
   return () => {
-    alive = false;
+    clearTimeout(pending);
+    clearInterval(timer);
+    unOutputs?.();
     unService();
     unWorkspace();
-    unAsk?.();
     holdCameras([]);
   };
 }
@@ -102,7 +112,6 @@ export function receiveCameraWarmup(): () => void {
   void listen<FeedData[]>(WARM, (feeds) => holdCameras(feeds ?? [])).then((u) => {
     if (!alive) return u();
     un = u;
-    void emitEvent(ASK, null).catch(() => {});
   });
   return () => {
     alive = false;
