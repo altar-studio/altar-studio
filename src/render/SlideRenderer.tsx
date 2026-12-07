@@ -132,10 +132,27 @@ export function TextBlock({ text, showOverflow, anim }: { text: RenderText; show
 
 /* ---------------- Backgrounds ---------------- */
 
-function CameraView({ feed, fit, mode, className }: { feed?: FeedData; fit: "fill" | "fit"; mode: RenderMode; className?: string }) {
+/** Calls `onReady` once: when a background has its first picture (or has failed, so there is nothing
+ *  to wait for). SceneView holds a switch until the incoming background is ready. */
+function useReadyOnce(onReady?: () => void) {
+  const done = React.useRef(false);
+  const cb = React.useRef(onReady);
+  cb.current = onReady;
+  return React.useCallback(() => {
+    if (done.current) return;
+    done.current = true;
+    cb.current?.();
+  }, []);
+}
+
+function CameraView({ feed, fit, mode, className, onReady }: { feed?: FeedData; fit: "fill" | "fit"; mode: RenderMode; className?: string; onReady?: () => void }) {
   const videoRef = React.useRef<HTMLVideoElement>(null);
   const [status, setStatus] = React.useState<"connecting" | "live" | "offline" | "denied" | "unsupported">("connecting");
   const active = mode !== "thumb";
+  const ready = useReadyOnce(onReady);
+  React.useEffect(() => {
+    if (!active || !feed || (status !== "connecting" && status !== "live")) ready();
+  }, [active, feed, status, ready]);
   React.useEffect(() => {
     if (!active || !feed) return;
     const acq = acquireCamera(feed);
@@ -147,9 +164,15 @@ function CameraView({ feed, fit, mode, className }: { feed?: FeedData; fit: "fil
     acq.session.listeners.add(onStatus);
     setStatus(acq.session.status);
     let cancelled = false;
+    // A camera already running (kept warm, or shown elsewhere) is attached at once, not a tick later.
+    const attached = acq.session.live;
+    if (attached && videoRef.current) {
+      videoRef.current.srcObject = attached;
+      videoRef.current.play().catch(() => {});
+    }
     acq.session.stream
       .then((s) => {
-        if (!cancelled && videoRef.current) {
+        if (!cancelled && videoRef.current && videoRef.current.srcObject !== s) {
           videoRef.current.srcObject = s;
           videoRef.current.play().catch(() => {});
         }
@@ -181,12 +204,13 @@ function CameraView({ feed, fit, mode, className }: { feed?: FeedData; fit: "fil
   const fallback = feed?.fallback?.type === "image" && feed.fallback.assetHash ? feed.fallback.assetHash : null;
   const showFallback = !active || !feed || status !== "live";
   return (
-    <div className={cn("absolute inset-0 bg-black", className)}>
+    <div className={cn("absolute inset-0", className)}>
       {active && feed && (
         <video
           ref={videoRef}
           muted
           playsInline
+          onLoadedData={ready}
           className="absolute inset-0 h-full w-full"
           style={{ objectFit: fit === "fit" ? "contain" : "cover", transform: feed.mirror ? "scaleX(-1)" : undefined, opacity: status === "live" ? 1 : 0 }}
         />
@@ -235,6 +259,7 @@ export function BackgroundLayer({
   restartNonce = 0,
   muted = true,
   volume = 1,
+  onReady,
 }: {
   bg: ResolvedBackground;
   mode: RenderMode;
@@ -242,17 +267,28 @@ export function BackgroundLayer({
   restartNonce?: number;
   muted?: boolean;
   volume?: number;
+  /** Called once, when the background has its first picture (see useReadyOnce). */
+  onReady?: () => void;
 }) {
   const vref = React.useRef<HTMLVideoElement>(null);
+  const ready = useReadyOnce(onReady);
+  // Colours, gradients and missing media have nothing to load.
+  const waits = mode !== "thumb" && !!bg.src && (bg.type === "image" || bg.type === "video");
+  React.useEffect(() => {
+    if (!waits && bg.type !== "camera") ready();
+  }, [waits, bg.type, ready]);
   React.useEffect(() => {
     const v = vref.current;
     if (!v) return;
     if (playing) v.play().catch(() => {});
     else v.pause();
   }, [playing]);
+  // Restart only when the nonce changes after mount: a scene prepared ahead of a switch must not
+  // jump back to its first frame when it goes on screen.
+  const mountNonce = React.useRef(restartNonce);
   React.useEffect(() => {
     const v = vref.current;
-    if (v && restartNonce) {
+    if (v && restartNonce && restartNonce !== mountNonce.current) {
       v.currentTime = 0;
       v.play().catch(() => {});
     }
@@ -268,7 +304,15 @@ export function BackgroundLayer({
   else if (bg.type === "gradient") content = <div className="absolute inset-0" style={{ background: bg.gradient }} />;
   else if (bg.type === "image")
     content = bg.src ? (
-      <img src={bg.src} draggable={false} className="absolute inset-0 h-full w-full" style={{ objectFit, objectPosition, filter: bg.blur ? `blur(${bg.blur}px)` : undefined }} />
+      <img
+        src={bg.src}
+        draggable={false}
+        // Decoded before it counts as ready, so it never paints blank for a frame.
+        onLoad={(e) => e.currentTarget.decode().then(ready, ready)}
+        onError={ready}
+        className="absolute inset-0 h-full w-full"
+        style={{ objectFit, objectPosition, filter: bg.blur ? `blur(${bg.blur}px)` : undefined }}
+      />
     ) : null;
   else if (bg.type === "video") {
     if (mode === "thumb") {
@@ -291,12 +335,14 @@ export function BackgroundLayer({
           loop={bg.loop}
           muted={mode !== "audience" || muted || bg.muted}
           playsInline
+          onLoadedData={ready}
+          onError={ready}
           className="absolute inset-0 h-full w-full"
           style={{ objectFit, objectPosition }}
         />
       );
     }
-  } else if (bg.type === "camera") content = <CameraView feed={bg.feed} fit={bg.fit} mode={mode} />;
+  } else if (bg.type === "camera") content = <CameraView feed={bg.feed} fit={bg.fit} mode={mode} onReady={ready} />;
   return (
     <div className="absolute inset-0" style={{ background: bg.color }}>
       {content}
@@ -342,6 +388,7 @@ function ForegroundVideo({
   poster,
   className = "absolute inset-0 h-full w-full",
   style,
+  onReady,
 }: {
   media: NonNullable<RenderSlide["media"]>;
   mode: RenderMode;
@@ -353,17 +400,25 @@ function ForegroundVideo({
   /** Defaults to filling the canvas; a breaker logo sizes it like its image. */
   className?: string;
   style?: React.CSSProperties;
+  /** Called once, when the first frame is decoded (or the file failed). */
+  onReady?: () => void;
 }) {
   const ref = React.useRef<HTMLVideoElement>(null);
+  const ready = useReadyOnce(onReady);
+  React.useEffect(() => {
+    if (mode === "thumb") ready();
+  }, [mode, ready]);
   React.useEffect(() => {
     const v = ref.current;
     if (!v) return;
     if (playing) v.play().catch(() => {});
     else v.pause();
   }, [playing]);
+  // As in BackgroundLayer: a video prepared ahead of a switch waits at its first frame.
+  const mountNonce = React.useRef(restartNonce);
   React.useEffect(() => {
     const v = ref.current;
-    if (v && restartNonce) {
+    if (v && restartNonce && restartNonce !== mountNonce.current) {
       v.currentTime = 0;
       v.play().catch(() => {});
     }
@@ -382,6 +437,9 @@ function ForegroundVideo({
       // Preview is muted; only the audience output owns audible playback (FR20).
       muted={mode !== "audience" || muted}
       playsInline
+      preload="auto"
+      onLoadedData={ready}
+      onError={ready}
       className={className}
       style={{ objectFit: media.fit === "fit" ? "contain" : "cover", ...style }}
     />
@@ -493,11 +551,15 @@ export function SlideContent({
   ltLeaving,
   onLtGone,
   onLtBack,
+  split = "draw",
 }: {
   slide: RenderSlide;
   mode: RenderMode;
   clearText?: boolean;
   showOverflow?: boolean;
+  /** "skip" leaves a split view's side out: Live draws it once per scene (SplitSide), so it is not
+   *  rebuilt, and its camera never blinks, when only the text changes. */
+  split?: "draw" | "skip";
   /** Show video logos as their poster frame (a scene being animated away). */
   still?: boolean;
   /** "skip" leaves the lower third out (it builds off on its own); "only" draws just the lower third. */
@@ -520,20 +582,7 @@ export function SlideContent({
   const textAnim = textAnimOf(timeline);
   return (
     <LtTimelineContext.Provider value={timeline}>
-      {showRest && slide.layout === "split" && slide.split?.companion && <CompanionPane split={slide.split} companion={slide.split.companion} mode={mode} clearText={clearText} />}
-      {showRest && slide.layout === "split" && slide.split && !slide.split.companion && (
-        <>
-          <div
-            className="absolute top-0 bottom-0 overflow-hidden"
-            style={{
-              left: slide.split.cameraSide === "left" ? 0 : `${(1 - slide.split.ratio) * 100}%`,
-              width: `${slide.split.ratio * 100}%`,
-            }}
-          >
-            <BackgroundLayer bg={slide.split.camera} mode={mode} />
-          </div>
-        </>
-      )}
+      {showRest && split === "draw" && <SplitSide slide={slide} mode={mode} clearText={clearText} />}
       {showLt && slide.ltDesign && (
         <div className="absolute" style={{ left: slide.ltDesign.box.x, top: slide.ltDesign.box.y, width: slide.ltDesign.box.w, height: slide.ltDesign.box.h }}>
           <LowerThirdLayer cue={{ id: "slide-lt", data: slide.ltDesign.data }} mode="thumb" canvas={{ w: slide.ltDesign.box.w, h: slide.ltDesign.box.h }} clearText={clearText} />
@@ -623,24 +672,77 @@ function SlideObjectView({ o, clearText, timeline }: { o: SlideObject & { src?: 
 /** The slide that was live, kept in its part of the screen while scripture takes the other part:
  *  its background fills the pane and the whole slide is scaled to fit the pane's width. A camera
  *  fills the pane like a camera split. */
+/** A camera or video background placed in a split's side: "fill" crops it to the side; "fit" keeps
+ *  its whole picture over nothing, so the slide's own background shows around it. */
+function sourceBg(bg: ResolvedBackground, fit: "fill" | "fit"): ResolvedBackground {
+  return fit === "fill" ? { ...bg, fit: "fill" } : { ...bg, fit: "fit", color: "transparent", dim: 0 };
+}
+
+/** What a split view's side shows: slides with the same key share one side, kept on screen while
+ *  only their text changes. "" = no side. */
+export function splitKey(slide: RenderSlide): string {
+  const sp = slide.layout === "split" ? slide.split : undefined;
+  if (!sp) return "";
+  const what = sp.companion ? `companion:${sp.companion.id}:${sp.companion.background.key}#${sp.companion.media?.key ?? ""}` : `camera:${sp.camera.key}`;
+  return `${what}|${sp.cameraSide}|${sp.ratio}|${sp.cameraFit ?? "fill"}`;
+}
+
+/** A split view's side (the camera, or the slide that was live), with `onReady` once it has a picture. */
+export function SplitSide({ slide, mode, clearText, onReady }: { slide: RenderSlide; mode: RenderMode; clearText?: boolean; onReady?: () => void }) {
+  const ready = useReadyOnce(onReady);
+  const sp = slide.layout === "split" ? slide.split : undefined;
+  React.useEffect(() => {
+    if (!sp) ready();
+  }, [sp, ready]);
+  if (!sp) return null;
+  if (sp.companion) return <CompanionPane split={sp} companion={sp.companion} mode={mode} clearText={clearText} onReady={ready} />;
+  return (
+    <div
+      className="absolute top-0 bottom-0 overflow-hidden"
+      style={{
+        left: sp.cameraSide === "left" ? 0 : `${(1 - sp.ratio) * 100}%`,
+        width: `${sp.ratio * 100}%`,
+      }}
+    >
+      <BackgroundLayer bg={sp.cameraFit === "framed" ? sp.camera : sourceBg(sp.camera, sp.cameraFit ?? "fill")} mode={mode} onReady={ready} />
+    </div>
+  );
+}
+
 function CompanionPane({
   split,
   companion: c,
   mode,
   clearText,
+  onReady,
 }: {
   split: NonNullable<RenderSlide["split"]>;
   companion: RenderSlide;
   mode: RenderMode;
   clearText?: boolean;
+  onReady?: () => void;
 }) {
   const paneW = c.canvas.w * split.ratio;
   const left = split.cameraSide === "left" ? 0 : c.canvas.w - paneW;
-  const camera = c.layout === "camera";
+  // A live source (a camera, a video background or a video item) sits in the side on its own, as
+  // Settings → Presentation says (fill or fit). "framed", and any other slide, shows a framed copy
+  // of the whole slide over its own background.
+  const videoItem = c.media?.kind === "video" ? c.media : undefined;
+  const source = c.layout === "camera" || c.background.type === "camera" || c.background.type === "video" || !!videoItem;
+  const fit = source ? (split.cameraFit ?? "fill") : "framed";
   const scale = Math.min(paneW / c.canvas.w, 1);
+  if (fit !== "framed")
+    return (
+      <div className="absolute top-0 bottom-0 overflow-hidden" style={{ left, width: paneW }}>
+        {/* "fit" keeps the whole picture with the slide's own background around it. */}
+        {!(videoItem && fit === "fit") && <BackgroundLayer bg={sourceBg(c.background, fit)} mode={mode} onReady={videoItem ? undefined : onReady} />}
+        {videoItem && <ForegroundVideo media={{ ...videoItem, fit }} mode={mode} playing restartNonce={0} muted volume={0} onReady={onReady} />}
+      </div>
+    );
+  const camera = c.layout === "camera";
   return (
     <div className="absolute top-0 bottom-0 overflow-hidden" style={{ left, width: paneW }}>
-      <BackgroundLayer bg={c.background} mode={mode} />
+      <BackgroundLayer bg={c.background} mode={mode} onReady={onReady} />
       {!camera && (
         <div
           className="absolute overflow-hidden"

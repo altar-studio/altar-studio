@@ -4,6 +4,8 @@ import type { FeedData } from "@/lib/types";
 
 interface Session {
   stream: Promise<MediaStream>;
+  /** The stream once it is running, so a new view can attach it at once. */
+  live?: MediaStream;
   refs: number;
   status: "connecting" | "live" | "offline" | "denied";
   listeners: Set<(s: Session["status"]) => void>;
@@ -11,7 +13,7 @@ interface Session {
 
 const sessions = new Map<string, Session>();
 
-function keyFor(feed: FeedData) {
+export function keyFor(feed: FeedData) {
   return `${feed.type}:${feed.deviceId ?? feed.url ?? ""}:${feed.width ?? ""}x${feed.height ?? ""}@${feed.frameRate ?? ""}`;
 }
 
@@ -60,6 +62,7 @@ export function acquireCamera(feed: FeedData): { key: string; session: Session }
     const session: Session = { refs: 0, status: "connecting", listeners: new Set(), stream: null as unknown as Promise<MediaStream> };
     session.stream = openCamera(feed)
       .then((stream) => {
+        session.live = stream;
         setStatus(session, "live");
         stream.getVideoTracks().forEach((t) =>
           t.addEventListener("ended", () => {
@@ -95,6 +98,11 @@ export function releaseCamera(key: string) {
       }
     }, 4000);
   }
+}
+
+/** Whether a capture session for this key is open (or opening). */
+export function hasCamera(key: string) {
+  return sessions.has(key);
 }
 
 export async function listCameras(): Promise<MediaDeviceInfo[]> {

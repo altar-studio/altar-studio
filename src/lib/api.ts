@@ -1,7 +1,7 @@
 /* Typed bindings to the Rust core. When running in a plain browser (UI development without
  * Tauri), calls are routed to an in-memory mock backend so the interface can still be explored. */
 import { invoke as tauriInvoke, convertFileSrc, isTauri } from "@tauri-apps/api/core";
-import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
+import { emit as tauriEmit, listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   Asset,
   BiblePack,
@@ -36,6 +36,13 @@ export async function listen<T>(event: string, cb: (payload: T) => void): Promis
   if (inTauri) return tauriListen<T>(event, (e) => cb(e.payload));
   const m = await getMock();
   return m.mockListen<T>(event, cb);
+}
+
+/** Tell every window (the control window telling the outputs, for example). */
+export async function emitEvent(event: string, payload: unknown): Promise<void> {
+  if (inTauri) return tauriEmit(event, payload);
+  const m = await getMock();
+  m.mockEmit(event, payload);
 }
 
 export function assetUrl(path: string | undefined): string | undefined {

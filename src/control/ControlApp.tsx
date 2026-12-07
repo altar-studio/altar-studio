@@ -25,6 +25,7 @@ import { OutputsDialog } from "./OutputsDialog";
 import { EditorHost } from "./editors/EditorHost";
 import { DocumentImportDialog } from "./import/DocumentImportDialog";
 import { useSpeech } from "@/state/speech";
+import { installCameraWarmup } from "@/render/cameraWarmup";
 
 export function ControlApp() {
   const ready = useWorkspace((s) => s.ready);
@@ -59,8 +60,13 @@ export function ControlApp() {
       // The splash screen covers this whole startup, so the operator lands on a ready workspace.
       .finally(hideSplash);
     const unKeys = installKeyboard();
+    // Cameras the service uses stay running here and in the outputs, so going to one is instant.
+    const unWarm = installCameraWarmup((cb) =>
+      usePresent.subscribe((st, prev) => (st.live?.audience?.session !== prev.live?.audience?.session ? cb() : undefined)),
+    );
     return () => {
       unKeys();
+      unWarm();
       cleanup?.();
     };
   }, []);

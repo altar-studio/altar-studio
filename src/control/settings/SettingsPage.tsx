@@ -22,7 +22,7 @@ import { OutputsPanel } from "../OutputsDialog";
 import { SHORTCUTS } from "../keyboard";
 import { AssetPicker, AssetThumb, FontChoiceFields } from "../editors/shared";
 import { canZoomInterface, DEFAULT_INTERFACE, UI_FONTS, UI_HEADING_FONTS, UI_SCALES, useAppearance, type UiFontId, type UiHeadingFontId } from "@/state/appearance";
-import type { AppSettings, FontChoice, LowerThirdMotion } from "@/lib/types";
+import type { AppSettings, FontChoice, LowerThirdMotion, SplitCameraFit } from "@/lib/types";
 import { DEFAULT_PARSER_ID, PARSERS, parserOptions, type ParserDef, type ParserOption } from "@/lib/parsers";
 import { Logo, Wordmark } from "../ControlApp";
 
@@ -350,6 +350,21 @@ function PresentationSettings() {
             </Field>
           </div>
         )}
+        <Field
+          label="Camera in a split view"
+          hint="How a camera or video sits in its side of the screen, in the scripture split and in items with a camera layout."
+        >
+          <SimpleSelect
+            size="sm"
+            value={s.splitCameraFit ?? "fill"}
+            onChange={(v) => void update({ splitCameraFit: v as SplitCameraFit })}
+            options={[
+              { value: "fill", label: "Fill the side (crops the edges)" },
+              { value: "fit", label: "Whole picture, slide background around it" },
+              { value: "framed", label: "Framed copy of the slide" },
+            ]}
+          />
+        </Field>
         <Label className="gap-2">
           <Switch checked={s.scriptureRangeStaging !== false} onCheckedChange={(v) => void update({ scriptureRangeStaging: v })} />
           List the verses beside Main View when a scripture range goes Live
