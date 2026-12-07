@@ -4,6 +4,8 @@ import type { FeedData } from "@/lib/types";
 
 interface Session {
   stream: Promise<MediaStream>;
+  /** The stream once it is running, so a new view can attach it at once. */
+  live?: MediaStream;
   refs: number;
   status: "connecting" | "live" | "offline" | "denied";
   listeners: Set<(s: Session["status"]) => void>;
@@ -60,6 +62,7 @@ export function acquireCamera(feed: FeedData): { key: string; session: Session }
     const session: Session = { refs: 0, status: "connecting", listeners: new Set(), stream: null as unknown as Promise<MediaStream> };
     session.stream = openCamera(feed)
       .then((stream) => {
+        session.live = stream;
         setStatus(session, "live");
         stream.getVideoTracks().forEach((t) =>
           t.addEventListener("ended", () => {

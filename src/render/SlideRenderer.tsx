@@ -164,9 +164,15 @@ function CameraView({ feed, fit, mode, className, onReady }: { feed?: FeedData; 
     acq.session.listeners.add(onStatus);
     setStatus(acq.session.status);
     let cancelled = false;
+    // A camera already running (kept warm, or shown elsewhere) is attached at once, not a tick later.
+    const attached = acq.session.live;
+    if (attached && videoRef.current) {
+      videoRef.current.srcObject = attached;
+      videoRef.current.play().catch(() => {});
+    }
     acq.session.stream
       .then((s) => {
-        if (!cancelled && videoRef.current) {
+        if (!cancelled && videoRef.current && videoRef.current.srcObject !== s) {
           videoRef.current.srcObject = s;
           videoRef.current.play().catch(() => {});
         }
@@ -545,11 +551,15 @@ export function SlideContent({
   ltLeaving,
   onLtGone,
   onLtBack,
+  split = "draw",
 }: {
   slide: RenderSlide;
   mode: RenderMode;
   clearText?: boolean;
   showOverflow?: boolean;
+  /** "skip" leaves a split view's side out: Live draws it once per scene (SplitSide), so it is not
+   *  rebuilt, and its camera never blinks, when only the text changes. */
+  split?: "draw" | "skip";
   /** Show video logos as their poster frame (a scene being animated away). */
   still?: boolean;
   /** "skip" leaves the lower third out (it builds off on its own); "only" draws just the lower third. */
@@ -572,20 +582,7 @@ export function SlideContent({
   const textAnim = textAnimOf(timeline);
   return (
     <LtTimelineContext.Provider value={timeline}>
-      {showRest && slide.layout === "split" && slide.split?.companion && <CompanionPane split={slide.split} companion={slide.split.companion} mode={mode} clearText={clearText} />}
-      {showRest && slide.layout === "split" && slide.split && !slide.split.companion && (
-        <>
-          <div
-            className="absolute top-0 bottom-0 overflow-hidden"
-            style={{
-              left: slide.split.cameraSide === "left" ? 0 : `${(1 - slide.split.ratio) * 100}%`,
-              width: `${slide.split.ratio * 100}%`,
-            }}
-          >
-            <BackgroundLayer bg={slide.split.cameraFit === "framed" ? slide.split.camera : sourceBg(slide.split.camera, slide.split.cameraFit ?? "fill")} mode={mode} />
-          </div>
-        </>
-      )}
+      {showRest && split === "draw" && <SplitSide slide={slide} mode={mode} clearText={clearText} />}
       {showLt && slide.ltDesign && (
         <div className="absolute" style={{ left: slide.ltDesign.box.x, top: slide.ltDesign.box.y, width: slide.ltDesign.box.w, height: slide.ltDesign.box.h }}>
           <LowerThirdLayer cue={{ id: "slide-lt", data: slide.ltDesign.data }} mode="thumb" canvas={{ w: slide.ltDesign.box.w, h: slide.ltDesign.box.h }} clearText={clearText} />
@@ -681,16 +678,49 @@ function sourceBg(bg: ResolvedBackground, fit: "fill" | "fit"): ResolvedBackgrou
   return fit === "fill" ? { ...bg, fit: "fill" } : { ...bg, fit: "fit", color: "transparent", dim: 0 };
 }
 
+/** What a split view's side shows: slides with the same key share one side, kept on screen while
+ *  only their text changes. "" = no side. */
+export function splitKey(slide: RenderSlide): string {
+  const sp = slide.layout === "split" ? slide.split : undefined;
+  if (!sp) return "";
+  const what = sp.companion ? `companion:${sp.companion.id}:${sp.companion.background.key}#${sp.companion.media?.key ?? ""}` : `camera:${sp.camera.key}`;
+  return `${what}|${sp.cameraSide}|${sp.ratio}|${sp.cameraFit ?? "fill"}`;
+}
+
+/** A split view's side (the camera, or the slide that was live), with `onReady` once it has a picture. */
+export function SplitSide({ slide, mode, clearText, onReady }: { slide: RenderSlide; mode: RenderMode; clearText?: boolean; onReady?: () => void }) {
+  const ready = useReadyOnce(onReady);
+  const sp = slide.layout === "split" ? slide.split : undefined;
+  React.useEffect(() => {
+    if (!sp) ready();
+  }, [sp, ready]);
+  if (!sp) return null;
+  if (sp.companion) return <CompanionPane split={sp} companion={sp.companion} mode={mode} clearText={clearText} onReady={ready} />;
+  return (
+    <div
+      className="absolute top-0 bottom-0 overflow-hidden"
+      style={{
+        left: sp.cameraSide === "left" ? 0 : `${(1 - sp.ratio) * 100}%`,
+        width: `${sp.ratio * 100}%`,
+      }}
+    >
+      <BackgroundLayer bg={sp.cameraFit === "framed" ? sp.camera : sourceBg(sp.camera, sp.cameraFit ?? "fill")} mode={mode} onReady={ready} />
+    </div>
+  );
+}
+
 function CompanionPane({
   split,
   companion: c,
   mode,
   clearText,
+  onReady,
 }: {
   split: NonNullable<RenderSlide["split"]>;
   companion: RenderSlide;
   mode: RenderMode;
   clearText?: boolean;
+  onReady?: () => void;
 }) {
   const paneW = c.canvas.w * split.ratio;
   const left = split.cameraSide === "left" ? 0 : c.canvas.w - paneW;
@@ -705,14 +735,14 @@ function CompanionPane({
     return (
       <div className="absolute top-0 bottom-0 overflow-hidden" style={{ left, width: paneW }}>
         {/* "fit" keeps the whole picture with the slide's own background around it. */}
-        {!(videoItem && fit === "fit") && <BackgroundLayer bg={sourceBg(c.background, fit)} mode={mode} />}
-        {videoItem && <ForegroundVideo media={{ ...videoItem, fit }} mode={mode} playing restartNonce={0} muted volume={0} />}
+        {!(videoItem && fit === "fit") && <BackgroundLayer bg={sourceBg(c.background, fit)} mode={mode} onReady={videoItem ? undefined : onReady} />}
+        {videoItem && <ForegroundVideo media={{ ...videoItem, fit }} mode={mode} playing restartNonce={0} muted volume={0} onReady={onReady} />}
       </div>
     );
   const camera = c.layout === "camera";
   return (
     <div className="absolute top-0 bottom-0 overflow-hidden" style={{ left, width: paneW }}>
-      <BackgroundLayer bg={c.background} mode={mode} />
+      <BackgroundLayer bg={c.background} mode={mode} onReady={onReady} />
       {!camera && (
         <div
           className="absolute overflow-hidden"

@@ -16,7 +16,7 @@
 import * as React from "react";
 import type { FxSettings, Frame, RenderSlide } from "@/lib/types";
 import { FX, FX_EASING } from "./fx";
-import { BackgroundLayer, ForegroundVideo, OverlayStack, ScaledCanvas, SlideContent, type RenderMode } from "./SlideRenderer";
+import { BackgroundLayer, ForegroundVideo, OverlayStack, ScaledCanvas, SlideContent, SplitSide, splitKey, type RenderMode } from "./SlideRenderer";
 
 /** Longest a switch waits for the incoming background's first picture. */
 const HOLD_MS = 1500;
@@ -57,8 +57,9 @@ type Role = "pending" | "content" | "insert" | "leaving";
 let fxSeq = 0;
 let ltSeq = 0;
 
-/** Scene identity: slides sharing one keep the same background and media playing. */
-const sceneKey = (s: RenderSlide) => `${s.background.key}#${s.media?.key ?? ""}`;
+/** Scene identity: slides sharing one keep the same background, media and split-view side (its
+ *  camera) on screen, so stepping through verses in a split only changes the text. */
+const sceneKey = (s: RenderSlide) => `${s.background.key}#${s.media?.key ?? ""}#${splitKey(s)}`;
 
 const reversed = (k: Keyframe[]) => [...k].reverse().map((f) => (f.offset == null ? f : { ...f, offset: 1 - (f.offset as number) }));
 
@@ -109,7 +110,11 @@ export function SceneView({
   }, []);
   const isReady = (s: RenderSlide, asContent: boolean) => {
     const k = sceneKey(s);
-    return ready.current.has(`${k}:bg`) && (!s.media || (asContent && stopped) || ready.current.has(`${k}:media`));
+    return (
+      ready.current.has(`${k}:bg`) &&
+      (!s.media || (asContent && stopped) || ready.current.has(`${k}:media`)) &&
+      (!splitKey(s) || ready.current.has(`${k}:split`))
+    );
   };
   const sig = [target.content, target.insert].map((s) => (s ? `${s.id}@${sceneKey(s)}` : "-")).join("|");
   const [forced, setForced] = React.useState<string | null>(null);
@@ -324,7 +329,7 @@ export function SceneView({
     if (out)
       textEls.push(
         <div key={out.textKey} ref={(el) => void (textOutEl.current = el)} className="pointer-events-none absolute inset-0" style={{ zIndex: 2 }}>
-          <SlideContent slide={out.slide} mode={mode} clearText={frame.clearText} lt={out.slide.ltMotion?.motion.enabled ? "skip" : undefined} />
+          <SlideContent slide={out.slide} mode={mode} clearText={frame.clearText} lt={out.slide.ltMotion?.motion.enabled ? "skip" : undefined} split="skip" />
         </div>,
       );
     if (role === "content")
@@ -342,20 +347,21 @@ export function SceneView({
             ltEnter={run.slideId === slide.id ? run.enter : true}
             onLtGone={() => markLtGone(slide.id)}
             onLtBack={() => markLtGone(slide.id, false)}
+            split="skip"
           />
         </div>,
       );
     else if (role === "insert")
       textEls.push(
         <div key={ownTextKey} ref={setEl(texts.current, key)} className="absolute inset-0" style={{ zIndex: 1 }}>
-          <SlideContent slide={slide} mode={mode} />
+          <SlideContent slide={slide} mode={mode} split="skip" />
         </div>,
       );
     else if (role === "leaving")
       textEls.push(
         <div key={ownTextKey} className="pointer-events-none absolute inset-0" style={{ zIndex: 1 }}>
           {/* The same element as on screen (its lower third builds off on its own, below). */}
-          <SlideContent slide={slide} mode={mode} clearText={frame.clearText} lt={slide.ltMotion?.motion.enabled ? "skip" : undefined} />
+          <SlideContent slide={slide} mode={mode} clearText={frame.clearText} lt={slide.ltMotion?.motion.enabled ? "skip" : undefined} split="skip" />
         </div>,
       );
     return (
@@ -395,6 +401,8 @@ export function SceneView({
               onReady={() => markReady(`${key}:media`)}
             />
           )}
+          {/* A split view's side, once per scene: under the text, kept while only the text changes. */}
+          {splitKey(slide) && <SplitSide slide={slide} mode={mode} clearText={frame.clearText} onReady={() => markReady(`${key}:split`)} />}
           {textEls}
         </div>
       </div>
