@@ -27,6 +27,8 @@ const COMMANDS: &[&str] = &[
     "asset_get",
     "asset_update",
     "asset_archive",
+    "asset_delete",
+    "asset_replace",
     "asset_check",
     "read_text_file",
     "read_binary_file",

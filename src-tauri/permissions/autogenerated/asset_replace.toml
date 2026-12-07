@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-asset-replace"
+description = "Enables the asset_replace command without any pre-configured scope."
+commands.allow = ["asset_replace"]
+
+[[permission]]
+identifier = "deny-asset-replace"
+description = "Denies the asset_replace command without any pre-configured scope."
+commands.deny = ["asset_replace"]

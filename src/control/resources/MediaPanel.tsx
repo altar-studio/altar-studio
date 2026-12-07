@@ -1,6 +1,6 @@
 /* Local media library: images, looping background videos, audio and transparent overlays (FR26, BKG01). */
 import * as React from "react";
-import { AlertTriangle, Archive, Film, FolderPlus, Image as ImageIcon, ListPlus, MoreHorizontal, Music2, Palette, Plus, Wallpaper } from "lucide-react";
+import { AlertTriangle, Archive, Film, FolderPlus, Image as ImageIcon, ListPlus, MoreHorizontal, Music2, Palette, Plus, Trash2, Wallpaper } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge, EmptyState, ScrollArea } from "@/components/ui/misc";
@@ -18,7 +18,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/menu";
-import { api, assetUrl } from "@/lib/api";
+import { api, assetUrl, errorMessage } from "@/lib/api";
 import { mediaItem, findNode, newGroup } from "@/lib/items";
 import type { Asset, BackgroundRef, ThemeData } from "@/lib/types";
 import { cn, formatBytes, formatDuration, uid } from "@/lib/utils";
@@ -210,8 +210,11 @@ function MediaCard({
               </>
             )}
             <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onSelect={() => void archiveAssets([asset])}>
+            <DropdownMenuItem onSelect={() => void archiveAssets([asset])}>
               <Archive /> Archive
+            </DropdownMenuItem>
+            <DropdownMenuItem variant="destructive" onSelect={() => void deleteAssets([asset])}>
+              <Trash2 /> Delete
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -248,8 +251,11 @@ function MediaMenu({ assets }: { assets: Asset[] }) {
         </>
       )}
       <ContextMenuSeparator />
-      <ContextMenuItem variant="destructive" onSelect={() => void archiveAssets(assets)}>
+      <ContextMenuItem onSelect={() => void archiveAssets(assets)}>
         <Archive /> {n > 1 ? `Archive ${n} files` : "Archive"}
+      </ContextMenuItem>
+      <ContextMenuItem variant="destructive" onSelect={() => void deleteAssets(assets)}>
+        <Trash2 /> {n > 1 ? `Delete ${n} files` : "Delete"}
       </ContextMenuItem>
     </ContextMenuContent>
   );
@@ -269,6 +275,7 @@ function addAsGroup(list: Asset[]) {
   toast.success(`Added a group of ${list.length} files`, { duration: 1800 });
 }
 
+/** Hides files from the library but keeps them on disk while services may still use them. */
 async function archiveAssets(list: Asset[]) {
   for (const a of list) {
     await api.assetArchive(a.hash, true);
@@ -283,6 +290,21 @@ async function archiveAssets(list: Asset[]) {
   toast.success(list.length > 1 ? `Archived ${list.length} files` : "Archived — files are kept while services reference them", {
     action: { label: "Undo", onClick: () => void restore() },
   });
+}
+
+/** Deletes the files from the workspace for good (no archive), so the same name can be imported fresh. */
+async function deleteAssets(list: Asset[]) {
+  if (!list.length) return;
+  const what = list.length > 1 ? `${list.length} files` : `“${list[0].name}”`;
+  if (!window.confirm(`Delete ${what}? They are removed from the workspace and can’t be restored. Anything still using them will show missing media.`)) return;
+  try {
+    await api.assetDelete(list.map((a) => a.hash));
+  } catch (e) {
+    toast.error("Couldn’t delete", { description: errorMessage(e) });
+  }
+  // The library re-reads from disk, which also drops each deleted file's poster.
+  await useWorkspace.getState().reloadAssets();
+  toast.success(list.length > 1 ? `Deleted ${list.length} files` : `Deleted ${list[0].name}`, { duration: 1800 });
 }
 
 export function bgFromAsset(asset: Asset): BackgroundRef {
