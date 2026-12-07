@@ -1,7 +1,7 @@
 /* Settings: church profile, displays, presentation behaviour, confidence, Bibles, workspace storage
  * and backups, shortcuts and about (spec "Navigation and first run"). */
 import * as React from "react";
-import { Archive, BookOpen, Building2, Download, FileInput, FolderOpen, Info, Keyboard, Mic, Monitor, Moon, Paintbrush, PanelBottom, Presentation, RotateCcw, ScreenShare, Square, Sun, Trash2, Upload } from "lucide-react";
+import { Archive, BookOpen, Building2, Download, ExternalLink, FileInput, FolderOpen, Info, Keyboard, Mic, Monitor, Moon, Paintbrush, PanelBottom, Presentation, RotateCcw, ScreenShare, Square, Sun, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,7 @@ import { Badge, Field, Kbd, Label, ScrollArea, Slider, Switch } from "@/componen
 import { SimpleSelect } from "@/components/ui/menu";
 import { api, confirmDialog, errorMessage, inTauri, pickFiles, pickSavePath } from "@/lib/api";
 import { formatBytes, cn } from "@/lib/utils";
-import { BUNDLED_KJV_ID, installBundledKjv } from "@/lib/bundledBible";
+import { BUNDLED_BIBLES, installBundledBible } from "@/lib/bundledBible";
 import { FX_OPTIONS } from "@/render/fx";
 import { ltMotionOf } from "@/render/defaults";
 import { LT_SPEEDS, LT_TEXT_EFFECTS } from "@/render/ltMotion";
@@ -566,11 +566,53 @@ function ConfidenceSettings() {
   );
 }
 
+function BundledBibles() {
+  const bibles = useWorkspace((s) => s.bibles);
+  const [busy, setBusy] = React.useState<string | null>(null);
+  const available = BUNDLED_BIBLES.filter((b) => !bibles.some((p) => p.id === b.id));
+  if (!available.length) return null;
+  const install = async (id: string, name: string) => {
+    setBusy(id);
+    const t = toast.loading(`Installing ${name}…`);
+    try {
+      const p = await installBundledBible(id);
+      const ws = useWorkspace.getState();
+      await ws.reloadBibles();
+      const def = ws.settings.defaultTranslation;
+      if (!def || !bibles.some((b) => b.id === def)) await ws.updateSettings({ defaultTranslation: p.id });
+      toast.success(`Installed ${p.name}`, { id: t });
+    } catch (e) {
+      toast.error("Could not install", { id: t, description: errorMessage(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <Card>
+      <div className="mb-2 text-sm font-semibold">Included with Altar Studio</div>
+      <div className="flex flex-col gap-2">
+        {available.map((b) => (
+          <div key={b.id} className="flex items-center gap-3">
+            <BookOpen className="size-4 text-gold" />
+            <div className="min-w-0 flex-1">
+              <span className="font-medium">{b.name}</span> <span className="text-xs text-muted-foreground">· {b.language}</span>
+              {b.note && <span className="ml-2 text-xs text-warning">{b.note}</span>}
+            </div>
+            <Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => void install(b.id, b.name)}>
+              {busy === b.id ? "Installing…" : "Install"}
+            </Button>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 function BibleSettings() {
   const bibles = useWorkspace((s) => s.bibles);
   const def = useWorkspace((s) => s.settings.defaultTranslation);
   const install = async () => {
-    const [path] = await pickFiles({ title: "Install a Bible pack", filters: [{ name: "Altar Bible pack", extensions: ["json"] }] });
+    const [path] = await pickFiles({ title: "Install a Bible", filters: [{ name: "Bible (altar-bible/1 or Bible SuperSearch JSON)", extensions: ["json"] }] });
     if (!path) return;
     const t = toast.loading("Installing Bible pack…");
     try {
@@ -582,30 +624,23 @@ function BibleSettings() {
     }
   };
   return (
-    <Page title="Bibles" description="Install only translations you have permission to use. Packs are stored locally; the app works with any approved altar-bible/1 pack.">
+    <Page title="Bibles" description="Install only translations you have permission to use. Bibles are stored locally; the app reads altar-bible/1 packs and Bible SuperSearch JSON exports.">
       <div className="flex gap-2">
         <Button onClick={() => void install()}>
           <Upload /> Install pack…
         </Button>
-        {!bibles.some((b) => b.id === BUNDLED_KJV_ID) && (
-          <Button
-            variant="secondary"
-            onClick={async () => {
-              const t = toast.loading("Installing the King James Version…");
-              try {
-                const p = await installBundledKjv();
-                await useWorkspace.getState().reloadBibles();
-                if (!def || !bibles.some((b) => b.id === def)) await useWorkspace.getState().updateSettings({ defaultTranslation: p.id });
-                toast.success(`Installed ${p.name}`, { id: t });
-              } catch (e) {
-                toast.error("Could not install", { id: t, description: errorMessage(e) });
-              }
-            }}
-          >
-            <BookOpen /> Install King James Version (complete)
-          </Button>
-        )}
+        <Button
+          variant="ghost"
+          onClick={() =>
+            void import("@tauri-apps/plugin-opener")
+              .then(({ openUrl }) => openUrl("https://altarstudio.org/download#bibles"))
+              .catch((e) => toast.error("Could not open the website", { description: errorMessage(e) }))
+          }
+        >
+          <ExternalLink /> More Bibles on altarstudio.org
+        </Button>
       </div>
+      <BundledBibles />
       {bibles.map((b) => {
         const chapters = b.structure.books.reduce((n, bk) => n + bk.verses.filter((v) => v > 0).length, 0);
         return (
