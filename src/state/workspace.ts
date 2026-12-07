@@ -133,6 +133,7 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
       breaker: (id) => (id && s.breakers[id] ? { title: s.breakers[id].title, data: s.breakers[id].data } : undefined),
       fonts: s.settings.fonts,
       ltMotion: ltMotionOf(s.settings),
+      splitCameraFit: s.settings.splitCameraFit,
     };
     cachedLayout = { version: s.renderVersion, ctx };
     return ctx;

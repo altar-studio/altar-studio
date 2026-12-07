@@ -11,7 +11,7 @@ interface Session {
 
 const sessions = new Map<string, Session>();
 
-function keyFor(feed: FeedData) {
+export function keyFor(feed: FeedData) {
   return `${feed.type}:${feed.deviceId ?? feed.url ?? ""}:${feed.width ?? ""}x${feed.height ?? ""}@${feed.frameRate ?? ""}`;
 }
 
@@ -95,6 +95,11 @@ export function releaseCamera(key: string) {
       }
     }, 4000);
   }
+}
+
+/** Whether a capture session for this key is open (or opening). */
+export function hasCamera(key: string) {
+  return sessions.has(key);
 }
 
 export async function listCameras(): Promise<MediaDeviceInfo[]> {

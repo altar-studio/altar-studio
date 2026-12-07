@@ -670,6 +670,8 @@ export interface RenderSlide {
     pane: ResolvedBackground;
     /** Scripture split: the slide that was live, shown in the camera side instead of a camera. */
     companion?: RenderSlide;
+    /** How a camera or video sits in its side (Settings → Presentation). Unset = fill. */
+    cameraFit?: SplitCameraFit;
   };
   heading?: RenderText;
   text?: RenderText;
@@ -855,6 +857,12 @@ export interface ChurchProfile {
   transitionMs: number;
 }
 
+/** A camera or video in a split view's side:
+ *  fill    fills the side (cropped to fit)
+ *  fit     keeps its whole picture; the slide's own background shows around it
+ *  framed  a framed copy of the whole slide over its own background (the original look) */
+export type SplitCameraFit = "fill" | "fit" | "framed";
+
 export interface AppSettings {
   aspect: "16:9" | "4:3";
   resolution: { w: number; h: number };
@@ -873,6 +881,8 @@ export interface AppSettings {
   scriptureSplitSide?: "left" | "right";
   /** Scripture's share of the screen width in the split, 0.3..0.7. Default 0.5. */
   scriptureSplitRatio?: number;
+  /** How a camera or video sits in its side of a split view. Default fill. */
+  splitCameraFit?: SplitCameraFit;
   /** List the verses beside Main View when a scripture range goes Live (one click sends a verse Live). Default on. */
   scriptureRangeStaging?: boolean;
   /** Default visual transition when Live changes item. */

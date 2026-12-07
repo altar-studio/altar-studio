@@ -539,7 +539,7 @@ function scriptureSplit(t: LiveTarget, live: LiveState | null): LiveTarget {
     warnings: s.warnings.filter((w) => !w.startsWith("Camera feed is not mapped")),
   }));
   if (slides.length !== t.slides.length) return t;
-  return { ...t, slides, sourceRevision: contentHash([t.sourceRevision, companion.id, side, share]) };
+  return { ...t, slides, sourceRevision: contentHash([t.sourceRevision, companion.id, side, share, st.splitCameraFit ?? "fill"]) };
 }
 
 /** Record a Go Live. Going back through history only moves the cursor; anything else becomes

@@ -7,6 +7,7 @@ import { useWorkspace } from "@/state/workspace";
 import { SceneView } from "@/render/SceneView";
 import { canvasFor } from "@/render/layout";
 import { windowSession } from "@/lib/role";
+import { receiveCameraWarmup } from "@/render/cameraWarmup";
 
 const BLACK: Frame = {
   revision: 0,
@@ -63,6 +64,8 @@ export function AudienceApp() {
   React.useEffect(() => {
     void init();
   }, [init]);
+  // Cameras the service uses are kept running, so a switch to one shows a picture at once.
+  React.useEffect(() => receiveCameraWarmup(), []);
   React.useEffect(() => {
     const block = (e: KeyboardEvent) => e.preventDefault();
     const ctx = (e: MouseEvent) => e.preventDefault();

@@ -15,6 +15,10 @@ function emit(event: string, payload: unknown) {
   bc?.postMessage({ event, payload });
 }
 
+export function mockEmit(event: string, payload: unknown) {
+  emit(event, payload);
+}
+
 export async function mockListen<T>(event: string, cb: (p: T) => void) {
   if (!listeners.has(event)) listeners.set(event, new Set());
   const l = cb as Listener;
