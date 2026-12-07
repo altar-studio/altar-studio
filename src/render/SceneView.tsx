@@ -1,22 +1,67 @@
 /* Composited live scene: background (with playback continuity), panes, text, lower thirds,
- * then Black/Logo overrides on top (LTH06 layer rules). When Live changes item, the outgoing
- * scene is kept on top and animated away with the incoming slide's transition effect. */
+ * then Black/Logo overrides on top (LTH06 layer rules).
+ *
+ * Every background in use is a "scene" (its background, foreground media and text) kept in one
+ * keyed list, so a scene's DOM, and the video or camera in it, lives on while it changes role:
+ *
+ *  pending   the next scene, mounted out of sight while its video or camera gets a first picture.
+ *            The switch is held (at most HOLD_MS) until it has one, so Live never shows a black
+ *            background, or a lower third on black, while a camera starts.
+ *  content   the scene on screen.
+ *  insert    a timed transition insert (breaker) over the retained content (BKG05, BRK06).
+ *  leaving   the scene Live moved away from, animated away with the incoming slide's effect. It is
+ *            the same element that was on screen, so its video keeps playing (no poster jump).
+ *
+ * Text within one scene changes by crossfading the old text out over the new. */
 import * as React from "react";
 import type { FxSettings, Frame, RenderSlide } from "@/lib/types";
 import { FX, FX_EASING } from "./fx";
 import { BackgroundLayer, ForegroundVideo, OverlayStack, ScaledCanvas, SlideContent, type RenderMode } from "./SlideRenderer";
 import { SungLineContext, useSungLine } from "./sungLine";
 
-interface Outgoing {
+/** Longest a switch waits for the incoming background's first picture. */
+const HOLD_MS = 1500;
+/** Crossfade of text within a scene when no effect applies. */
+const TEXT_XFADE_MS = 150;
+
+type AnimatedFx = FxSettings & { type: Exclude<FxSettings["type"], "cut"> };
+
+/** The scene leaving the screen. */
+interface Leaving {
   n: number;
+  key: string;
   slide: RenderSlide;
-  fx: FxSettings & { type: Exclude<FxSettings["type"], "cut"> };
-  /** Same background as the incoming scene: only the text needs to change. */
-  sameBg: boolean;
+  textKey: string;
+  fx: AnimatedFx;
+  /** The scene coming in (animated with the effect's `in` keyframes). */
+  toKey: string;
 }
+
+/** Text leaving within a scene that stays. `fx` null = a short crossfade. */
+interface TextOut {
+  n: number;
+  key: string;
+  slide: RenderSlide;
+  textKey: string;
+  fx: AnimatedFx | null;
+}
+
+/** An insert coming in over the content it retains. */
+interface Enter {
+  n: number;
+  key: string;
+  fx: AnimatedFx;
+}
+
+type Role = "pending" | "content" | "insert" | "leaving";
 
 let fxSeq = 0;
 let ltSeq = 0;
+
+/** Scene identity: slides sharing one keep the same background and media playing. */
+const sceneKey = (s: RenderSlide) => `${s.background.key}#${s.media?.key ?? ""}`;
+
+const reversed = (k: Keyframe[]) => [...k].reverse().map((f) => (f.offset == null ? f : { ...f, offset: 1 - (f.offset as number) }));
 
 /** The lower third of the slide on screen: whether it built on, and whether it is off for a loop's pause. */
 interface LtRun {
@@ -44,17 +89,45 @@ export function SceneView({
 }) {
   // The line of a song being sung, colored while Autopilot follows it (an option).
   const sung = useSungLine();
-  // Remember the last committed content slide so a retained background keeps playing behind a
-  // timed transition insert (BKG05, BRK06).
-  const lastContent = React.useRef<RenderSlide | null>(null);
-  if (!frame.transition) lastContent.current = frame.slide;
-  const content = frame.transition ? lastContent.current : frame.slide;
-  const transitionSlide = frame.transition ? frame.slide : null;
   const media = frame.media;
   const playing = media.state === "playing";
   const stopped = media.state === "stopped";
   const audible = mode === "audience" && !media.muted;
   const overridden = frame.mode !== "content";
+
+  /* ---- what Live asks for ---- */
+  // Remember the last committed content slide so a retained background keeps playing behind a
+  // timed transition insert (BKG05, BRK06).
+  const lastContent = React.useRef<RenderSlide | null>(null);
+  if (!frame.transition) lastContent.current = frame.slide;
+  const target = { content: frame.transition ? lastContent.current : frame.slide, insert: frame.transition ? frame.slide : null };
+
+  /* ---- readiness: hold the switch until the incoming backgrounds have a picture ---- */
+  const ready = React.useRef(new Set<string>());
+  const [, bump] = React.useReducer((n: number) => n + 1, 0);
+  const markReady = React.useCallback((flag: string) => {
+    if (ready.current.has(flag)) return;
+    ready.current.add(flag);
+    bump();
+  }, []);
+  const isReady = (s: RenderSlide, asContent: boolean) => {
+    const k = sceneKey(s);
+    return ready.current.has(`${k}:bg`) && (!s.media || (asContent && stopped) || ready.current.has(`${k}:media`));
+  };
+  const sig = [target.content, target.insert].map((s) => (s ? `${s.id}@${sceneKey(s)}` : "-")).join("|");
+  const [forced, setForced] = React.useState<string | null>(null);
+  const targetReady =
+    forced === sig || ((!target.content || isReady(target.content, true)) && (!target.insert || isReady(target.insert, false)));
+  React.useEffect(() => {
+    if (targetReady) return;
+    const t = setTimeout(() => setForced(sig), HOLD_MS);
+    return () => clearTimeout(t);
+  }, [sig, targetReady]);
+  const viewRef = React.useRef<{ content: RenderSlide | null; insert: RenderSlide | null } | null>(null);
+  const view = targetReady || !viewRef.current ? target : viewRef.current;
+  viewRef.current = view;
+  const content = view.content;
+  const insert = view.insert;
 
   /* ---- lower-third slides ---- */
   // A lower third builds on unless the slide before had the same one on screen; one in a loop's
@@ -90,145 +163,274 @@ export function SceneView({
     setLtOut({ n: ++ltSeq, slide: prev.slide });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [content?.id]);
-  const ltOutLayer = ltOut && !overridden && (
-    <div key={`lt-${ltOut.n}`} className="pointer-events-none absolute inset-0">
-      <SlideContent slide={ltOut.slide} mode={mode} lt="only" ltEnter={false} ltLeaving onLtGone={() => setLtOut((o) => (o?.n === ltOut.n ? null : o))} />
-    </div>
-  );
 
-  /* ---- transition effects ---- */
-  const visible = transitionSlide ?? content;
-  const prevVisible = React.useRef<RenderSlide | null>(null);
-  const [out, setOut] = React.useState<Outgoing | null>(null);
-  const contentRef = React.useRef<HTMLDivElement>(null);
-  const textRef = React.useRef<HTMLDivElement>(null);
-  const transRef = React.useRef<HTMLDivElement>(null);
-  const outRef = React.useRef<HTMLDivElement>(null);
-  const outInnerRef = React.useRef<HTMLDivElement>(null);
+  /* ---- scene elements ---- */
+  const wraps = React.useRef(new Map<string, HTMLDivElement>());
+  const inners = React.useRef(new Map<string, HTMLDivElement>());
+  const texts = React.useRef(new Map<string, HTMLDivElement>());
+  const textOutEl = React.useRef<HTMLDivElement | null>(null);
+  const setEl = (map: Map<string, HTMLDivElement>, key: string) => (el: HTMLDivElement | null) => {
+    if (el) map.set(key, el);
+    else if (map.get(key) && !map.get(key)!.isConnected) map.delete(key);
+  };
+  // The key of each scene's on-screen text element, so a scene that leaves keeps the same element.
+  const contentTextKey = content ? `${content.id}:${run.epoch}` : "";
+  const textKeyOf = (s: RenderSlide, role: "content" | "insert") => (role === "content" ? contentTextKey : `ins:${s.id}`);
+
+  /* ---- transitions ---- */
+  const visible = insert ?? content;
+  const prevVisible = React.useRef<{ slide: RenderSlide; textKey: string } | null>(null);
+  const [leaving, setLeaving] = React.useState<Leaving | null>(null);
+  const [textOut, setTextOut] = React.useState<TextOut | null>(null);
+  const [enter, setEnter] = React.useState<Enter | null>(null);
 
   React.useLayoutEffect(() => {
     const prev = prevVisible.current;
     // Black and Logo are hard cuts; returning from them never animates stale content.
-    prevVisible.current = overridden ? null : visible;
-    if (overridden || !prev || !visible || prev.id === visible.id) return;
+    prevVisible.current = overridden || !visible ? null : { slide: visible, textKey: textKeyOf(visible, insert ? "insert" : "content") };
+    if (overridden || !prev || !visible || prev.slide.id === visible.id) return;
     const fx = visible.fx;
-    if (!fx || fx.type === "cut" || fx.durationMs < 50) {
-      setOut(null);
+    const animated = !!fx && fx.type !== "cut" && fx.durationMs >= 50 && !(prev.slide.itemId === visible.itemId && !fx.betweenSlides);
+    const prevKey = sceneKey(prev.slide);
+    const key = sceneKey(visible);
+    const n = ++fxSeq;
+    if (prevKey === key) {
+      // Same background: only the text changes.
+      setLeaving(null);
+      setEnter(null);
+      const lt = !!(prev.slide.ltMotion?.motion.enabled || visible.ltMotion?.motion.enabled);
+      if (animated || !lt) setTextOut({ n, key, slide: prev.slide, textKey: prev.textKey, fx: animated ? (fx as AnimatedFx) : null });
+      else setTextOut(null);
       return;
     }
-    if (prev.itemId === visible.itemId && !fx.betweenSlides) return;
-    const sameBg = prev.background.key === visible.background.key && prev.layout === "full" && visible.layout === "full" && !prev.media && !visible.media;
-    setOut({ n: ++fxSeq, slide: prev, fx: fx as Outgoing["fx"], sameBg });
+    setTextOut(null);
+    if (!animated) {
+      // A cut: the incoming scene is ready, so the old one simply goes. Its text fades in (a lower
+      // third brings its own animation).
+      setLeaving(null);
+      setEnter(null);
+      if (!insert && !visible.ltMotion?.motion.enabled)
+        texts.current.get(key)?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: TEXT_XFADE_MS, easing: "ease-out" });
+      return;
+    }
+    const stays = [content, insert].some((s) => s && sceneKey(s) === prevKey);
+    if (stays) {
+      // An insert coming in over the content it keeps playing.
+      setLeaving(null);
+      setEnter({ n, key, fx: fx as AnimatedFx });
+      return;
+    }
+    setEnter(null);
+    setLeaving({ n, key: prevKey, slide: prev.slide, textKey: prev.textKey, fx: fx as AnimatedFx, toKey: key });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible?.id, overridden]);
 
+  // The leaving scene animates away on top; the incoming one animates in underneath.
   React.useLayoutEffect(() => {
-    if (!out) return;
-    const k = FX[out.fx.type];
-    const opts: KeyframeAnimationOptions = { duration: out.fx.durationMs, easing: FX_EASING, fill: "both" };
+    if (!leaving) return;
+    const k = FX[leaving.fx.type];
+    const opts: KeyframeAnimationOptions = { duration: leaving.fx.durationMs, easing: FX_EASING, fill: "both" };
     const anims: Animation[] = [];
-    if (outRef.current) anims.push(outRef.current.animate(k.out, opts));
-    if (k.outInner && outInnerRef.current) anims.push(outInnerRef.current.animate(k.outInner, opts));
-    const incoming = transitionSlide ? transRef.current : out.sameBg && !k.needsBackground ? textRef.current : contentRef.current;
+    const wrap = wraps.current.get(leaving.key);
+    const inner = inners.current.get(leaving.key);
+    const incoming = wraps.current.get(leaving.toKey);
+    if (wrap) anims.push(wrap.animate(k.out, opts));
+    if (k.outInner && inner) anims.push(inner.animate(k.outInner, opts));
     if (k.in && incoming) anims.push(incoming.animate(k.in, opts));
-    const n = out.n;
-    const done = () => setOut((o) => (o?.n === n ? null : o));
-    const timer = setTimeout(done, out.fx.durationMs + 50);
+    const n = leaving.n;
+    const timer = setTimeout(() => setLeaving((o) => (o?.n === n ? null : o)), leaving.fx.durationMs + 50);
     return () => {
       clearTimeout(timer);
       anims.forEach((a) => a.cancel());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [out?.n]);
+  }, [leaving?.n]);
 
-  const outFx = out ? FX[out.fx.type] : null;
-  const outWithBg = !!out && (!out.sameBg || !!outFx?.needsBackground);
-  // Above the incoming scene: below lower thirds for a normal switch, above a breaker insert.
-  const outLayer = out && !overridden && (
-    <div ref={outRef} key={out.n} className="pointer-events-none absolute inset-0" style={{ background: outFx?.black ? "#000" : undefined }}>
-      <div ref={outInnerRef} className="absolute inset-0">
-        {outWithBg && <OutgoingBackground slide={out.slide} mode={mode} />}
-        <SlideContent slide={out.slide} mode={mode} clearText={frame.clearText} still lt={out.slide.ltMotion?.motion.enabled ? "skip" : undefined} />
+  // An insert comes in on top: its effect played in reverse (a push slides it in).
+  React.useLayoutEffect(() => {
+    if (!enter) return;
+    const k = FX[enter.fx.type];
+    const opts: KeyframeAnimationOptions = { duration: enter.fx.durationMs, easing: FX_EASING, fill: "both" };
+    const anims: Animation[] = [];
+    const wrap = wraps.current.get(enter.key);
+    const inner = inners.current.get(enter.key);
+    if (wrap) anims.push(wrap.animate(k.in && k.needsBackground && !k.black ? k.in : reversed(k.out), opts));
+    if (k.outInner && inner) anims.push(inner.animate(reversed(k.outInner), opts));
+    const n = enter.n;
+    const timer = setTimeout(() => setEnter((o) => (o?.n === n ? null : o)), enter.fx.durationMs + 50);
+    return () => {
+      clearTimeout(timer);
+      anims.forEach((a) => a.cancel());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enter?.n]);
+
+  // Text within a scene: the old text leaves over the new (the background never moves).
+  React.useLayoutEffect(() => {
+    if (!textOut) return;
+    const old = textOutEl.current;
+    const incoming = texts.current.get(textOut.key);
+    const anims: Animation[] = [];
+    let duration = TEXT_XFADE_MS;
+    if (!textOut.fx) {
+      const opts: KeyframeAnimationOptions = { duration, easing: "ease-out", fill: "both" };
+      if (old) anims.push(old.animate([{ opacity: 1 }, { opacity: 0 }], opts));
+      if (incoming) anims.push(incoming.animate([{ opacity: 0 }, { opacity: 1 }], opts));
+    } else {
+      duration = textOut.fx.durationMs;
+      const opts: KeyframeAnimationOptions = { duration, easing: FX_EASING, fill: "both" };
+      const k = FX[textOut.fx.type];
+      if (k.black) {
+        // Dip with a background that stays: the text dips out, then the new text in.
+        if (old) anims.push(old.animate([{ opacity: 1 }, { opacity: 0, offset: 0.5 }, { opacity: 0 }], opts));
+        if (incoming) anims.push(incoming.animate([{ opacity: 0 }, { opacity: 0, offset: 0.5 }, { opacity: 1 }], opts));
+      } else {
+        if (old) anims.push(old.animate(k.out, opts));
+        if (k.in && incoming) anims.push(incoming.animate(k.in, opts));
+      }
+    }
+    const n = textOut.n;
+    const timer = setTimeout(() => setTextOut((o) => (o?.n === n ? null : o)), duration + 50);
+    return () => {
+      clearTimeout(timer);
+      anims.forEach((a) => a.cancel());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [textOut?.n]);
+
+  /* ---- the scenes to mount ---- */
+  const scenes = new Map<string, { slide: RenderSlide; role: Role }>();
+  if (content) scenes.set(sceneKey(content), { slide: content, role: "content" });
+  if (insert && !scenes.has(sceneKey(insert))) scenes.set(sceneKey(insert), { slide: insert, role: "insert" });
+  if (leaving && !scenes.has(leaving.key)) scenes.set(leaving.key, { slide: leaving.slide, role: "leaving" });
+  for (const s of [target.content, target.insert]) if (s && !scenes.has(sceneKey(s))) scenes.set(sceneKey(s), { slide: s, role: "pending" });
+  // A stable order, so React never moves a scene's element (that could interrupt its video).
+  const order = React.useRef<string[]>([]);
+  order.current = [...order.current.filter((k) => scenes.has(k)), ...[...scenes.keys()].filter((k) => !order.current.includes(k))];
+  // Forget readiness of scenes that are gone: one that comes back waits for a picture again.
+  React.useLayoutEffect(() => {
+    for (const flag of [...ready.current]) if (!scenes.has(flag.slice(0, flag.lastIndexOf(":")))) ready.current.delete(flag);
+  });
+
+  const leavingFx = leaving ? FX[leaving.fx.type] : null;
+  const enterFx = enter ? FX[enter.fx.type] : null;
+
+  const renderScene = (key: string, slide: RenderSlide, role: Role) => {
+    const live = role === "content";
+    const z = role === "pending" ? 1 : role === "content" ? 10 : role === "insert" ? 40 : insert ? 45 : 20;
+    const black = (role === "leaving" && leavingFx?.black) || (enter?.key === key && enterFx?.black);
+    const showMedia = slide.media && (!live || !stopped);
+    const ownTextKey = role === "leaving" ? leaving!.textKey : role === "pending" ? "" : textKeyOf(slide, role);
+    const out = textOut && textOut.key === key && textOut.textKey !== ownTextKey ? textOut : null;
+    // Text elements in a stable order: the old one (if leaving) keeps its place, on top of the new.
+    const textEls: React.ReactNode[] = [];
+    if (out)
+      textEls.push(
+        <div key={out.textKey} ref={(el) => void (textOutEl.current = el)} className="pointer-events-none absolute inset-0" style={{ zIndex: 2 }}>
+          <SlideContent slide={out.slide} mode={mode} clearText={frame.clearText} lt={out.slide.ltMotion?.motion.enabled ? "skip" : undefined} />
+        </div>,
+      );
+    if (role === "content")
+      textEls.push(
+        <div
+          key={ownTextKey}
+          ref={setEl(texts.current, key)}
+          className="absolute inset-0"
+          style={{ zIndex: 1 }}
+        >
+          <SlideContent
+            slide={slide}
+            mode={mode}
+            clearText={frame.clearText}
+            ltEnter={run.slideId === slide.id ? run.enter : true}
+            onLtGone={() => markLtGone(slide.id)}
+            onLtBack={() => markLtGone(slide.id, false)}
+          />
+        </div>,
+      );
+    else if (role === "insert")
+      textEls.push(
+        <div key={ownTextKey} ref={setEl(texts.current, key)} className="absolute inset-0" style={{ zIndex: 1 }}>
+          <SlideContent slide={slide} mode={mode} />
+        </div>,
+      );
+    else if (role === "leaving")
+      textEls.push(
+        <div key={ownTextKey} className="pointer-events-none absolute inset-0" style={{ zIndex: 1 }}>
+          {/* The same element as on screen (its lower third builds off on its own, below). */}
+          <SlideContent slide={slide} mode={mode} clearText={frame.clearText} lt={slide.ltMotion?.motion.enabled ? "skip" : undefined} />
+        </div>,
+      );
+    return (
+      <div
+        key={key}
+        ref={setEl(wraps.current, key)}
+        className="absolute inset-0"
+        style={{
+          zIndex: z,
+          // Pending scenes are mounted (so their video decodes) but never seen.
+          opacity: role === "pending" ? 0 : undefined,
+          background: black ? "#000" : undefined,
+          pointerEvents: role === "content" || role === "insert" ? undefined : "none",
+        }}
+      >
+        <div ref={setEl(inners.current, key)} className="absolute inset-0">
+          <BackgroundLayer
+            key={slide.background.key}
+            bg={slide.background}
+            mode={mode}
+            playing={live ? playing && !stopped : true}
+            restartNonce={live || role === "pending" ? media.restartNonce : 0}
+            muted={live ? !audible : true}
+            volume={media.volume}
+            onReady={() => markReady(`${key}:bg`)}
+          />
+          {showMedia && slide.media && (
+            <ForegroundVideo
+              key={slide.media.key}
+              media={slide.media}
+              mode={mode}
+              // A prepared video waits at its first frame until it goes on screen.
+              playing={live ? playing : role === "leaving"}
+              restartNonce={live || role === "pending" ? media.restartNonce : 0}
+              muted={live ? !audible : true}
+              volume={media.volume}
+              onReady={() => markReady(`${key}:media`)}
+            />
+          )}
+          {textEls}
+        </div>
       </div>
+    );
+  };
+
+  const ltOutLayer = ltOut && !overridden && (
+    <div key={`lt-${ltOut.n}`} className="pointer-events-none absolute inset-0" style={{ zIndex: 25 }}>
+      <SlideContent slide={ltOut.slide} mode={mode} lt="only" ltEnter={false} ltLeaving onLtGone={() => setLtOut((o) => (o?.n === ltOut.n ? null : o))} />
     </div>
   );
 
   return (
     <SungLineContext.Provider value={sung}>
       <ScaledCanvas canvas={canvas} className={className}>
-        {content && (
-          <div ref={contentRef} className="absolute inset-0">
-            <BackgroundLayer
-              key={content.background.key}
-              bg={content.background}
-              mode={mode}
-              playing={playing && !stopped}
-              restartNonce={media.restartNonce}
-              muted={!audible}
-              volume={media.volume}
-            />
-            {content.media && !stopped && (
-              <ForegroundVideo
-                key={content.media.key}
-                media={content.media}
-                mode={mode}
-                playing={playing}
-                restartNonce={media.restartNonce}
-                muted={!audible}
-                volume={media.volume}
-              />
-            )}
-            <div
-              ref={textRef}
-              key={`${content.id}:${run.epoch}`}
-              // A lower third brings its own text animation; other slides fade in.
-              className={out || content.ltMotion?.motion.enabled ? "absolute inset-0" : "absolute inset-0 animate-in fade-in-0 duration-150"}
-            >
-              <SlideContent slide={content} mode={mode} clearText={frame.clearText} ltEnter={run.slideId === content.id ? run.enter : true} onLtGone={() => markLtGone(content.id)} onLtBack={() => markLtGone(content.id, false)} />
-            </div>
-          </div>
-        )}
-        {!transitionSlide && outLayer}
+        {order.current.map((k) => {
+          const s = scenes.get(k)!;
+          return renderScene(k, s.slide, s.role);
+        })}
         {ltOutLayer}
-        {!frame.hideOverlays && !stopped && <OverlayStack cues={frame.overlays} mode={mode} canvas={canvas} clearText={frame.clearText} />}
-        {transitionSlide && (
-          <div ref={transRef} className="absolute inset-0">
-            <BackgroundLayer bg={transitionSlide.background} mode={mode} muted />
-            <SlideContent slide={transitionSlide} mode={mode} />
+        {!frame.hideOverlays && !stopped && (
+          <div className="pointer-events-none absolute inset-0" style={{ zIndex: 30 }}>
+            <OverlayStack cues={frame.overlays} mode={mode} canvas={canvas} clearText={frame.clearText} />
           </div>
         )}
-        {transitionSlide && outLayer}
         {overridden && frame.mode === "logo" && frame.logo && (
-          <div className="absolute inset-0">
+          <div className="absolute inset-0" style={{ zIndex: 50 }}>
             <BackgroundLayer bg={frame.logo.background} mode={mode} muted />
             <SlideContent slide={frame.logo} mode={mode} />
           </div>
         )}
-        {overridden && (frame.mode === "black" || !frame.logo) && <div className="absolute inset-0 bg-black" />}
+        {overridden && (frame.mode === "black" || !frame.logo) && <div className="absolute inset-0 bg-black" style={{ zIndex: 51 }} />}
       </ScaledCanvas>
     </SungLineContext.Provider>
   );
-}
-
-/** Background of the scene being transitioned away from. Videos show their poster frame rather
- * than restarting from the beginning for the length of the effect. */
-function OutgoingBackground({ slide, mode }: { slide: RenderSlide; mode: RenderMode }) {
-  const bg = slide.background;
-  const poster = bg.poster;
-  if (slide.media) {
-    return (
-      <div className="absolute inset-0 bg-black">
-        {poster && <img src={poster} className="absolute inset-0 h-full w-full" style={{ objectFit: slide.media.fit === "fit" ? "contain" : "cover" }} />}
-      </div>
-    );
-  }
-  if (bg.type === "video" && poster) {
-    return (
-      <div className="absolute inset-0" style={{ background: bg.color }}>
-        <img src={poster} className="absolute inset-0 h-full w-full" style={{ objectFit: bg.fit === "fit" ? "contain" : "cover" }} />
-        {bg.dim > 0 && <div className="absolute inset-0" style={{ background: `rgba(0,0,0,${bg.dim})` }} />}
-      </div>
-    );
-  }
-  return <BackgroundLayer bg={bg} mode={mode} muted />;
 }

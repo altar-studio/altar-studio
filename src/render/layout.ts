@@ -17,6 +17,7 @@ import type {
   LowerThirdMotion,
   PresentationLayout,
   SlideObject,
+  SplitCameraFit,
   SlideRegion,
   VAlign,
   ItemKind,
@@ -47,6 +48,8 @@ export interface LayoutContext {
   fonts?: { song?: FontChoice; scripture?: FontChoice; presentation?: FontChoice };
   /** Lower-third animation (Settings → Lower thirds), stamped on lower-third slides. */
   ltMotion?: LowerThirdMotion;
+  /** How a camera or video sits in its side of a split view (Settings → Presentation). */
+  splitCameraFit?: SplitCameraFit;
 }
 
 /* ---------------- Text measurement ---------------- */
@@ -227,7 +230,7 @@ function applySplit(slide: RenderSlide, layout: SplitLayout | undefined, paneBg:
   }
   const ratio = Math.min(0.7, Math.max(0.3, layout.ratio || 0.5));
   slide.layout = "split";
-  slide.split = { cameraSide: layout.cameraSide, ratio, camera, pane: paneBg };
+  slide.split = { cameraSide: layout.cameraSide, ratio, camera, pane: paneBg, cameraFit: lc.splitCameraFit ?? "fill" };
   if (!feed) {
     slide.warnings.push("Camera feed is not mapped; its pane will show the fallback");
   }
