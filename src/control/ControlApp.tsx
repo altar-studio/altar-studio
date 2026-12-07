@@ -68,7 +68,9 @@ export function ControlApp() {
       .finally(hideSplash);
     const unKeys = installKeyboard();
     // Cameras the service uses stay running here and in the outputs, so going to one is instant.
-    const unWarm = installCameraWarmup();
+    const unWarm = installCameraWarmup((cb) =>
+      usePresent.subscribe((st, prev) => (st.live?.audience?.session !== prev.live?.audience?.session ? cb() : undefined)),
+    );
     return () => {
       unKeys();
       unWarm();
