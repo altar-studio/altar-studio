@@ -25,6 +25,7 @@
         "shadow": true,
         "focus": true,
         "backgroundColor": "#191A22",
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion,BackgroundVideoPauseOptimization --disable-background-media-suspend --disable-renderer-backgrounding --disable-background-timer-throttling --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required",
         "dragDropEnabled": false
       },
       {
@@ -39,6 +40,7 @@
         "center": true,
         "maximized": true,
         "backgroundColor": "#191A22",
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion,BackgroundVideoPauseOptimization --disable-background-media-suspend --disable-renderer-backgrounding --disable-background-timer-throttling --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required",
         "dragDropEnabled": false
       }
     ],

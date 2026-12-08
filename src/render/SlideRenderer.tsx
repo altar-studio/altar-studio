@@ -252,6 +252,36 @@ function FallbackImage({ hash }: { hash: string }) {
   return src ? <img src={src} className="absolute inset-0 h-full w-full object-cover" /> : null;
 }
 
+/**
+ * Keeps a video playing while it should be. WebView2 (Windows) may pause a muted video, or not start
+ * it, when it decides the output window is in the background; on macOS this never happens. Resumes
+ * on becoming visible, after an unexpected pause, and on a periodic check. A video that ended on
+ * its own (no loop) is left alone.
+ */
+function useKeepPlaying(ref: React.RefObject<HTMLVideoElement | null>, want: boolean, loop: boolean) {
+  React.useEffect(() => {
+    if (!want) return;
+    const resume = () => {
+      const v = ref.current;
+      if (!v || !v.paused || v.seeking || (v.ended && !loop) || !v.src) return;
+      if (v.ended) v.currentTime = 0;
+      v.play().catch(() => {});
+    };
+    const v = ref.current;
+    v?.addEventListener("pause", resume);
+    // A loop that ends instead of wrapping (seen with streamed files) starts again.
+    v?.addEventListener("ended", resume);
+    document.addEventListener("visibilitychange", resume);
+    const iv = setInterval(resume, 1000);
+    return () => {
+      v?.removeEventListener("pause", resume);
+      v?.removeEventListener("ended", resume);
+      document.removeEventListener("visibilitychange", resume);
+      clearInterval(iv);
+    };
+  }, [ref, want, loop]);
+}
+
 export function BackgroundLayer({
   bg,
   mode,
@@ -283,6 +313,7 @@ export function BackgroundLayer({
     if (playing) v.play().catch(() => {});
     else v.pause();
   }, [playing]);
+  useKeepPlaying(vref, playing && mode !== "thumb" && bg.type === "video" && !!bg.src, bg.loop);
   // Restart only when the nonce changes after mount: a scene prepared ahead of a switch must not
   // jump back to its first frame when it goes on screen.
   const mountNonce = React.useRef(restartNonce);
@@ -414,6 +445,7 @@ function ForegroundVideo({
     if (playing) v.play().catch(() => {});
     else v.pause();
   }, [playing]);
+  useKeepPlaying(ref, playing && mode !== "thumb", !!media.loop);
   // As in BackgroundLayer: a video prepared ahead of a switch waits at its first frame.
   const mountNonce = React.useRef(restartNonce);
   React.useEffect(() => {
