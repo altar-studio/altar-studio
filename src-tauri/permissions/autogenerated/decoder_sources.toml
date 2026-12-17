@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-decoder-sources"
+description = "Enables the decoder_sources command without any pre-configured scope."
+commands.allow = ["decoder_sources"]
+
+[[permission]]
+identifier = "deny-decoder-sources"
+description = "Denies the decoder_sources command without any pre-configured scope."
+commands.deny = ["decoder_sources"]

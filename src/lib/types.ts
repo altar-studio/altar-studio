@@ -466,12 +466,15 @@ export interface OverlayCue {
 
 export interface FeedData {
   type: "local" | "ip" | "phone";
+  /** Local camera device ID, or the paired phone's device ID for "phone". */
   deviceId?: string;
   deviceLabel?: string;
   url?: string; // rtsp:// — credentials kept out of exports
   width?: number;
   height?: number;
   frameRate?: number;
+  /** Phone camera to use (Altar Companion). "wide" is the ultra-wide back camera where there is one. */
+  lens?: "back" | "wide" | "front";
   mirror: boolean;
   fit: "fill" | "fit";
   fallback: { type: "black" | "image"; assetHash?: string };

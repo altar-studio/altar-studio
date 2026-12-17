@@ -78,7 +78,14 @@ src-tauri/src/
   backup.rs              VACUUM INTO backups, daily/weekly retention, validated restore
   package.rs             .altar portable service packages (validated ZIP)
   docparse.rs pptx.rs    DOCX extraction, PowerPoint import
+  decoder.rs             supervises the camera decoder service; paired phones (app data, not the workspace)
+decoder/                 altar-decoder: separate process for phone (Altar Companion) and RTSP cameras
+  lan.rs auth.rs         phone pairing and signed publish requests on the local network
+  peer.rs hub.rs         WebRTC peers (str0m) and fan-out; H.264 is relayed, never re-encoded
+  rtsp.rs                RTSP/TCP ingest (retina), pulled only while a window shows the camera
 ```
+
+The camera decoder runs as its own process (bundled as a Tauri sidecar, built by `scripts/build-decoder.mjs`), so a camera fault can't take down Live. Studio starts it when a phone or network camera is first needed, restarts it with back-off, and ends it on exit. Each Studio window plays a source over WebRTC on the same computer and decodes it in hardware. The phone app lives in `../altar-companion`.
 
 The control window sends pinned target snapshots (item, slides, slide index, content revision) with a command ID; Rust validates readiness, serialises the commit, bumps the scene revision and broadcasts a frame. Audience and confidence windows render that frame and acknowledge the revision with their window-session ID. Timed transitions carry unique IDs so a stale timer can never replace a newer scene; Black, Logo and newer live commands cancel them.
 
@@ -113,12 +120,12 @@ Amazing grace! how sweet the sound
 
 ## Status of first-release capabilities
 
-Implemented: libraries and editors for songs/hymns, scripture, prayers, The Word, slides, themes, breakers, lower thirds and feeds; schedule groups with snapshots; Preview/Live with the Enter gesture; external audience and confidence windows; timed logo transitions; image and looping-video backgrounds with playback continuity; local cameras with split camera/scripture layouts; DOCX/TXT/PDF import with review; PowerPoint import (static rendering); preflight; autosave, backups and restore; portable packages.
+Implemented: libraries and editors for songs/hymns, scripture, prayers, The Word, slides, themes, breakers, lower thirds and feeds; schedule groups with snapshots; Preview/Live with the Enter gesture; external audience and confidence windows; timed logo transitions; image and looping-video backgrounds with playback continuity; local cameras, Altar Companion phones and H.264 RTSP cameras with split camera/scripture layouts; DOCX/TXT/PDF import with review; PowerPoint import (static rendering); preflight; autosave, backups and restore; portable packages.
 
 Prototype items that still need native components before release (see the specification's milestone 1):
 
 - **Animated PowerPoint playback** — decks currently render as static slides rebuilt from text, pictures and backgrounds, with a fidelity report. The bundled presentation engine (LibreOffice Impress candidate) is not integrated.
-- **RTSP network cameras and the phone companion** — configuration exists; playback needs the supervised native decoder and the WebRTC companion app.
+- **Camera passwords for RTSP** — network cameras play through the decoder service, but only without a password until keychain storage lands.
 - **Alpha MOV (ProRes 4444)** — depends on webview codec support until a native decode path is added.
 - **OS keychain storage for camera credentials** — passwords are refused rather than stored.
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-companion-tally"
+description = "Enables the companion_tally command without any pre-configured scope."
+commands.allow = ["companion_tally"]
+
+[[permission]]
+identifier = "deny-companion-tally"
+description = "Denies the companion_tally command without any pre-configured scope."
+commands.deny = ["companion_tally"]

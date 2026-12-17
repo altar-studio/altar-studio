@@ -9,6 +9,7 @@ mod backup;
 mod bible;
 mod coordinator;
 mod db;
+mod decoder;
 mod docparse;
 mod error;
 mod library;
@@ -56,6 +57,7 @@ pub fn run() {
         .manage(AppState::default())
         .manage(coordinator::Coordinator::default())
         .manage(speech::SpeechState::default())
+        .manage(decoder::DecoderState::default())
         .setup(move |app| {
             if let Err(e) = workspace::open_initial(app.handle()) {
                 eprintln!("Failed to open workspace: {e}");
@@ -145,6 +147,17 @@ pub fn run() {
             speech::speech_start,
             speech::speech_stop,
             speech::speech_open_privacy,
+            decoder::companion_state,
+            decoder::decoder_sources,
+            decoder::decoder_play,
+            decoder::decoder_close,
+            decoder::companion_pair_start,
+            decoder::companion_pair_cancel,
+            decoder::companion_pair_decide,
+            decoder::companion_rename,
+            decoder::companion_remove,
+            decoder::companion_tally,
+            decoder::companion_configure,
         ])
         .on_window_event(|window, event| {
             // Closing the control window ends the session: close every output window too.

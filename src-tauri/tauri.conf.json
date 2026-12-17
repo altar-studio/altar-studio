@@ -4,9 +4,9 @@
   "version": "0.2.15",
   "identifier": "com.milton-black.altar-studio",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "node scripts/build-decoder.mjs --debug && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "node scripts/build-decoder.mjs && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -68,6 +68,7 @@
     "shortDescription": "Prepare and present church services",
     "longDescription": "Altar Studio is a free and open-source desktop application for preparing and presenting church services.",
     "category": "Productivity",
+    "externalBin": ["binaries/altar-decoder"],
     "macOS": {
       "signingIdentity": "-",
       "entitlements": "Entitlements.plist"
