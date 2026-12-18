@@ -13,6 +13,9 @@
     "allow-live-frame",
     "allow-output-ack",
     "allow-settings-get",
-    "allow-asset-get"
+    "allow-asset-get",
+    "allow-decoder-play",
+    "allow-decoder-close",
+    "allow-decoder-sources"
   ]
 }

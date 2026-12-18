@@ -8,7 +8,7 @@ import { AnimatedText, designMotion, ltSchedule, LtTimelineContext, overlayTexts
 import { DEFAULT_LT_MOTION } from "./defaults";
 import { assetUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { acquireCamera, releaseCamera } from "./camera";
+import { acquireCamera, markTally, releaseCamera } from "./camera";
 import { KeyedVideo } from "./keyer";
 import { SungLineContext, sungTextLine } from "./sungLine";
 
@@ -169,8 +169,17 @@ function CameraView({ feed, fit, mode, className, onReady }: { feed?: FeedData; 
       setStatus("unsupported");
       return;
     }
-    const onStatus = (s: typeof status) => setStatus(s);
+    const onStatus = (s: typeof status) => {
+      setStatus(s);
+      // A phone or network camera that reconnected comes back on a new stream.
+      const v = videoRef.current;
+      if (s === "live" && v && acq.session.live && v.srcObject !== acq.session.live) {
+        v.srcObject = acq.session.live;
+        v.play().catch(() => {});
+      }
+    };
     acq.session.listeners.add(onStatus);
+    const untally = markTally(feed, mode);
     setStatus(acq.session.status);
     let cancelled = false;
     // A camera already running (kept warm, or shown elsewhere) is attached at once, not a tick later.
@@ -206,9 +215,10 @@ function CameraView({ feed, fit, mode, className, onReady }: { feed?: FeedData; 
       cancelled = true;
       clearInterval(iv);
       acq.session.listeners.delete(onStatus);
+      untally();
       releaseCamera(acq.key);
     };
-  }, [active, feed?.deviceId, feed?.type, feed?.url, feed?.width, feed?.height]);
+  }, [active, mode, feed?.deviceId, feed?.type, feed?.url, feed?.width, feed?.height]);
 
   const fallback = feed?.fallback?.type === "image" && feed.fallback.assetHash ? feed.fallback.assetHash : null;
   const showFallback = !active || !feed || status !== "live";
@@ -241,9 +251,15 @@ function CameraView({ feed, fit, mode, className, onReady }: { feed?: FeedData; 
                   : status === "denied"
                     ? "Camera permission denied"
                     : status === "unsupported"
-                      ? "Source needs the network decoder"
+                      ? feed.type === "phone"
+                        ? "Phone not chosen"
+                        : feed.type === "ip"
+                          ? "Network address missing"
+                          : "Camera not available"
                       : status === "offline"
-                        ? "Camera offline"
+                        ? feed.type === "phone"
+                          ? "Phone not connected"
+                          : "Camera offline"
                         : ""}
           </div>
         </div>
@@ -259,6 +275,36 @@ function FallbackImage({ hash }: { hash: string }) {
     import("@/lib/api").then(({ api }) => api.assetGet(hash).then((a) => setSrc(assetUrl(a?.path))));
   }, [hash]);
   return src ? <img src={src} className="absolute inset-0 h-full w-full object-cover" /> : null;
+}
+
+/**
+ * Keeps a video playing while it should be. WebView2 (Windows) may pause a muted video, or not start
+ * it, when it decides the output window is in the background; on macOS this never happens. Resumes
+ * on becoming visible, after an unexpected pause, and on a periodic check. A video that ended on
+ * its own (no loop) is left alone.
+ */
+function useKeepPlaying(ref: React.RefObject<HTMLVideoElement | null>, want: boolean, loop: boolean) {
+  React.useEffect(() => {
+    if (!want) return;
+    const resume = () => {
+      const v = ref.current;
+      if (!v || !v.paused || v.seeking || (v.ended && !loop) || !v.src) return;
+      if (v.ended) v.currentTime = 0;
+      v.play().catch(() => {});
+    };
+    const v = ref.current;
+    v?.addEventListener("pause", resume);
+    // A loop that ends instead of wrapping (seen with streamed files) starts again.
+    v?.addEventListener("ended", resume);
+    document.addEventListener("visibilitychange", resume);
+    const iv = setInterval(resume, 1000);
+    return () => {
+      v?.removeEventListener("pause", resume);
+      v?.removeEventListener("ended", resume);
+      document.removeEventListener("visibilitychange", resume);
+      clearInterval(iv);
+    };
+  }, [ref, want, loop]);
 }
 
 export function BackgroundLayer({
@@ -292,6 +338,7 @@ export function BackgroundLayer({
     if (playing) v.play().catch(() => {});
     else v.pause();
   }, [playing]);
+  useKeepPlaying(vref, playing && mode !== "thumb" && bg.type === "video" && !!bg.src, bg.loop);
   // Restart only when the nonce changes after mount: a scene prepared ahead of a switch must not
   // jump back to its first frame when it goes on screen.
   const mountNonce = React.useRef(restartNonce);
@@ -423,6 +470,7 @@ function ForegroundVideo({
     if (playing) v.play().catch(() => {});
     else v.pause();
   }, [playing]);
+  useKeepPlaying(ref, playing && mode !== "thumb", !!media.loop);
   // As in BackgroundLayer: a video prepared ahead of a switch waits at its first frame.
   const mountNonce = React.useRef(restartNonce);
   React.useEffect(() => {

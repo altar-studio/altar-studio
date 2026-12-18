@@ -29,3 +29,6 @@ dist-ssr
 
 # Build output of the shared crates when built or tested on their own
 crates/*/target/
+# Camera decoder sidecar, built by scripts/build-decoder.mjs
+/src-tauri/binaries/
+/decoder/target/

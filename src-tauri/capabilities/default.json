@@ -86,6 +86,8 @@
     "allow-output-open",
     "allow-output-close",
     "allow-output-identify",
+    "allow-graphics-get",
+    "allow-graphics-set",
     "allow-speech-models",
     "allow-speech-model-download",
     "allow-speech-model-cancel",
@@ -108,6 +110,17 @@
     "allow-autopilot-network",
     "allow-autopilot-pair-start",
     "allow-autopilot-pair-cancel",
-    "allow-autopilot-unpair"
+    "allow-autopilot-unpair",
+    "allow-companion-state",
+    "allow-decoder-sources",
+    "allow-decoder-play",
+    "allow-decoder-close",
+    "allow-companion-pair-start",
+    "allow-companion-pair-cancel",
+    "allow-companion-pair-decide",
+    "allow-companion-rename",
+    "allow-companion-remove",
+    "allow-companion-tally",
+    "allow-companion-configure"
   ]
 }

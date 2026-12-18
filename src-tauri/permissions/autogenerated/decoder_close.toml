@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-decoder-close"
+description = "Enables the decoder_close command without any pre-configured scope."
+commands.allow = ["decoder_close"]
+
+[[permission]]
+identifier = "deny-decoder-close"
+description = "Denies the decoder_close command without any pre-configured scope."
+commands.deny = ["decoder_close"]

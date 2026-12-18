@@ -1,0 +1,97 @@
+﻿Field,Type,English
+ProductName,Text,Altar Studio
+Description,Text,"Altar Studio is a free, open-source app for preparing and presenting church services.
+
+Keep scripture, songs, hymns, prayers, sermon material, media, camera feeds, themes, lower thirds and service breakers together in one schedule. Run the service from one operator screen: the schedule on the left, a slide grid in the middle, and Preview and Live monitors on the right. Nothing reaches the audience until you send it live.
+
+Preparation and local presentation work offline, and no account is needed.
+
+SCRIPTURE
+Type a reference and the verses are ready to stage. The complete King James Version can be installed on first run, and you can search it by keyword. Optional offline listening picks out spoken references and lists them for you to show.
+
+WORSHIP AND SERMON CONTENT
+Build libraries of songs, hymns and prayers, import sermon documents (DOCX, TXT and PDF) with a review step, and bring in PowerPoint decks as static slides.
+
+SCREENS AND CAMERAS
+Send output to a projector or second display, with a separate stage display for your team. Add themes, image and looping-video backgrounds, lower thirds, logo and black screens, and live camera feeds from local or network (RTSP, without password) cameras.
+
+RELIABILITY
+Your work saves automatically with regular backups. Move a service to another computer as a single .altar package."
+WhatsNew,Text,
+ProductFeatures1,Text,"Schedule-based operator workspace with slide grid, Preview and Live monitors"
+ProductFeatures2,Text,Staging and preview never change what the audience sees
+ProductFeatures3,Text,"Quick scripture entry and keyword search, with the complete King James Version"
+ProductFeatures4,Text,Optional offline listening that picks up spoken scripture references
+ProductFeatures5,Text,"Libraries and editors for songs, hymns, prayers, sermons and slides"
+ProductFeatures6,Text,"Import DOCX, TXT and PDF documents, and PowerPoint decks as static slides"
+ProductFeatures7,Text,Audience output and a separate stage display with countdown and messages
+ProductFeatures8,Text,"Themes, image and looping-video backgrounds, lower thirds and breakers"
+ProductFeatures9,Text,Local camera and RTSP network camera feeds
+ProductFeatures10,Text,"Autosave, backups, restore and portable service packages"
+ProductFeatures11,Text,Keyboard shortcuts for live operation
+ProductFeatures12,Text,Works offline with no account
+ProductFeatures13,Text,
+ProductFeatures14,Text,
+ProductFeatures15,Text,
+ProductFeatures16,Text,
+ProductFeatures17,Text,
+ProductFeatures18,Text,
+ProductFeatures19,Text,
+ProductFeatures20,Text,
+ShortDescription,Text,"Prepare and present church services: scripture, songs, prayers, media and cameras in one schedule. Free, works offline, no account needed."
+SearchTerms1,Text,church presentation
+SearchTerms2,Text,worship software
+SearchTerms3,Text,lyrics projection
+SearchTerms4,Text,bible display
+SearchTerms5,Text,church service
+SearchTerms6,Text,hymns
+SearchTerms7,Text,sermon slides
+Applicable license terms,Text,"Altar Studio is provided free of charge under the MIT License.
+
+Copyright (c) 2026 Milton Black
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the ""Software""), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED ""AS IS"", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Content packs, fonts, sample media and branding carry their own permissions."
+Copyright,Text,© 2026 Milton Black
+DevelopedBy,Text,Milton Black
+RequirementsMinimum1,Text,"Windows 10 or later, 64-bit (x64)"
+RequirementsMinimum2,Text,Microsoft Edge WebView2 Runtime
+RequirementsMinimum3,Text,1280 x 720 display or larger
+RequirementsMinimum4,Text,
+RequirementsMinimum5,Text,
+RequirementsMinimum6,Text,
+RequirementsMinimum7,Text,
+RequirementsMinimum8,Text,
+RequirementsMinimum9,Text,
+RequirementsMinimum10,Text,
+RequirementsMinimum11,Text,
+RequirementsRecommended1,Text,Projector or second display for the audience output
+RequirementsRecommended2,Text,
+RequirementsRecommended3,Text,
+RequirementsRecommended4,Text,
+RequirementsRecommended5,Text,
+RequirementsRecommended6,Text,
+RequirementsRecommended7,Text,
+RequirementsRecommended8,Text,
+RequirementsRecommended9,Text,
+RequirementsRecommended10,Text,
+RequirementsRecommended11,Text,
+StoreLogos1,Provide the file name only if it is in the same folder. Provide relative path to image starting with the subfolder name otherwise,logo-box-1080x1080.png
+StoreLogos2,Provide the file name only if it is in the same folder. Provide relative path to image starting with the subfolder name otherwise,logo-poster-720x1080.png
+Screenshots1,Provide the file name only if it is in the same folder. Provide relative path to image starting with the subfolder name otherwise,screenshot-1-live-worship.png
+Screenshots2,Provide the file name only if it is in the same folder. Provide relative path to image starting with the subfolder name otherwise,screenshot-2-scripture.png
+Screenshots3,Provide the file name only if it is in the same folder. Provide relative path to image starting with the subfolder name otherwise,screenshot-3-themes.png
+Screenshots4,Provide the file name only if it is in the same folder. Provide relative path to image starting with the subfolder name otherwise,screenshot-4-lower-thirds.png
+Screenshots5,Provide the file name only if it is in the same folder. Provide relative path to image starting with the subfolder name otherwise,
+Screenshots6,Provide the file name only if it is in the same folder. Provide relative path to image starting with the subfolder name otherwise,
+Screenshots7,Provide the file name only if it is in the same folder. Provide relative path to image starting with the subfolder name otherwise,
+Screenshots8,Provide the file name only if it is in the same folder. Provide relative path to image starting with the subfolder name otherwise,
+Screenshots9,Provide the file name only if it is in the same folder. Provide relative path to image starting with the subfolder name otherwise,
+Screenshots10,Provide the file name only if it is in the same folder. Provide relative path to image starting with the subfolder name otherwise,
+HeroArts,Text,
+Trailers,Text,

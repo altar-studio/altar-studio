@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-decoder-play"
+description = "Enables the decoder_play command without any pre-configured scope."
+commands.allow = ["decoder_play"]
+
+[[permission]]
+identifier = "deny-decoder-play"
+description = "Denies the decoder_play command without any pre-configured scope."
+commands.deny = ["decoder_play"]

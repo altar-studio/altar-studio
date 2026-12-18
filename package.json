@@ -11,6 +11,7 @@
     "icons": "node branding/build-icons.mjs",
     "logo-video": "swift -O branding/logo-animation.swift",
     "test": "vitest run",
+    "decoder": "node scripts/build-decoder.mjs",
     "packs:lower-thirds": "node scripts/build-lower-third-packs.ts",
     "release:upload": "node scripts/release-upload.mjs",
     "release:linux": "bash scripts/linux/release-linux.sh",

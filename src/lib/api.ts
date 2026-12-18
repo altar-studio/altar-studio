@@ -6,6 +6,8 @@ import type {
   Asset,
   BiblePack,
   Frame,
+  GraphicsInfo,
+  GraphicsMode,
   LiveState,
   LiveTarget,
   MonitorInfo,
@@ -181,6 +183,8 @@ export const api = {
   outputOpen: (role: "audience" | "confidence", monitorKey: string) => invoke<void>("output_open", { role, monitorKey }),
   outputClose: (role: "audience" | "confidence") => invoke<void>("output_close", { role }),
   outputIdentify: (seconds?: number) => invoke<void>("output_identify", { seconds }),
+  graphicsGet: () => invoke<GraphicsInfo>("graphics_get"),
+  graphicsSet: (mode: GraphicsMode) => invoke<void>("graphics_set", { mode }),
 
   /* Listening: offline speech-to-text for spoken scripture references */
   speechModels: () => invoke<SpeechModel[]>("speech_models"),
@@ -216,6 +220,18 @@ export const api = {
   autopilotAllow: (kind: AutopilotKind, allowed: boolean) => invoke<AutopilotStatus>("autopilot_allow", { kind, allowed }),
   /** Start a kind's track record again. */
   autopilotTrackReset: (kind: AutopilotKind) => invoke<AutopilotStatus>("autopilot_track_reset", { kind }),
+  /* Camera decoder service and the Altar Companion phone app */
+  companionState: () => invoke<CompanionState>("companion_state"),
+  companionPairStart: () => invoke<CompanionState>("companion_pair_start"),
+  companionPairCancel: () => invoke<void>("companion_pair_cancel"),
+  companionPairDecide: (requestId: string, approve: boolean) => invoke<void>("companion_pair_decide", { requestId, approve }),
+  companionRename: (deviceId: string, name: string) => invoke<void>("companion_rename", { deviceId, name }),
+  companionRemove: (deviceId: string) => invoke<void>("companion_remove", { deviceId }),
+  companionTally: (deviceId: string, tally: "live" | "preview" | "off") => invoke<void>("companion_tally", { deviceId, tally }),
+  companionConfigure: (deviceId: string, settings: CompanionSettings) => invoke<void>("companion_configure", { deviceId, settings }),
+  decoderPlay: (source: DecoderSource, offer: RTCSessionDescriptionInit) => invoke<{ sessionId: string; answer: RTCSessionDescriptionInit }>("decoder_play", { source, offer }),
+  decoderClose: (sessionId: string) => invoke<void>("decoder_close", { sessionId }),
+  decoderSources: () => invoke<DecoderSourceStatus[]>("decoder_sources"),
 };
 
 /** A passage: book (pack id, "JHN"), chapter and inclusive verse ranges. */
@@ -304,6 +320,46 @@ export interface AutopilotNetwork {
   pairing?: { code: string; expiresAt: number } | null;
   paired: { deviceId: string; name: string; pairedAt: number; lastSeen?: number | null; connected: boolean }[];
   message?: string | null;
+}
+
+/* ---------------- Camera decoder and phone companion ---------------- */
+export type DecoderSource = { kind: "phone"; device_id: string } | { kind: "rtsp"; url: string };
+
+export interface DecoderSourceStatus {
+  /** `phone:<device id>` or `rtsp:<url>` */
+  key: string;
+  state: "connecting" | "live" | "offline" | "error";
+  detail?: string;
+}
+
+export interface CompanionDevice {
+  id: string;
+  name: string;
+  platform: string;
+  model: string;
+  pairedAt: number;
+  connected: boolean;
+  /** What the phone last reported: battery, temperature, lens, resolution… */
+  info?: { battery?: number; charging?: boolean; thermal?: string; width?: number; height?: number; fps?: number; lens?: string; [k: string]: unknown } | null;
+}
+
+export interface CompanionState {
+  service: "stopped" | "starting" | "running" | "restarting" | "missing";
+  error?: string | null;
+  lanPort?: number | null;
+  addresses: string[];
+  invite?: { uri: string; qrSvg: string; expiresAtMs: number } | null;
+  requests: { requestId: string; deviceId: string; name: string; platform: string; model: string }[];
+  devices: CompanionDevice[];
+}
+
+/** Settings Studio asks a phone to use; the phone applies what its camera supports. */
+export interface CompanionSettings {
+  height?: number;
+  fps?: number;
+  lens?: "back" | "front" | "wide" | "tele";
+  torch?: boolean;
+  bitrateKbps?: number;
 }
 
 /* ---------------- Listening ---------------- */

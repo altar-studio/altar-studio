@@ -43,6 +43,8 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 # Network mode: announce Altar Studio on the local network (Bonjour / mDNS), list its addresses.
 mdns-sd = "0.22"
 if-addrs = "0.15"
+# Pairing QR codes for the Altar Companion phone app (decoder.rs).
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
 # Display names from NSScreen (the same crates and versions tao already uses).
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -591,6 +591,19 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
       mockAutopilot = { ...mockAutopilot, track: { ...mockAutopilot.track, [a.kind]: { ...mockAutopilot.track[a.kind], earned: false, outcomes: 0, right: 0 } } };
       mockAutoKinds();
       return mockAutopilot;
+    /* ---------------- camera decoder (needs the desktop app) ---------------- */
+    case "companion_state":
+    case "companion_pair_start":
+      return { service: "missing", error: "The camera decoder runs in the desktop app.", addresses: [], requests: [], devices: [] };
+    case "decoder_sources":
+      return [];
+    case "companion_pair_cancel":
+    case "companion_tally":
+    case "companion_configure":
+    case "decoder_close":
+      return null;
+    case "decoder_play":
+      throw "The camera decoder runs in the desktop app";
     case "speech_model_install":
     case "package_export":
     case "package_inspect":

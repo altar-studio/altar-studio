@@ -14,8 +14,10 @@ mod bible;
 mod coordinator;
 mod cutout;
 mod db;
+mod decoder;
 mod docparse;
 mod error;
+mod graphics;
 mod library;
 mod outputs;
 mod permissions;
@@ -48,6 +50,8 @@ impl AppState {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let launched = std::time::Instant::now();
+    let mut context = tauri::generate_context!();
+    let graphics = graphics::configure(&mut context);
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             use tauri::Manager;
@@ -59,9 +63,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
+        .manage(graphics)
         .manage(coordinator::Coordinator::default())
         .manage(speech::SpeechState::default())
         .manage(autopilot::AutopilotState::default())
+        .manage(decoder::DecoderState::default())
         .setup(move |app| {
             if let Err(e) = workspace::open_initial(app.handle()) {
                 eprintln!("Failed to open workspace: {e}");
@@ -145,6 +151,8 @@ pub fn run() {
             outputs::output_open,
             outputs::output_close,
             outputs::output_identify,
+            graphics::graphics_get,
+            graphics::graphics_set,
             speech::speech_models,
             speech::speech_model_download,
             speech::speech_model_cancel,
@@ -168,6 +176,17 @@ pub fn run() {
             autopilot_net::autopilot_pair_start,
             autopilot_net::autopilot_pair_cancel,
             autopilot_net::autopilot_unpair,
+            decoder::companion_state,
+            decoder::decoder_sources,
+            decoder::decoder_play,
+            decoder::decoder_close,
+            decoder::companion_pair_start,
+            decoder::companion_pair_cancel,
+            decoder::companion_pair_decide,
+            decoder::companion_rename,
+            decoder::companion_remove,
+            decoder::companion_tally,
+            decoder::companion_configure,
         ])
         .on_window_event(|window, event| {
             // Closing the control window ends the session: close every output window too.
@@ -183,6 +202,6 @@ pub fn run() {
                 }
             }
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running Altar Studio");
 }

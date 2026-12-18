@@ -12,12 +12,19 @@ import { BackgroundLayer, ScaledCanvas } from "@/render/SlideRenderer";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
 import { isIriun } from "@/render/camera";
+import { startCompanion, useCompanionStore } from "@/state/companion";
 import { addToSchedule, stageLibraryItem } from "./common";
 
 export function FeedsPanel({ active }: { active: boolean }) {
   const feeds = useWorkspace((s) => s.feeds);
   const list = Object.values(feeds).sort((a, b) => a.title.localeCompare(b.title));
   const [selected, setSelected] = React.useState<string | null>(null);
+  // Phones and network cameras need the decoder service; re-render as phones connect.
+  const needsDecoder = list.some((f) => f.data.type !== "local");
+  React.useEffect(() => {
+    if (needsDecoder) startCompanion();
+  }, [needsDecoder]);
+  useCompanionStore((s) => s.state);
 
   return (
     <div className="flex h-full flex-col">
@@ -42,7 +49,7 @@ export function FeedsPanel({ active }: { active: boolean }) {
               <Wifi /> Network (RTSP) camera
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => useUI.getState().openEditor({ kind: "feed", subtype: "phone" })}>
-              <Smartphone /> Phone companion
+              <Smartphone /> Phone via Altar Companion
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -95,7 +102,7 @@ function FeedCard({ feed, active, selected, onSelect }: { feed: Resource<FeedDat
         <div className="flex min-w-0 flex-1 flex-col leading-tight">
           <span className="truncate text-[12px] font-medium">{feed.title}</span>
           <span className="truncate text-[10.5px] text-muted-foreground">
-            {d.type === "local" ? (isIriun(d.deviceLabel) ? "Phone via Iriun Webcam" : d.deviceLabel || "Camera") : d.type === "ip" ? "Needs native RTSP decoder" : "Pair from the phone app"}
+            {d.type === "local" ? (isIriun(d.deviceLabel) ? "Phone via Iriun Webcam" : d.deviceLabel || "Camera") : d.type === "ip" ? rtspHost(d.url) : phoneLabel(d.deviceId, d.deviceLabel)}
             {d.mirror ? " · mirrored" : ""}
           </span>
         </div>
@@ -136,4 +143,20 @@ function FeedCard({ feed, active, selected, onSelect }: { feed: Resource<FeedDat
       </div>
     </div>
   );
+}
+
+function rtspHost(url?: string) {
+  if (!url) return "Network camera — no address";
+  try {
+    return `Network camera · ${new URL(url).host}`;
+  } catch {
+    return "Network camera";
+  }
+}
+
+function phoneLabel(deviceId?: string, label?: string) {
+  if (!deviceId) return "Altar Companion — no phone chosen";
+  const p = useCompanionStore.getState().state?.devices.find((x) => x.id === deviceId);
+  if (!p) return `${label || "Phone"} · Altar Companion`;
+  return `${p.name} · ${p.connected ? "connected" : "not connected"}`;
 }

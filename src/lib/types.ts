@@ -464,16 +464,32 @@ export interface OverlayCue {
   motion?: LowerThirdMotion;
 }
 
+/* ---------------- Graphics card (Windows) ---------------- */
+
+/** "auto" is the dedicated card while plugged in; "system" leaves the choice to Windows. */
+export type GraphicsMode = "auto" | "dedicated" | "system";
+
+export interface GraphicsInfo {
+  mode: GraphicsMode;
+  /** The dedicated card was asked for at this launch. */
+  dedicated: boolean;
+  /** The next launch would choose differently from this one. */
+  restartNeeded: boolean;
+}
+
 /* ---------------- Feeds ---------------- */
 
 export interface FeedData {
   type: "local" | "ip" | "phone";
+  /** Local camera device ID, or the paired phone's device ID for "phone". */
   deviceId?: string;
   deviceLabel?: string;
   url?: string; // rtsp:// — credentials kept out of exports
   width?: number;
   height?: number;
   frameRate?: number;
+  /** Phone camera to use (Altar Companion). "wide" is the ultra-wide back camera where there is one. */
+  lens?: "back" | "wide" | "front";
   mirror: boolean;
   fit: "fill" | "fit";
   fallback: { type: "black" | "image"; assetHash?: string };
