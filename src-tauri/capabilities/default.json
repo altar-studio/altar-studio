@@ -85,6 +85,8 @@
     "allow-output-open",
     "allow-output-close",
     "allow-output-identify",
+    "allow-graphics-get",
+    "allow-graphics-set",
     "allow-speech-models",
     "allow-speech-model-download",
     "allow-speech-model-cancel",
@@ -94,6 +96,17 @@
     "allow-speech-status",
     "allow-speech-start",
     "allow-speech-stop",
-    "allow-speech-open-privacy"
+    "allow-speech-open-privacy",
+    "allow-companion-state",
+    "allow-decoder-sources",
+    "allow-decoder-play",
+    "allow-decoder-close",
+    "allow-companion-pair-start",
+    "allow-companion-pair-cancel",
+    "allow-companion-pair-decide",
+    "allow-companion-rename",
+    "allow-companion-remove",
+    "allow-companion-tally",
+    "allow-companion-configure"
   ]
 }

@@ -8,7 +8,7 @@ import { AnimatedText, designMotion, ltSchedule, LtTimelineContext, overlayTexts
 import { DEFAULT_LT_MOTION } from "./defaults";
 import { assetUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { acquireCamera, releaseCamera } from "./camera";
+import { acquireCamera, markTally, releaseCamera } from "./camera";
 import { KeyedVideo } from "./keyer";
 
 export type RenderMode = "thumb" | "preview" | "live" | "audience";
@@ -160,8 +160,17 @@ function CameraView({ feed, fit, mode, className, onReady }: { feed?: FeedData; 
       setStatus("unsupported");
       return;
     }
-    const onStatus = (s: typeof status) => setStatus(s);
+    const onStatus = (s: typeof status) => {
+      setStatus(s);
+      // A phone or network camera that reconnected comes back on a new stream.
+      const v = videoRef.current;
+      if (s === "live" && v && acq.session.live && v.srcObject !== acq.session.live) {
+        v.srcObject = acq.session.live;
+        v.play().catch(() => {});
+      }
+    };
     acq.session.listeners.add(onStatus);
+    const untally = markTally(feed, mode);
     setStatus(acq.session.status);
     let cancelled = false;
     // A camera already running (kept warm, or shown elsewhere) is attached at once, not a tick later.
@@ -197,9 +206,10 @@ function CameraView({ feed, fit, mode, className, onReady }: { feed?: FeedData; 
       cancelled = true;
       clearInterval(iv);
       acq.session.listeners.delete(onStatus);
+      untally();
       releaseCamera(acq.key);
     };
-  }, [active, feed?.deviceId, feed?.type, feed?.url, feed?.width, feed?.height]);
+  }, [active, mode, feed?.deviceId, feed?.type, feed?.url, feed?.width, feed?.height]);
 
   const fallback = feed?.fallback?.type === "image" && feed.fallback.assetHash ? feed.fallback.assetHash : null;
   const showFallback = !active || !feed || status !== "live";
@@ -232,9 +242,15 @@ function CameraView({ feed, fit, mode, className, onReady }: { feed?: FeedData; 
                   : status === "denied"
                     ? "Camera permission denied"
                     : status === "unsupported"
-                      ? "Source needs the network decoder"
+                      ? feed.type === "phone"
+                        ? "Phone not chosen"
+                        : feed.type === "ip"
+                          ? "Network address missing"
+                          : "Camera not available"
                       : status === "offline"
-                        ? "Camera offline"
+                        ? feed.type === "phone"
+                          ? "Phone not connected"
+                          : "Camera offline"
                         : ""}
           </div>
         </div>

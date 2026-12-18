@@ -68,6 +68,8 @@ const COMMANDS: &[&str] = &[
     "output_open",
     "output_close",
     "output_identify",
+    "graphics_get",
+    "graphics_set",
     "speech_models",
     "speech_model_download",
     "speech_model_cancel",
@@ -78,6 +80,17 @@ const COMMANDS: &[&str] = &[
     "speech_start",
     "speech_stop",
     "speech_open_privacy",
+    "companion_state",
+    "decoder_sources",
+    "decoder_play",
+    "decoder_close",
+    "companion_pair_start",
+    "companion_pair_cancel",
+    "companion_pair_decide",
+    "companion_rename",
+    "companion_remove",
+    "companion_tally",
+    "companion_configure",
 ];
 
 fn main() {

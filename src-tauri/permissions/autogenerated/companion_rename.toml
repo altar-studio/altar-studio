@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-companion-rename"
+description = "Enables the companion_rename command without any pre-configured scope."
+commands.allow = ["companion_rename"]
+
+[[permission]]
+identifier = "deny-companion-rename"
+description = "Denies the companion_rename command without any pre-configured scope."
+commands.deny = ["companion_rename"]

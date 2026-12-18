@@ -206,7 +206,7 @@ export function SimpleSelect<T extends string>({
   disabled?: boolean;
 }) {
   return (
-    <Select value={value} onValueChange={(v) => onChange(v as T)} disabled={disabled}>
+    <Select value={value ?? ""} onValueChange={(v) => onChange(v as T)} disabled={disabled}>
       <SelectTrigger size={size} className={className}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>

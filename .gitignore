@@ -26,3 +26,7 @@ dist-ssr
 
 # Release builds and txt files written by scripts/release-upload.mjs
 /releases/
+
+# Camera decoder sidecar, built by scripts/build-decoder.mjs
+/src-tauri/binaries/
+/decoder/target/

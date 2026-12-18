@@ -4,7 +4,7 @@
  * output windows. Output windows may only listen (capabilities/output.json), so the control window
  * sends the list again when an output window opens, and every few seconds in case one missed it.
  * Sessions are shared with CameraView through camera.ts, so a warm camera is never opened twice in
- * one window. */
+ * one window. Phones and network cameras stay warm the same way, through the decoder service. */
 import { emitEvent, listen } from "@/lib/api";
 import type { FeedData } from "@/lib/types";
 import { useService } from "@/state/service";
@@ -22,7 +22,7 @@ const held = new Set<string>();
 /** Keep exactly these cameras open in this window. */
 export function holdCameras(feeds: FeedData[]) {
   const want = new Map<string, FeedData>();
-  for (const f of feeds) if (f.type === "local") want.set(keyFor(f), f);
+  for (const f of feeds) want.set(keyFor(f), f);
   for (const key of [...held]) {
     if (want.has(key) && hasCamera(key)) continue;
     held.delete(key);
@@ -68,7 +68,7 @@ export function serviceFeeds(): FeedData[] {
   for (const id of breakers) sources.push(ws.breakers[id]?.data);
   const ids = new Set<string>();
   for (const s of sources) collect(s, "feedId", ids);
-  return [...ids].map((id) => ws.feeds[id]?.data).filter((f): f is FeedData => !!f && f.type === "local");
+  return [...ids].map((id) => ws.feeds[id]?.data).filter((f): f is FeedData => !!f);
 }
 
 /** Control window: keep the service's cameras warm here and in every output window.
