@@ -157,7 +157,10 @@ export function resolveBackground(bg: BackgroundRef | undefined, lc: LayoutConte
 function backgroundReady(bg: ResolvedBackground): string | null {
   if ((bg.type === "image" || bg.type === "video") && !bg.src) return "Background media file is missing";
   if (bg.type === "camera" && !bg.feed) return "Camera feed is not mapped on this computer";
-  if (bg.type === "camera" && bg.feed && bg.feed.type !== "local") return "This network/phone camera needs the native decoder, which is not installed";
+  // Phone and RTSP feeds play through the decoder service, which reconnects on its own; while it has
+  // no frames the feed's lost-camera fallback shows. Only a feed with no source can't be shown.
+  if (bg.type === "camera" && bg.feed?.type === "phone" && !bg.feed.deviceId) return "Choose a phone for this camera feed";
+  if (bg.type === "camera" && bg.feed?.type === "ip" && !/^rtsp:\/\//i.test(bg.feed.url ?? "")) return "Network camera needs an rtsp:// address";
   return null;
 }
 

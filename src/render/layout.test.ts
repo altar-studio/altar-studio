@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Asset, BreakerData } from "@/lib/types";
+import type { Asset, BreakerData, FeedData } from "@/lib/types";
 import { lowerThirdPackDesigns } from "@/lowerthirds/packs";
 import { breakerSlide, designTextSlots, growDesign, growRoom, ltBodySizeCap, type LayoutContext } from "./layout";
 
@@ -55,6 +55,24 @@ describe("breakerSlide logo", () => {
     const s = breakerSlide("b", "Logo", data("gone"), lc);
     expect(s.ready).toBe(false);
     expect(s.notReadyReason).toBe("Logo file is missing");
+  });
+});
+
+describe("camera background readiness", () => {
+  const feed = (f: Partial<FeedData>): FeedData => ({ type: "local", mirror: false, fit: "fill", fallback: { type: "black" }, ...f });
+  const camera = (f: FeedData | undefined) =>
+    breakerSlide("b", "Camera", { ...data(), background: { type: "camera", feedId: "f", fit: "fill", dim: 0, loop: false, muted: true } }, { ...lc, feed: () => f });
+
+  it("is ready for a paired phone and an RTSP camera", () => {
+    expect(camera(feed({ type: "phone", deviceId: "952de7ba" })).ready).toBe(true);
+    expect(camera(feed({ type: "ip", url: "rtsp://192.168.1.20:554/stream1" })).ready).toBe(true);
+    expect(camera(feed({ type: "local", deviceId: "cam" })).ready).toBe(true);
+  });
+
+  it("is not ready when the feed has no source", () => {
+    expect(camera(feed({ type: "phone" })).notReadyReason).toBe("Choose a phone for this camera feed");
+    expect(camera(feed({ type: "ip", url: "http://x" })).notReadyReason).toBe("Network camera needs an rtsp:// address");
+    expect(camera(undefined).notReadyReason).toBe("Camera feed is not mapped on this computer");
   });
 });
 
