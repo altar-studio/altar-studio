@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field, ScrollArea, Slider } from "@/components/ui/misc";
+import { fail, warnEmpty } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api";
 import type { BreakerData, Resource } from "@/lib/types";
 import { uid } from "@/lib/utils";
@@ -11,7 +12,7 @@ import { defaultBreaker } from "@/render/defaults";
 import { breakerSlide } from "@/render/layout";
 import { SlideView } from "@/render/SlideRenderer";
 import { useWorkspace } from "@/state/workspace";
-import { AssetPicker, AssetThumb, BackgroundPicker, ColorInput, EditorShell, Section, Segmented, useDraft } from "./shared";
+import { AssetPicker, AssetThumb, BackgroundPicker, ColorInput, EditorShell, Section, Segmented, TITLE_FIELD_ID, useDraft } from "./shared";
 
 export function BreakerEditor({ id, onClose }: { id?: string; onClose: () => void }) {
   const [loaded, setLoaded] = React.useState<Resource<BreakerData> | null>(null);
@@ -32,14 +33,14 @@ export function BreakerEditor({ id, onClose }: { id?: string; onClose: () => voi
   const slide = breakerSlide("editor", draft.title, d, lc);
 
   const save = async () => {
-    if (!draft.title.trim()) return toast.error("Name the breaker");
+    if (!draft.title.trim()) return warnEmpty("Name", { description: "Name the breaker, then save again.", focus: TITLE_FIELD_ID });
     try {
       await api.librarySave<BreakerData>({ id: loaded?.id ?? uid(), kind: "breaker", title: draft.title.trim(), subtitle: d.mode === "timed" ? "Timed" : "Held", searchText: `${draft.title} ${d.title ?? ""}`, data: d }, loaded?.revision);
       await useWorkspace.getState().reloadKind("breaker");
       toast.success("Breaker saved");
       onClose();
     } catch (e) {
-      toast.error("Could not save", { description: errorMessage(e) });
+      fail("Could not save", { description: errorMessage(e) });
     }
   };
 
@@ -69,7 +70,7 @@ export function BreakerEditor({ id, onClose }: { id?: string; onClose: () => voi
         <ScrollArea className="border-l border-hairline">
           <Section title="Breaker">
             <Field label="Name">
-              <Input value={draft.title} onChange={(e) => set((x) => ({ ...x, title: e.target.value }), { merge: true })} autoFocus={!id} placeholder="e.g. Winners Chapel logo" />
+              <Input id={TITLE_FIELD_ID} value={draft.title} onChange={(e) => set((x) => ({ ...x, title: e.target.value }), { merge: true })} autoFocus={!id} placeholder="e.g. Winners Chapel logo" />
             </Field>
             <Field label="Behaviour">
               <Segmented value={d.mode} onChange={(v) => setData({ mode: v })} options={[{ value: "held", label: "Held until continue" }, { value: "timed", label: "Timed transition" }]} />

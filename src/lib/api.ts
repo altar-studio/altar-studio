@@ -109,6 +109,14 @@ export const api = {
     if (safe !== name) await tauriInvoke("asset_update", { hash: asset.hash, name });
     return { ...asset, name };
   },
+  /** A photo's subject as a mask (0..255 per pixel at the image's size): Apple Vision, macOS 14+.
+   *  `bytes` is the encoded image (PNG/JPEG), already upright. */
+  subjectMask: async (bytes: Uint8Array): Promise<{ width: number; height: number; mask: Uint8Array }> => {
+    if (!inTauri) throw new Error("Cutting a subject out of a photo needs the desktop app on a Mac");
+    const buf = await tauriInvoke<ArrayBuffer>("image_subject_mask", bytes);
+    const v = new DataView(buf);
+    return { width: v.getUint32(0, true), height: v.getUint32(4, true), mask: new Uint8Array(buf, 8) };
+  },
   /** Save an exported lower-third pack (.altarlt) to a path from the save dialog (desktop only). */
   writePackFile: (path: string, bytes: Uint8Array) => tauriInvoke<void>("write_pack_file", bytes, { headers: { "x-path": encodeURIComponent(path) } }),
   assetList: (kind?: string, includeArchived = false) => invoke<Asset[]>("asset_list", { kind, includeArchived }),
@@ -150,8 +158,9 @@ export const api = {
   liveState: () => invoke<LiveState>("live_state"),
   liveFrame: () => invoke<Frame>("live_frame"),
   livePreview: (target: LiveTarget | null) => invoke<number>("live_preview", { target }),
-  liveGo: (commandId: string, target: LiveTarget, transition?: { slide: RenderSlide; durationMs: number } | null) =>
-    invoke<number>("live_go", { commandId, target, transition: transition ?? null }),
+  /** `autopilot`: the id of the Autopilot request this carries out (its own rules apply then). */
+  liveGo: (commandId: string, target: LiveTarget, transition?: { slide: RenderSlide; durationMs: number } | null, autopilot?: string) =>
+    invoke<number>("live_go", { commandId, target, transition: transition ?? null, autopilot: autopilot ?? null }),
   liveStep: (commandId: string, delta: number) =>
     invoke<{ moved: boolean; revision: number; boundary?: "start" | "end"; reason?: string }>("live_step", { commandId, delta }),
   liveGoto: (commandId: string, itemId: string, index: number) => invoke<number>("live_goto", { commandId, itemId, index }),
@@ -191,6 +200,30 @@ export const api = {
   /** The system's microphone privacy settings (macOS, Windows). */
   speechOpenPrivacy: () => invoke<void>("speech_open_privacy"),
 
+  /* Autopilot: the separate app that follows the service (state/autopilot.ts) */
+  autopilotStatus: () => invoke<AutopilotStatus>("autopilot_status"),
+  /** `model` and `device` are Listen's choices, offered to Autopilot when it starts. */
+  autopilotSet: (types: AutopilotTypes, model: string | null, device: string | null) => invoke<AutopilotStatus>("autopilot_set", { types, model, device }),
+  autopilotPause: (paused: boolean) => invoke<AutopilotStatus>("autopilot_pause", { paused }),
+  autopilotShow: () => invoke<void>("autopilot_show"),
+  autopilotRestart: () => invoke<AutopilotStatus>("autopilot_restart"),
+  /** Where Autopilot runs: on another computer on the network (true) or on this one. */
+  autopilotNetwork: (enabled: boolean) => invoke<AutopilotStatus>("autopilot_network", { enabled }),
+  autopilotPairStart: () => invoke<AutopilotStatus>("autopilot_pair_start"),
+  autopilotPairCancel: () => invoke<AutopilotStatus>("autopilot_pair_cancel"),
+  autopilotUnpair: (deviceId: string) => invoke<AutopilotStatus>("autopilot_unpair", { deviceId }),
+  /* MCP server: lets an AI assistant prepare material (never Live) */
+  mcpStatus: () => invoke<McpStatus>("mcp_status"),
+  mcpSet: (enabled: boolean) => invoke<McpStatus>("mcp_set", { enabled }),
+  mcpNewToken: () => invoke<McpStatus>("mcp_new_token"),
+  /** An Autopilot request finished without going Live: in Preview, or not done (`refusal`). */
+  autopilotRequestDone: (requestId: string, previewed: boolean, refusal?: string) =>
+    invoke<void>("autopilot_request_done", { requestId, previewed, refusal: refusal ?? null }),
+  autopilotPlanned: (itemId: string, scriptures: PlannedScripture[]) => invoke<void>("autopilot_planned", { itemId, scriptures }),
+  /** Let a kind move Live in Auto without a track record (or take that back). */
+  autopilotAllow: (kind: AutopilotKind, allowed: boolean) => invoke<AutopilotStatus>("autopilot_allow", { kind, allowed }),
+  /** Start a kind's track record again. */
+  autopilotTrackReset: (kind: AutopilotKind) => invoke<AutopilotStatus>("autopilot_track_reset", { kind }),
   /* Camera decoder service and the Altar Companion phone app */
   companionState: () => invoke<CompanionState>("companion_state"),
   companionPairStart: () => invoke<CompanionState>("companion_pair_start"),
@@ -204,6 +237,105 @@ export const api = {
   decoderClose: (sessionId: string) => invoke<void>("decoder_close", { sessionId }),
   decoderSources: () => invoke<DecoderSourceStatus[]>("decoder_sources"),
 };
+
+/** A passage: book (pack id, "JHN"), chapter and inclusive verse ranges. */
+export interface AutopilotPassage {
+  book: string;
+  chapter: number;
+  verses: [number, number][];
+}
+
+export interface PlannedScripture {
+  passage: AutopilotPassage;
+  text: string;
+}
+
+/** `autopilot:request`: what Autopilot asks the control window to lay out and send Live (or to Preview). */
+export type AutopilotRequest =
+  | { kind: "open"; requestId: string; passage: AutopilotPassage; fromVerse: number | null; live: boolean }
+  | { kind: "slide"; requestId: string; itemId: string; index: number; live: boolean };
+
+/** `autopilot:following`: the slide and line Autopilot hears in the live item (null: not following). */
+export interface AutopilotFollowing {
+  itemId: string;
+  slide: number;
+  line: number | null;
+}
+
+/* ---------------- Autopilot ---------------- */
+export type AutopilotMode = "off" | "suggest" | "auto";
+/** The mode per resource type Autopilot can follow. */
+export interface AutopilotTypes {
+  word: AutopilotMode;
+  songs: AutopilotMode;
+}
+
+export interface AutopilotStatus {
+  phase: "off" | "starting" | "waiting" | "connected" | "disconnected" | "stopped" | "notInstalled" | "error";
+  types: AutopilotTypes;
+  paused: boolean;
+  message?: string | null;
+  /** The computer Autopilot runs on, while connected. */
+  peer?: { host: string; version: string; local: boolean; deviceId?: string | null } | null;
+  /** How Autopilot's suggestions went in this service. */
+  stats?: { suggestions: number; taken: number; other: number; expired: number; missed: number; moves: number; refused: number; takeMs: number } | null;
+  listening?: {
+    state: "off" | "loading" | "listening" | "error";
+    model?: string | null;
+    input?: string | null;
+    message?: string | null;
+    silent: boolean;
+    /** Autopilot is recording the service (with the church's permission). */
+    recording?: boolean;
+    /** The computer is too slow for the Accurate speech model, so a smaller one is used (or it may lag). */
+    warning?: string | null;
+  } | null;
+  downloadUrl: string;
+  /** Autopilot runs on another computer on the network. */
+  remote: boolean;
+  network?: AutopilotNetwork | null;
+  /** Each kind's track record: whether it has earned moving Live in Auto (Phase 4). */
+  track?: Record<AutopilotKind, AutopilotKindTrack> | null;
+  /** The kinds Autopilot may move Live itself now (Auto mode and earned). */
+  auto?: Record<AutopilotKind, boolean> | null;
+}
+
+export type AutopilotKind = "hymns" | "songs" | "word";
+
+export interface AutopilotKindTrack {
+  earned: boolean;
+  /** The operator lets it move Live without a record. */
+  allowed: boolean;
+  /** Recent outcomes, how many were right, and how many are needed to earn Auto. */
+  outcomes: number;
+  right: number;
+  need: number;
+}
+
+export interface McpStatus {
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  url: string;
+  token: string;
+  error?: string | null;
+  /** This program, for assistants that start a program (Claude Desktop). */
+  exe: string;
+}
+
+/** Network mode: how Autopilot on another computer finds and trusts this one. */
+export interface AutopilotNetwork {
+  listening: boolean;
+  port?: number | null;
+  /** This computer's name, as Autopilot lists it. */
+  name: string;
+  addresses: string[];
+  /** Announced on the network, so Autopilot finds it without an address. */
+  discoverable: boolean;
+  pairing?: { code: string; expiresAt: number } | null;
+  paired: { deviceId: string; name: string; pairedAt: number; lastSeen?: number | null; connected: boolean }[];
+  message?: string | null;
+}
 
 /* ---------------- Camera decoder and phone companion ---------------- */
 export type DecoderSource = { kind: "phone"; device_id: string } | { kind: "rtsp"; url: string };

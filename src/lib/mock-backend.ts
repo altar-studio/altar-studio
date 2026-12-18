@@ -187,7 +187,7 @@ export async function mockInvoke<T>(cmd: string, a: Record<string, any>): Promis
 async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
   switch (cmd) {
     case "workspace_info":
-      return { path: "Browser preview (in-memory)", defaultPath: "", firstRun: db.settings.firstRunComplete !== true, version: "0.2.16" };
+      return { path: "Browser preview (in-memory)", defaultPath: "", firstRun: db.settings.firstRunComplete !== true, version: "0.3.0-beta.6" };
     case "workspace_open":
     case "workspace_reveal":
       return null;
@@ -391,9 +391,6 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "live_go": {
       if (live.recent.includes(a.commandId)) return live.revision;
       live.recent.push(a.commandId);
-      // Preview follows what goes Live (as the Rust coordinator does).
-      live.preview = a.target;
-      live.previewRevision++;
       live.take = (live.take ?? 0) + 1;
       live.transition = null;
       live.mode = "content";
@@ -552,6 +549,52 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "speech_stop":
       mockSpeechStop();
       return null;
+    case "mcp_status":
+    case "mcp_set":
+    case "mcp_new_token":
+      return { enabled: false, running: false, port: 47821, url: "http://127.0.0.1:47821/mcp", token: "browser-preview", error: null, exe: "/Applications/Altar Studio.app/Contents/MacOS/altar-studio" };
+    /* ---------------- Autopilot (needs the desktop app) ---------------- */
+    case "autopilot_status":
+    case "autopilot_pause":
+    case "autopilot_restart":
+      return mockAutopilot;
+    case "autopilot_network":
+      mockAutopilot = {
+        ...mockAutopilot,
+        remote: !!a.enabled,
+        phase: a.enabled && (mockAutopilot.types.word !== "off" || mockAutopilot.types.songs !== "off") ? "waiting" : mockAutopilot.phase,
+        network: a.enabled ? { listening: true, port: 47820, name: "Projection Mac", addresses: ["192.168.1.20"], discoverable: true, pairing: null, paired: [], message: null } : null,
+      };
+      return mockAutopilot;
+    case "autopilot_pair_start":
+      if (mockAutopilot.network) mockAutopilot = { ...mockAutopilot, network: { ...mockAutopilot.network, pairing: { code: "482913", expiresAt: Date.now() + 180_000 } } };
+      return mockAutopilot;
+    case "autopilot_pair_cancel":
+      if (mockAutopilot.network) mockAutopilot = { ...mockAutopilot, network: { ...mockAutopilot.network, pairing: null } };
+      return mockAutopilot;
+    case "autopilot_unpair":
+      return mockAutopilot;
+    case "autopilot_set": {
+      const on = a.types.word !== "off" || a.types.songs !== "off";
+      mockAutopilot = {
+        ...mockAutopilot,
+        types: a.types,
+        phase: !on ? "off" : mockAutopilot.remote ? "waiting" : "notInstalled",
+        message: on && !mockAutopilot.remote ? "Autopilot needs the desktop app" : null,
+      };
+      mockAutoKinds();
+      return mockAutopilot;
+    }
+    case "autopilot_show":
+      return null;
+    case "autopilot_allow":
+      mockAutopilot = { ...mockAutopilot, track: { ...mockAutopilot.track, [a.kind]: { ...mockAutopilot.track[a.kind], allowed: !!a.allowed } } };
+      mockAutoKinds();
+      return mockAutopilot;
+    case "autopilot_track_reset":
+      mockAutopilot = { ...mockAutopilot, track: { ...mockAutopilot.track, [a.kind]: { ...mockAutopilot.track[a.kind], earned: false, outcomes: 0, right: 0 } } };
+      mockAutoKinds();
+      return mockAutopilot;
     /* ---------------- camera decoder (needs the desktop app) ---------------- */
     case "companion_state":
     case "companion_pair_start":
@@ -573,6 +616,32 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
       throw "This action needs the desktop app";
   }
   throw `Unknown command ${cmd}`;
+}
+
+/** Autopilot in a browser preview: never installed, but the switches and network screens work. */
+let mockAutopilot: any = {
+  phase: "off",
+  types: { word: "off", songs: "off" },
+  paused: false,
+  message: null,
+  peer: null,
+  listening: null,
+  downloadUrl: "",
+  remote: false,
+  network: null,
+  // A computer where hymns have earned Auto and songs are on their way (Phase 4).
+  track: {
+    hymns: { earned: true, allowed: false, outcomes: 42, right: 40, need: 30 },
+    songs: { earned: false, allowed: false, outcomes: 12, right: 11, need: 30 },
+    word: { earned: false, allowed: false, outcomes: 0, right: 0, need: 30 },
+  },
+  auto: { hymns: false, songs: false, word: false },
+};
+
+function mockAutoKinds() {
+  const t = mockAutopilot.track;
+  const may = (k: "hymns" | "songs" | "word", mode: string) => mode === "auto" && (t[k].earned || t[k].allowed);
+  mockAutopilot = { ...mockAutopilot, auto: { hymns: may("hymns", mockAutopilot.types.songs), songs: may("songs", mockAutopilot.types.songs), word: may("word", mockAutopilot.types.word) } };
 }
 
 /** Browser-preview stand-in for the Rust DOCX reader (text, headings, lists, blank paragraphs). */

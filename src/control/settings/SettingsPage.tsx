@@ -1,12 +1,13 @@
 /* Settings: church profile, displays, presentation behaviour, confidence, Bibles, workspace storage
  * and backups, shortcuts and about (spec "Navigation and first run"). */
 import * as React from "react";
-import { Archive, BookOpen, Building2, Download, ExternalLink, FileInput, FolderOpen, Info, Keyboard, Mic, Monitor, Moon, Paintbrush, PanelBottom, Presentation, RotateCcw, ScreenShare, Square, Sun, Trash2, Upload } from "lucide-react";
+import { Archive, BookOpen, Building2, Download, ExternalLink, FileInput, FolderOpen, Info, Keyboard, Mic, Monitor, Moon, Paintbrush, PanelBottom, Presentation, Radio, RotateCcw, Sparkles, ScreenShare, Square, Sun, Trash2, Upload, Volume2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge, Field, Kbd, Label, ScrollArea, Slider, Switch } from "@/components/ui/misc";
 import { SimpleSelect } from "@/components/ui/menu";
+import { playAlert, useAlertSounds } from "@/lib/alerts";
 import { api, confirmDialog, errorMessage, inTauri, pickFiles, pickSavePath } from "@/lib/api";
 import { formatBytes, cn, isWindows } from "@/lib/utils";
 import { BUNDLED_BIBLES, installBundledBible } from "@/lib/bundledBible";
@@ -17,6 +18,10 @@ import { LtMotionPreview } from "./LtMotionPreview";
 import { useWorkspace } from "@/state/workspace";
 import { SECTIONS, useUI } from "@/state/ui";
 import { DEFAULT_SPEECH_MODEL, useSpeech } from "@/state/speech";
+import { useAutopilot } from "@/state/autopilot";
+import { DEFAULT_SUNG_COLOR } from "@/state/sungLine";
+import { KIND_NAME, earnedText } from "../present/AutopilotPill";
+import type { AutopilotKind, McpStatus } from "@/lib/api";
 import { DownloadProgress, LevelMeter, SilentWarning, downloadSpeechModel, installSpeechModelFromFile, toggleListening } from "../resources/Listening";
 import { OutputsPanel } from "../OutputsDialog";
 import { SHORTCUTS } from "../keyboard";
@@ -35,6 +40,8 @@ const TABS = [
   { id: "confidence", label: "Stage display", icon: ScreenShare },
   { id: "bibles", label: "Bibles", icon: BookOpen },
   { id: "listening", label: "Listening", icon: Mic },
+  { id: "autopilot", label: "Autopilot", icon: Radio },
+  { id: "assistant", label: "AI assistant", icon: Sparkles },
   { id: "import", label: "Document import", icon: FileInput },
   { id: "workspace", label: "Workspace & backups", icon: Archive },
   { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
@@ -85,6 +92,8 @@ export function SettingsPage() {
           {tab === "confidence" && <ConfidenceSettings />}
           {tab === "bibles" && <BibleSettings />}
           {tab === "listening" && <ListeningSettings />}
+          {tab === "autopilot" && <AutopilotSettings />}
+          {tab === "assistant" && <AssistantSettings />}
           {tab === "import" && <ImportSettings />}
           {tab === "workspace" && <WorkspaceSettings />}
           {tab === "shortcuts" && <ShortcutSettings />}
@@ -225,6 +234,7 @@ function AppearanceSettings() {
         </div>
       </Card>
       <InterfaceFontSettings />
+      <AlertSoundSettings />
       <SectionHeading title="Slide fonts" description="What the audience sees. The interface font above never changes these." className="mt-2" />
       {FONT_KINDS.map((k) => (
         <Card key={k.key}>
@@ -330,6 +340,32 @@ function InterfaceFontSettings() {
             ))}
           </div>
         </Field>
+      </div>
+    </Card>
+  );
+}
+
+/** A sound with warnings and errors (src/lib/alerts.ts). Per computer: its sound may also go to the room. */
+function AlertSoundSettings() {
+  const on = useAlertSounds((s) => s.on);
+  return (
+    <Card>
+      <div className="flex items-start gap-3">
+        <div className="flex-1">
+          <div className="text-sm font-medium">Alert sounds</div>
+          <p className="text-xs text-muted-foreground">
+            A short sound with warnings, such as saving with an empty name, and with errors. This computer only: turn it off if its sound also goes to the room.
+          </p>
+        </div>
+        <Switch checked={on} onCheckedChange={(v) => useAlertSounds.getState().setOn(v)} aria-label="Alert sounds" />
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        <Button size="xs" variant="secondary" onClick={() => playAlert("warning", true)}>
+          <Volume2 /> Play warning
+        </Button>
+        <Button size="xs" variant="secondary" onClick={() => playAlert("error", true)}>
+          <Volume2 /> Play error
+        </Button>
       </div>
     </Card>
   );
@@ -906,6 +942,307 @@ function ListeningSettings() {
   );
 }
 
+/* ---------------- AI assistant (MCP) ---------------- */
+
+function AssistantSettings() {
+  const [st, setSt] = React.useState<McpStatus | null>(null);
+  const act = (what: string, p: Promise<McpStatus>) => p.then(setSt).catch((e) => toast.error(`Could not ${what}`, { description: errorMessage(e) }));
+  React.useEffect(() => {
+    api.mcpStatus().then(setSt).catch((e) => console.error("MCP status unavailable:", errorMessage(e)));
+  }, []);
+  const copy = (text: string, what: string) =>
+    navigator.clipboard.writeText(text).then(
+      () => toast.success(`Copied the ${what}`),
+      () => toast.error("Could not copy", { description: "Select the text and copy it yourself." }),
+    );
+  if (!st) return null;
+  const claudeCode = `claude mcp add --transport http altar-studio ${st.url} --header "Authorization: Bearer ${st.token}"`;
+  const claudeDesktop = JSON.stringify({ mcpServers: { "altar-studio": { command: st.exe, args: ["--mcp-stdio"] } } }, null, 2);
+  return (
+    <Page
+      title="AI assistant"
+      description="Let an AI assistant such as Claude prepare material for you: write The Word, prayers and slides, quote scripture exactly, and restyle lower thirds to match your church. It can only prepare: it cannot put anything on the screen or change the schedule."
+    >
+      <Card>
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <div className="font-semibold">Allow an assistant to connect</div>
+            <div className="text-xs text-muted-foreground">
+              Off by default. When on, only programs on this computer that have the key below can connect.
+            </div>
+          </div>
+          <Switch checked={st.enabled} onCheckedChange={(v) => void act(v ? "switch it on" : "switch it off", api.mcpSet(v))} />
+        </div>
+        {st.error && <div className="text-xs text-destructive">{st.error}</div>}
+        {st.enabled && st.running && (
+          <div className="flex flex-col gap-3">
+            <Field label="Address">
+              <div className="flex gap-2">
+                <Input readOnly value={st.url} className="font-mono text-xs" />
+                <Button size="sm" variant="secondary" onClick={() => void copy(st.url, "address")}>Copy</Button>
+              </div>
+            </Field>
+            <Field label="Key" hint="Treat it like a password. Anyone with it, on this computer, can add and edit your library items.">
+              <div className="flex gap-2">
+                <Input readOnly type="password" value={st.token} className="font-mono text-xs" />
+                <Button size="sm" variant="secondary" onClick={() => void copy(st.token, "key")}>Copy</Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={async () => {
+                    if (await confirmDialog("Every assistant already connected will need the new key.", "Make a new key?")) void act("make a new key", api.mcpNewToken());
+                  }}
+                >
+                  New key
+                </Button>
+              </div>
+            </Field>
+            <Field
+              label="Connect Claude Desktop"
+              hint="In Claude Desktop open Settings → Developer → Edit Config, paste this into claude_desktop_config.json (add the altar-studio entry if the file already has mcpServers), save and restart Claude Desktop. Altar Studio must be running. It needs no key: it uses this computer's settings."
+            >
+              <div className="flex gap-2">
+                <textarea readOnly value={claudeDesktop} rows={7} className="w-full rounded-md border border-hairline bg-transparent p-2 font-mono text-xs" />
+                <Button size="sm" variant="secondary" onClick={() => void copy(claudeDesktop, "Claude Desktop settings")}>Copy</Button>
+              </div>
+            </Field>
+            <Field label="Connect Claude Code" hint="Run this once in a terminal. Other assistants need the address and key above, sent as an Authorization: Bearer header.">
+              <div className="flex gap-2">
+                <Input readOnly type="password" value={claudeCode} className="font-mono text-xs" />
+                <Button size="sm" variant="secondary" onClick={() => void copy(claudeCode, "command")}>Copy</Button>
+              </div>
+            </Field>
+          </div>
+        )}
+      </Card>
+      <Card>
+        <div className="text-sm font-medium">What an assistant can do</div>
+        <ul className="list-disc pl-5 text-xs text-muted-foreground">
+          <li>Look at your themes, songs, presentations and lower thirds, and the church name.</li>
+          <li>Look up and search scripture in your installed Bibles, and put passages on slides word for word.</li>
+          <li>Add a new sermon (The Word), prayer, slide set, announcement, song or hymn to the library, and edit one when it has the latest version.</li>
+          <li>Save a copy of a theme or lower third in your colours and font, or a copy of any song or presentation to adapt. Originals are never changed.</li>
+        </ul>
+        <div className="text-xs text-muted-foreground">It cannot go Live, change Preview or the schedule, or delete anything.</div>
+      </Card>
+    </Page>
+  );
+}
+
+/* ---------------- Autopilot ---------------- */
+
+function AutopilotSettings() {
+  const status = useAutopilot((s) => s.status);
+  const net = status.network;
+  const sungLine = useWorkspace((x) => x.settings.sungLine);
+  const update = useWorkspace((x) => x.updateSettings);
+  const sungColor = sungLine?.color ?? DEFAULT_SUNG_COLOR;
+  const act = (what: string, p: Promise<unknown>) => void p.catch((e) => toast.error(`Could not ${what}`, { description: errorMessage(e) }));
+  const remove = async (deviceId: string, name: string) => {
+    const ok = await confirmDialog("Autopilot on that computer will no longer be able to connect. Pairing it again needs a new code.", `Remove ${name}?`);
+    if (ok) act("remove the computer", useAutopilot.getState().unpair(deviceId));
+  };
+
+  return (
+    <Page
+      title="Autopilot"
+      description="Autopilot is a separate app that listens to the service and follows it. Switch it on for The Word or songs and hymns in the control bar. Altar Studio stays in charge of Live and applies its safety rules to everything Autopilot asks."
+    >
+      <Card>
+        <div className="text-sm font-medium">Moving Live in Auto</div>
+        <p className="-mt-2 text-xs text-muted-foreground">
+          In Auto, Autopilot moves hymns, songs and The Word&apos;s slides Live itself only once that kind has earned it on this computer: {status.track?.hymns.need ?? 30} of its suggestions
+          decided, at least 90% of them right (taken; or, once moving Live, kept rather than undone). Until then, and whenever it falls below 80%, it suggests in Preview instead.
+          Scriptures inside The Word are not affected.
+        </p>
+        {(["hymns", "songs", "word"] as AutopilotKind[]).map((kind) => {
+          const t = status.track?.[kind];
+          if (!t) return null;
+          return (
+            <div key={kind} className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <div className="min-w-[10rem] flex-1">
+                <div className="text-[13px] font-medium">{KIND_NAME[kind]}</div>
+                <div className={cn("text-xs", t.allowed || t.earned ? "text-success" : "text-muted-foreground")}>{earnedText(t)}</div>
+              </div>
+              <Label className="gap-2 text-xs">
+                <Switch checked={t.allowed} onCheckedChange={(v) => act("change Auto", api.autopilotAllow(kind, v).then((st) => useAutopilot.setState({ status: st })))} />
+                Without a track record
+              </Label>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={t.outcomes === 0 && !t.earned}
+                onClick={async () => {
+                  const ok = await confirmDialog(`${KIND_NAME[kind]} will suggest again until they earn Auto anew.`, "Start the track record again?");
+                  if (ok) act("reset the track record", api.autopilotTrackReset(kind).then((st) => useAutopilot.setState({ status: st })));
+                }}
+              >
+                <RotateCcw /> Start again
+              </Button>
+            </div>
+          );
+        })}
+      </Card>
+      <Card>
+        <div className="text-sm font-medium">Songs and hymns on screen</div>
+        <Label className="gap-2">
+          <Switch checked={!!sungLine?.on} onCheckedChange={(on) => void update({ sungLine: { on, color: sungColor } })} />
+          Color the line being sung on the audience screen
+        </Label>
+        <p className="-mt-2 pl-11 text-xs text-muted-foreground">
+          While Autopilot follows a song or hymn, the line the worship leader is singing changes color, about a second after it starts (the time speech recognition needs). A stream that
+          shows the audience screen shows it too.
+        </p>
+        {sungLine?.on && (
+          <div className="flex items-center gap-3 pl-11">
+            <input
+              type="color"
+              aria-label="Color of the line being sung"
+              className="h-8 w-12 cursor-pointer rounded border border-input bg-transparent"
+              value={sungColor}
+              onChange={(e) => void update({ sungLine: { on: true, color: e.target.value } })}
+            />
+            <span className="rounded bg-black px-3 py-1 text-sm font-semibold">
+              <span className="text-white">Amazing grace, </span>
+              <span style={{ color: sungColor }}>how sweet the sound</span>
+            </span>
+          </div>
+        )}
+      </Card>
+      <Card>
+        <div>
+          <div className="font-semibold">Where Autopilot runs</div>
+          <div className="text-xs text-muted-foreground">Only one computer listens during a service, so Listen here stops while Autopilot is on.</div>
+        </div>
+        <div className="flex flex-col gap-2" role="radiogroup" aria-label="Where Autopilot runs">
+          {[
+            { remote: false, title: "This computer", detail: "Altar Studio starts Autopilot in the background when you switch it on, using this computer's microphone or audio input." },
+            {
+              remote: true,
+              title: "Another computer on this network",
+              detail: "For example the sound-desk computer with the desk feed plugged in. Pair it once with a code; everything between the two computers is encrypted.",
+            },
+          ].map((o) => (
+            <label key={o.title} className={cn("flex cursor-default items-start gap-3 rounded-lg border p-3", status.remote === o.remote ? "border-primary/50 bg-primary/5" : "border-hairline")}>
+              <input
+                type="radio"
+                name="autopilot-where"
+                className="mt-1 accent-[var(--color-primary)]"
+                checked={status.remote === o.remote}
+                onChange={() => act("change where Autopilot runs", useAutopilot.getState().setRemote(o.remote))}
+              />
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium">{o.title}</div>
+                <div className="text-xs leading-snug text-muted-foreground">{o.detail}</div>
+              </div>
+            </label>
+          ))}
+        </div>
+      </Card>
+
+      {status.remote && net && (
+        <>
+          <Card>
+            <div>
+              <div className="font-semibold">This computer on the network</div>
+              <div className="text-xs text-muted-foreground">
+                {net.discoverable
+                  ? `Autopilot lists it as “${net.name}”. If it does not appear, type one of these addresses into Autopilot.`
+                  : "Type one of these addresses into Autopilot."}
+              </div>
+            </div>
+            {net.listening ? (
+              <div className="flex flex-wrap gap-2">
+                {net.addresses.length === 0 && <span className="text-xs text-warning">This computer is not connected to a network.</span>}
+                {net.addresses.map((a) => (
+                  <code key={a} className="rounded-md bg-panel-sunken px-2.5 py-1.5 font-mono text-[13px]">
+                    {a}:{net.port}
+                  </code>
+                ))}
+              </div>
+            ) : (
+              <div className="text-xs text-warning">Not listening on the network.</div>
+            )}
+            {net.message && <div className="text-xs text-warning">{net.message}</div>}
+            <div className="text-xs text-muted-foreground">
+              The first time, Windows or macOS may ask whether Altar Studio may accept incoming network connections. Allow it on private networks; Autopilot cannot connect otherwise.
+            </div>
+          </Card>
+
+          <Card>
+            <div className="flex items-start gap-3">
+              <div className="flex-1">
+                <div className="font-semibold">Pair a computer</div>
+                <div className="text-xs text-muted-foreground">On the other computer, open Altar Studio Autopilot, choose this computer and enter the code shown here.</div>
+              </div>
+              {!net.pairing && (
+                <Button size="sm" disabled={!net.listening} onClick={() => act("start pairing", useAutopilot.getState().pairStart())}>
+                  Pair a computer
+                </Button>
+              )}
+            </div>
+            {net.pairing && <PairingCode code={net.pairing.code} expiresAt={net.pairing.expiresAt} />}
+          </Card>
+
+          <Card>
+            <div className="font-semibold">Paired computers</div>
+            {net.paired.length === 0 ? (
+              <div className="text-xs text-muted-foreground">None yet.</div>
+            ) : (
+              <div className="flex flex-col divide-y divide-hairline">
+                {net.paired.map((d) => (
+                  <div key={d.deviceId} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 text-[13px] font-medium">
+                        {d.name}
+                        {d.connected && <Badge className="bg-success/15 text-success">Connected</Badge>}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        Paired {new Date(d.pairedAt).toLocaleDateString()}
+                        {d.lastSeen && !d.connected ? ` · last connected ${new Date(d.lastSeen).toLocaleString()}` : ""}
+                      </div>
+                    </div>
+                    <Button size="sm" variant="ghost" onClick={() => void remove(d.deviceId, d.name)}>
+                      <Trash2 /> Remove
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </>
+      )}
+    </Page>
+  );
+}
+
+/** The pairing code, large enough to read across a room, with the time left. */
+function PairingCode({ code, expiresAt }: { code: string; expiresAt: number }) {
+  const [now, setNow] = React.useState(Date.now());
+  React.useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const left = Math.max(0, Math.round((expiresAt - now) / 1000));
+  React.useEffect(() => {
+    // The code has expired: Altar Studio no longer accepts it, so stop showing it.
+    if (left === 0) void useAutopilot.getState().pairCancel().catch(() => {});
+  }, [left]);
+  return (
+    <div className="flex items-center gap-4 rounded-lg border border-primary/40 bg-primary/5 px-4 py-3">
+      <div className="font-mono text-3xl font-semibold tracking-[0.3em] tabular-nums" aria-label={`Pairing code ${code.split("").join(" ")}`}>
+        {code.slice(0, 3)} {code.slice(3)}
+      </div>
+      <div className="flex-1 text-xs text-muted-foreground">
+        Valid for {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}. It works once.
+      </div>
+      <Button size="sm" variant="ghost" onClick={() => void useAutopilot.getState().pairCancel()}>
+        Cancel
+      </Button>
+    </div>
+  );
+}
+
 function WorkspaceSettings() {
   const info = useWorkspace((s) => s.info);
   const [backups, setBackups] = React.useState<{ name: string; size: number; modified: number; kind: string }[]>([]);
@@ -1046,7 +1383,7 @@ function About() {
           <Wordmark className="mb-1.5 block text-[28px]" />
           <div className="text-sm text-muted-foreground">by Milton Black</div>
         </div>
-        <div className="text-xs text-muted-foreground">Version {info?.version ?? "0.2.16"} · Free and open source (MIT licence proposed)</div>
+        <div className="text-xs text-muted-foreground">Version {info?.version ?? "0.3.0-beta.6"} · Free and open source (MIT licence proposed)</div>
         <p className="max-w-md text-sm text-muted-foreground">
           Prepare and present church services — scripture, songs, hymns, prayers, sermons, media, cameras and breakers — offline, with no account or subscription.
         </p>

@@ -33,7 +33,18 @@ type Loaded = Record<string, ScriptureSnapshot | { error: string }>;
 
 const refKey = (r: DocumentReference) => (r.ref ? passageId(r.ref.translation, r.ref.book, r.ref.chapter, passageRanges(r.ref)) : `x:${r.text}`);
 
-export function DocumentScriptures({ entries, pack, header = true }: { entries: StagedEntry[]; pack: BiblePack | null; header?: boolean }) {
+export function DocumentScriptures({
+  entries,
+  pack,
+  header = true,
+  onPick,
+}: {
+  entries: StagedEntry[];
+  pack: BiblePack | null;
+  header?: boolean;
+  /** A passage was selected: its reference, for the reference box (ready to edit). */
+  onPick?: (reference: string) => void;
+}) {
   const liveId = usePresent((s) => s.live?.live?.itemId);
   const previewId = usePresent((s) => s.live?.preview?.itemId);
   const docs = React.useMemo(() => entries.map((e) => e.item.snapshot as PresentationData).filter((d) => d && Array.isArray(d.slides)), [entries]);
@@ -76,6 +87,12 @@ export function DocumentScriptures({ entries, pack, header = true }: { entries: 
     const t = targetOf(r);
     if (t) void usePresent.getState().goLive(t);
     else usePresent.getState().flash(r.problem ?? "Scripture is still loading", "error");
+  };
+
+  const select = (i: number) => {
+    setActive(i);
+    const r = refs[i];
+    if (r) onPick?.(r.canonical ?? r.text);
   };
 
   const focusRow = (i: number) => {
@@ -145,8 +162,8 @@ export function DocumentScriptures({ entries, pack, header = true }: { entries: 
                     if (!r.ref || !ready) return e.preventDefault();
                     startScriptureDrag(e, r.ref, r.canonical ?? r.text);
                   }}
-                  onFocus={() => setActive(i)}
-                  onClick={() => setActive(i)}
+                  onFocus={() => select(i)}
+                  onClick={() => select(i)}
                   onDoubleClick={() => goLive(r)}
                   onKeyDown={(e) => onKeyDown(e, i, r)}
                   title={problem ?? "Double-click or press Enter twice to project · drag to the schedule"}

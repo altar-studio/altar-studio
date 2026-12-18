@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field, Label, ScrollArea, Switch } from "@/components/ui/misc";
 import { SimpleSelect } from "@/components/ui/menu";
+import { fail, warn, warnEmpty } from "@/lib/alerts";
 import { api, errorMessage } from "@/lib/api";
 import type { FeedData, Resource } from "@/lib/types";
 import { uid } from "@/lib/utils";
@@ -16,6 +17,8 @@ import { useUI } from "@/state/ui";
 import { useCompanion, useCompanionStore } from "@/state/companion";
 import { CompanionPairing, DecoderServiceNotice } from "./CompanionPairing";
 import { AssetPicker, AssetThumb, EditorShell, Section, Segmented, useDraft } from "./shared";
+
+const FEED_URL_ID = "feed-url";
 
 export function FeedEditor({ id, subtype, onClose }: { id?: string; subtype?: string; onClose: () => void }) {
   const [loaded, setLoaded] = React.useState<Resource<FeedData> | null>(null);
@@ -74,11 +77,12 @@ export function FeedEditor({ id, subtype, onClose }: { id?: string; subtype?: st
   const setData = (patch: Partial<FeedData>) => set((x) => ({ ...x, data: { ...x.data, ...patch } }));
 
   const save = async () => {
-    if (d.type === "phone" && !d.deviceId) return toast.error("Choose a paired phone", { description: "Pair a phone first if none is listed." });
-    if (d.type === "local" && !d.deviceId && devices.length > 1) return toast.error("Choose a camera device");
+    if (d.type === "phone" && !d.deviceId) return warn("Choose a paired phone", { description: "Pair a phone first if none is listed." });
+    if (d.type === "local" && !d.deviceId && devices.length > 1) return warn("Choose a camera device", { description: "Pick which camera this feed uses, then save again." });
     if (d.type === "ip") {
-      if (!d.url || !/^rtsp:\/\//i.test(d.url)) return toast.error("Enter an rtsp:// address");
-      if (/^rtsp:\/\/[^/@]+:[^/@]+@/i.test(d.url)) return toast.error("Remove the password from the address", { description: "Credentials are never stored in the workspace, backups or packages." });
+      if (!d.url?.trim()) return warnEmpty("RTSP address", { description: "Enter the camera's rtsp:// address, then save again.", focus: FEED_URL_ID });
+      if (!/^rtsp:\/\//i.test(d.url)) return warn("Enter an rtsp:// address", { description: "The address must start with rtsp://", focus: FEED_URL_ID });
+      if (/^rtsp:\/\/[^/@]+:[^/@]+@/i.test(d.url)) return warn("Remove the password from the address", { focus: FEED_URL_ID, description: "Credentials are never stored in the workspace, backups or packages." });
     }
     try {
       await api.librarySave<FeedData>({ id: loaded?.id ?? uid(), kind: "feed", title: draft.title.trim() || "Camera", subtitle: d.type, searchText: draft.title, data: d }, loaded?.revision);
@@ -88,7 +92,7 @@ export function FeedEditor({ id, subtype, onClose }: { id?: string; subtype?: st
       toast.success("Feed saved");
       onClose();
     } catch (e) {
-      toast.error("Could not save", { description: errorMessage(e) });
+      fail("Could not save", { description: errorMessage(e) });
     }
   };
 
@@ -211,7 +215,7 @@ export function FeedEditor({ id, subtype, onClose }: { id?: string; subtype?: st
                 )}
                 {d.type === "ip" && (
                   <Field label="RTSP address" hint="Do not include a password in the address.">
-                    <Input value={d.url ?? ""} onChange={(e) => setData({ url: e.target.value })} placeholder="rtsp://192.168.1.20:554/stream1" className="font-mono text-[12px]" />
+                    <Input id={FEED_URL_ID} value={d.url ?? ""} onChange={(e) => setData({ url: e.target.value })} placeholder="rtsp://192.168.1.20:554/stream1" className="font-mono text-[12px]" />
                   </Field>
                 )}
                 <Field label="Resolution">

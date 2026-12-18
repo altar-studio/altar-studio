@@ -1,6 +1,6 @@
 [package]
 name = "altar-studio"
-version = "0.2.16"
+version = "0.3.0-beta.6"
 description = "Altar Studio — prepare and present church services"
 authors = ["Milton Black"]
 license = "MIT"
@@ -33,14 +33,16 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 thiserror = "2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 quick-xml = "0.37"
-# Offline speech-to-text for spoken scripture references (speech.rs). sherpa-onnx links its
-# prebuilt static libraries (downloaded at build time); cpal captures the audio input; ureq, tar
-# and bzip2 download and unpack model archives.
-sherpa-onnx = "2.0.3"
-cpal = "0.18.2"
-ureq = "2.12"
-tar = "0.4"
-bzip2 = "0.4"
+# Offline speech-to-text for spoken scripture references (speech.rs), shared with the Autopilot app.
+altar-speech = { path = "../crates/altar-speech" }
+# The Autopilot Link (autopilot.rs): a WebSocket server the Autopilot app connects to.
+autopilot-link = { path = "../crates/autopilot-link" }
+tokio = { version = "1", features = ["net", "sync", "time", "macros", "rt", "io-util"] }
+tokio-tungstenite = "0.30"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# Network mode: announce Altar Studio on the local network (Bonjour / mDNS), list its addresses.
+mdns-sd = "0.22"
+if-addrs = "0.15"
 # Pairing QR codes for the Altar Companion phone app (decoder.rs).
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
@@ -48,6 +50,10 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSScreen"] }
+# "Remove background" on photos: Apple Vision's subject mask (cutout.rs).
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSDictionary", "NSArray", "NSError", "NSIndexSet", "NSString"] }
+objc2-vision = { version = "0.3", default-features = false, features = ["std", "VNRequestHandler", "VNRequest", "VNGenerateForegroundInstanceMaskRequest", "VNObservation", "objc2-core-video"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
 
 # WebView2 bindings (same versions Tauri/wry use) for the camera permission handler.
 [target.'cfg(windows)'.dependencies]

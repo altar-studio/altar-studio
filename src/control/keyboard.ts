@@ -7,6 +7,7 @@ import { useService } from "@/state/service";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
 import { toggleListening } from "./resources/Listening";
+import { toggleAutopilotPause } from "./present/AutopilotPill";
 
 export const SHORTCUTS: { keys: string; action: string; scope: string }[] = [
   { keys: "Tab / Shift+Tab", action: "Next / previous workspace section", scope: "Outside text editing" },
@@ -26,6 +27,7 @@ export const SHORTCUTS: { keys: string; action: string; scope: string }[] = [
   { keys: "Shift+Space", action: "Stop Media", scope: "Outside text fields" },
   { keys: "H", action: "Remove all lower thirds", scope: "Outside text fields" },
   { keys: "M", action: "Start or stop listening for scripture", scope: "Outside text fields" },
+  { keys: "A", action: "Pause or resume Autopilot", scope: "Outside text fields, while Autopilot is on" },
   { keys: "Ctrl+Z / Ctrl+Y", action: "Undo / redo schedule edits", scope: "Outside text fields" },
   { keys: "Escape", action: "Cancel pending gesture / close popup", scope: "Control window" },
   { keys: "F1", action: "Shortcut help", scope: "Control window" },
@@ -146,6 +148,10 @@ export function installKeyboard() {
       case "m":
         e.preventDefault();
         void toggleListening();
+        return;
+      case "a":
+        e.preventDefault();
+        toggleAutopilotPause();
         return;
     }
     // Arrow keys in Main View move staged selection only.

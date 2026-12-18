@@ -5,15 +5,22 @@
 //! committed audience state.
 
 mod assets;
+mod autopilot;
+mod autopilot_log;
+mod autopilot_track;
+mod autopilot_net;
 mod backup;
 mod bible;
 mod coordinator;
+mod cutout;
 mod db;
 mod decoder;
 mod docparse;
 mod error;
 mod graphics;
 mod library;
+mod mcp;
+mod mcp_bridge;
 mod outputs;
 mod permissions;
 mod package;
@@ -44,6 +51,10 @@ impl AppState {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // `altar-studio --mcp-stdio`: the bridge for assistants that start a program (mcp_bridge.rs).
+    if std::env::args().any(|a| a == "--mcp-stdio") {
+        return mcp_bridge::run();
+    }
     let launched = std::time::Instant::now();
     let mut context = tauri::generate_context!();
     let graphics = graphics::configure(&mut context);
@@ -61,12 +72,18 @@ pub fn run() {
         .manage(graphics)
         .manage(coordinator::Coordinator::default())
         .manage(speech::SpeechState::default())
+        .manage(autopilot::AutopilotState::default())
         .manage(decoder::DecoderState::default())
+        .manage(mcp::McpState::default())
         .setup(move |app| {
             if let Err(e) = workspace::open_initial(app.handle()) {
                 eprintln!("Failed to open workspace: {e}");
             }
             outputs::spawn_display_watch(app.handle().clone());
+            autopilot::load_track(app.handle());
+            mcp::autostart(app.handle());
+            #[cfg(debug_assertions)]
+            autopilot::dev_autostart(app.handle());
             // Splash window first; it opens the control window after two seconds.
             splash::start(app.handle(), launched);
             Ok(())
@@ -95,6 +112,7 @@ pub fn run() {
             library::history_list,
             assets::asset_import,
             assets::asset_import_bytes,
+            cutout::image_subject_mask,
             assets::asset_list,
             assets::asset_get,
             assets::asset_update,
@@ -153,6 +171,22 @@ pub fn run() {
             speech::speech_start,
             speech::speech_stop,
             speech::speech_open_privacy,
+            autopilot::autopilot_status,
+            autopilot::autopilot_set,
+            autopilot::autopilot_pause,
+            autopilot::autopilot_show,
+            autopilot::autopilot_restart,
+            autopilot::autopilot_request_done,
+            autopilot::autopilot_planned,
+            autopilot::autopilot_allow,
+            autopilot::autopilot_track_reset,
+            autopilot_net::autopilot_network,
+            autopilot_net::autopilot_pair_start,
+            autopilot_net::autopilot_pair_cancel,
+            autopilot_net::autopilot_unpair,
+            mcp::mcp_status,
+            mcp::mcp_set,
+            mcp::mcp_new_token,
             decoder::companion_state,
             decoder::decoder_sources,
             decoder::decoder_play,
@@ -170,6 +204,7 @@ pub fn run() {
             if window.label() == "control" {
                 if let tauri::WindowEvent::CloseRequested { .. } = event {
                     use tauri::Manager;
+                    autopilot::shutdown(window.app_handle());
                     for (label, w) in window.app_handle().webview_windows() {
                         if label != "control" {
                             let _ = w.destroy();

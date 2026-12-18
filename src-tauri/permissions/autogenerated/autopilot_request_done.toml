@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-autopilot-request-done"
+description = "Enables the autopilot_request_done command without any pre-configured scope."
+commands.allow = ["autopilot_request_done"]
+
+[[permission]]
+identifier = "deny-autopilot-request-done"
+description = "Denies the autopilot_request_done command without any pre-configured scope."
+commands.deny = ["autopilot_request_done"]

@@ -47,6 +47,7 @@ const ROLE_OPTIONS: { value: BlockRole; label: string }[] = [
 export function DocumentImportDialog() {
   const open = useUI((s) => s.importDocOpen);
   const setOpen = useUI((s) => s.setImportDocOpen);
+  const openTarget = useUI((s) => s.importDocTarget);
   const [target, setTarget] = React.useState<ImportTarget>("prayer");
   const [busy, setBusy] = React.useState<string | null>(null);
   const [doc, setDoc] = React.useState<Extracted | null>(null);
@@ -74,14 +75,14 @@ export function DocumentImportDialog() {
   };
 
   React.useEffect(() => {
-    if (open) setTarget("prayer"); // every import starts on Prayer
+    if (open) setTarget(openTarget); // starts on the tab it was opened from: The Word or Prayer
     else {
       setDoc(null);
       setBlocks([]);
       setBusy(null);
       setParserId(null);
     }
-  }, [open]);
+  }, [open, openTarget]);
 
   const generated = React.useMemo(() => (doc ? generate(blocks, target, { filename: doc.filename, hash: doc.hash }, choice) : []), [blocks, target, doc, choice]);
   const refs = React.useMemo(() => {

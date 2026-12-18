@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-autopilot-planned"
+description = "Enables the autopilot_planned command without any pre-configured scope."
+commands.allow = ["autopilot_planned"]
+
+[[permission]]
+identifier = "deny-autopilot-planned"
+description = "Denies the autopilot_planned command without any pre-configured scope."
+commands.deny = ["autopilot_planned"]

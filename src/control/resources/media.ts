@@ -103,7 +103,7 @@ export async function probeAndThumb(a: Asset, opts: { posterAt?: number } = {}):
     if (a.kind === "image") {
       const img = await loadImage(url);
       const hasAlpha = a.ext === "png" ? detectAlpha(img) : false;
-      const thumb = await makeThumb(img, img.naturalWidth, img.naturalHeight);
+      const thumb = await makeThumb(img, img.naturalWidth, img.naturalHeight, hasAlpha);
       const meta = { width: img.naturalWidth, height: img.naturalHeight, hasAlpha, thumb: thumb?.hash };
       await api.assetUpdate(a.hash, { meta });
       useWorkspace.getState().upsertAsset({ ...a, meta: { ...a.meta, ...meta } });
@@ -167,7 +167,8 @@ function detectAlpha(img: HTMLImageElement) {
   return false;
 }
 
-async function makeThumb(src: CanvasImageSource, w: number, h: number): Promise<Asset | null> {
+/** A 480 px wide thumbnail: JPEG, or PNG when the picture has transparency (JPEG would turn it black). */
+async function makeThumb(src: CanvasImageSource, w: number, h: number, alpha = false): Promise<Asset | null> {
   if (!w || !h) return null;
   const c = document.createElement("canvas");
   const tw = 480;
@@ -175,7 +176,7 @@ async function makeThumb(src: CanvasImageSource, w: number, h: number): Promise<
   c.height = Math.round((h / w) * tw);
   const g = c.getContext("2d")!;
   g.drawImage(src, 0, 0, c.width, c.height);
-  const blob: Blob | null = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.82));
+  const blob: Blob | null = await new Promise((r) => (alpha ? c.toBlob(r, "image/png") : c.toBlob(r, "image/jpeg", 0.82)));
   if (!blob) return null;
-  return api.assetImportBytes(`thumb-${Date.now()}.jpg`, new Uint8Array(await blob.arrayBuffer()));
+  return api.assetImportBytes(`thumb-${Date.now()}.${alpha ? "png" : "jpg"}`, new Uint8Array(await blob.arrayBuffer()));
 }

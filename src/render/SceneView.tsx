@@ -17,6 +17,7 @@ import * as React from "react";
 import type { FxSettings, Frame, RenderSlide } from "@/lib/types";
 import { FX, FX_EASING } from "./fx";
 import { BackgroundLayer, ForegroundVideo, OverlayStack, ScaledCanvas, SlideContent, SplitSide, splitKey, type RenderMode } from "./SlideRenderer";
+import { SungLineContext, useSungLine } from "./sungLine";
 
 /** Longest a switch waits for the incoming background's first picture. */
 const HOLD_MS = 1500;
@@ -87,6 +88,8 @@ export function SceneView({
   canvas: { w: number; h: number };
   className?: string;
 }) {
+  // The line of a song being sung, colored while Autopilot follows it (an option).
+  const sung = useSungLine();
   const media = frame.media;
   const playing = media.state === "playing";
   const stopped = media.state === "stopped";
@@ -128,6 +131,17 @@ export function SceneView({
   const viewRef = React.useRef<{ content: RenderSlide | null; insert: RenderSlide | null } | null>(null);
   const view = targetReady || !viewRef.current ? target : viewRef.current;
   viewRef.current = view;
+  // Leaving Black or Logo keeps that cover up while the switch is held for the incoming scene's
+  // picture, so the item that was live before the cover never shows again in between. A timed
+  // transition taken from the cover plays over it (the cover stays in place of the retained
+  // content), and the cover goes once the new item behind the transition is ready.
+  const cover = React.useRef<{ mode: Frame["mode"]; logo: Frame["logo"] } | null>(null);
+  if (overridden) cover.current = { mode: frame.mode, logo: frame.logo };
+  else if (targetReady && !frame.transition) cover.current = null;
+  const covered = cover.current !== null;
+  const coverUnderInsert = covered && !overridden && !!view.insert;
+  const coverMode = cover.current?.mode;
+  const coverLogo = cover.current?.logo ?? null;
   const content = view.content;
   const insert = view.insert;
 
@@ -160,7 +174,7 @@ export function SceneView({
   React.useLayoutEffect(() => {
     const prev = ltPrev.current;
     ltPrev.current = null;
-    if (!prev || overridden || prev.run.gone || !prev.slide.ltMotion?.motion.enabled) return;
+    if (!prev || covered || prev.run.gone || !prev.slide.ltMotion?.motion.enabled) return;
     if (prev.run.key === content?.ltMotion?.key) return;
     setLtOut({ n: ++ltSeq, slide: prev.slide });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -189,8 +203,8 @@ export function SceneView({
   React.useLayoutEffect(() => {
     const prev = prevVisible.current;
     // Black and Logo are hard cuts; returning from them never animates stale content.
-    prevVisible.current = overridden || !visible ? null : { slide: visible, textKey: textKeyOf(visible, insert ? "insert" : "content") };
-    if (overridden || !prev || !visible || prev.slide.id === visible.id) return;
+    prevVisible.current = covered || !visible ? null : { slide: visible, textKey: textKeyOf(visible, insert ? "insert" : "content") };
+    if (covered || !prev || !visible || prev.slide.id === visible.id) return;
     const fx = visible.fx;
     const animated = !!fx && fx.type !== "cut" && fx.durationMs >= 50 && !(prev.slide.itemId === visible.itemId && !fx.betweenSlides);
     const prevKey = sceneKey(prev.slide);
@@ -225,7 +239,7 @@ export function SceneView({
     setEnter(null);
     setLeaving({ n, key: prevKey, slide: prev.slide, textKey: prev.textKey, fx: fx as AnimatedFx, toKey: key });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible?.id, overridden]);
+  }, [visible?.id, covered]);
 
   // The leaving scene animates away on top; the incoming one animates in underneath.
   React.useLayoutEffect(() => {
@@ -409,13 +423,14 @@ export function SceneView({
     );
   };
 
-  const ltOutLayer = ltOut && !overridden && (
+  const ltOutLayer = ltOut && !covered && (
     <div key={`lt-${ltOut.n}`} className="pointer-events-none absolute inset-0" style={{ zIndex: 25 }}>
       <SlideContent slide={ltOut.slide} mode={mode} lt="only" ltEnter={false} ltLeaving onLtGone={() => setLtOut((o) => (o?.n === ltOut.n ? null : o))} />
     </div>
   );
 
   return (
+    <SungLineContext.Provider value={sung}>
       <ScaledCanvas canvas={canvas} className={className}>
         {order.current.map((k) => {
           const s = scenes.get(k)!;
@@ -427,13 +442,14 @@ export function SceneView({
             <OverlayStack cues={frame.overlays} mode={mode} canvas={canvas} clearText={frame.clearText} />
           </div>
         )}
-        {overridden && frame.mode === "logo" && frame.logo && (
-          <div className="absolute inset-0" style={{ zIndex: 50 }}>
-            <BackgroundLayer bg={frame.logo.background} mode={mode} muted />
-            <SlideContent slide={frame.logo} mode={mode} />
+        {covered && coverMode === "logo" && coverLogo && (
+          <div className="absolute inset-0" style={{ zIndex: coverUnderInsert ? 35 : 50 }}>
+            <BackgroundLayer bg={coverLogo.background} mode={mode} muted />
+            <SlideContent slide={coverLogo} mode={mode} />
           </div>
         )}
-        {overridden && (frame.mode === "black" || !frame.logo) && <div className="absolute inset-0 bg-black" style={{ zIndex: 51 }} />}
+        {covered && (coverMode === "black" || !coverLogo) && <div className="absolute inset-0 bg-black" style={{ zIndex: coverUnderInsert ? 36 : 51 }} />}
       </ScaledCanvas>
+    </SungLineContext.Provider>
   );
 }

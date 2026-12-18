@@ -20,6 +20,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  Radio,
 } from "lucide-react";
 import { type Layout, usePanelRef } from "react-resizable-panels";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,7 @@ import { SceneView } from "@/render/SceneView";
 import { LazySlideView, SlideView } from "@/render/SlideRenderer";
 import { canvasFor } from "@/render/layout";
 import { usePresent } from "@/state/present";
+import { useAutopilot } from "@/state/autopilot";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
 
@@ -115,6 +117,7 @@ export function LivePanel() {
             {ack && Date.now() - ack.at < 1800 && <AckToast key={ack.at} ack={ack} />}
           </Monitor>
           <TransitionBar />
+          <AutopilotHears />
           <div className="flex shrink-0 items-center gap-1 p-1.5">
             <Tip label="Previous live slide" shortcut="PageUp">
               <Button variant="secondary" size="sm" className="flex-1" onClick={() => void usePresent.getState().liveStep(-1)} disabled={!live?.live}>
@@ -292,6 +295,37 @@ function TransitionBar() {
           <Square /> Stop
         </Button>
       </Tip>
+    </div>
+  );
+}
+
+/** The line Autopilot hears being sung (or read) on the live slide, highlighted as it goes. */
+function AutopilotHears() {
+  const live = usePresent((s) => s.live?.live);
+  const following = useAutopilot((s) => s.following);
+  if (!live || !following || following.itemId !== live.itemId || following.line === null) return null;
+  const slide = live.slides[following.slide];
+  if (!slide) return null;
+  const lines = slide.plain.split("\n").filter((l) => l.trim());
+  const ahead = following.slide !== live.index;
+  // Under the Live monitor, always in view: the line being sung and its neighbours.
+  const from = Math.max(0, Math.min(following.line - 1, lines.length - 3));
+  return (
+    <div className="shrink-0 border-t border-hairline px-2 pt-1.5" aria-live="polite">
+      <div className="mb-0.5 flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+        <Radio className="size-3 text-brand" /> Autopilot hears
+        {ahead && <span className="font-normal normal-case tracking-normal text-brand">slide {following.slide + 1} ({slide.label})</span>}
+      </div>
+      <div className="flex flex-col text-[12px] leading-snug">
+        {lines.slice(from, from + 3).map((l, k) => {
+          const i = from + k;
+          return (
+            <div key={i} className={cn("truncate rounded px-1.5 py-px transition-colors", i === following.line ? "bg-brand/20 font-medium text-foreground" : i < following.line! ? "text-muted-foreground/60" : "text-muted-foreground")}>
+              {l}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

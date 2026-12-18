@@ -11,6 +11,11 @@
  *   Manual run:      npm run release:upload -- v0.2.11 [--dry-run] [--skip-build]
  *   Skip once:       SKIP_RELEASE_UPLOAD=1 git push origin v0.2.11   (or --no-verify)
  *   Reuse a build:   RELEASE_SKIP_BUILD=1 git push origin v0.2.11
+ *   Rewrite the txt and beta.json from what is already in the bucket, building and uploading nothing:
+ *                    npm run release:upload -- v0.3.0-beta.6 --index-only
+ *   Linux packages:  npm run release:upload -- v0.2.11 --linux
+ *                    (uploads the ones `npm run release:linux` built into releases/<tag>/build/Linux/,
+ *                    as the Linux platform: in the bucket, release.txt and latest.json)
  *
  * R2 settings come from .env: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID,
  * R2_SECRET_ACCESS_KEY, R2_BUCKET, R2_PUBLIC_URL. Without them the hook warns
@@ -22,10 +27,22 @@
  * in the bucket, so a second machine (Windows) adding its installers rewrites
  * it with all of them.
  * releases/latest.json (read by the website's download page) then gets this
- * platform's version and download links; pre-release tags leave it alone.
+ * platform's version and download links; pre-release tags leave it alone and
+ * rewrite releases/beta.json instead, from every installer the tag has in the
+ * bucket (so the beta Windows installers appear once they are uploaded).
  * A tag annotation (git tag -a v1.2.3 -m "...") replaces the generated
  * "What's new" list, which otherwise comes from the PRs merged since the
  * previous tag.
+ *
+ * Altar Studio Autopilot (autopilot/) is built from the same commit and ships
+ * in the same release folder, under its own version (autopilot/src-tauri/
+ * tauri.conf.json). Its installers are named "Altar.Studio.Autopilot_…" and
+ * listed in their own section of release.txt and latest.json. Tags from before
+ * Autopilot existed build Altar Studio only; RELEASE_SKIP_AUTOPILOT=1 does the
+ * same for a newer tag.
+ *
+ * Pre-release versions (1.2.3-beta.1) build only the .exe on Windows: the MSI
+ * format allows numbers only after the hyphen.
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -38,7 +55,14 @@ const TAG_RE = /^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 const R2_KEYS = ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'R2_PUBLIC_URL'];
 const TXT_NAME = 'release.txt';
 const LATEST_KEY = 'releases/latest.json';
+/** The current pre-release, for the website's beta section (latest.json lists stable releases only). */
+const BETA_KEY = 'releases/beta.json';
 const PLATFORM_DIRS = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
+/** The Autopilot app: its folder, its config and its product name. */
+const AUTOPILOT = { dir: 'autopilot', conf: 'autopilot/src-tauri/tauri.conf.json', name: 'Altar Studio Autopilot' };
+/** Autopilot's installers are named after its product: "Altar Studio Autopilot_…" (dots on GitHub and R2). */
+const isAutopilot = (name) => /autopilot/i.test(name);
+const skipAutopilot = process.env.RELEASE_SKIP_AUTOPILOT === '1';
 
 // Download labels, in the order the txt lists them.
 const PLATFORMS = [
@@ -63,7 +87,10 @@ const argv = process.argv.slice(2);
 const manualTags = argv.filter((a) => !a.startsWith('--'));
 const fromHook = manualTags.length === 0;
 const dryRun = argv.includes('--dry-run');
-const skipBuild = argv.includes('--skip-build') || process.env.RELEASE_SKIP_BUILD === '1';
+const linux = argv.includes('--linux');
+/** Only rewrite release.txt and beta.json from the installers already in the bucket. */
+const indexOnly = argv.includes('--index-only');
+const skipBuild = linux || argv.includes('--skip-build') || process.env.RELEASE_SKIP_BUILD === '1';
 
 class ReleaseError extends Error {}
 
@@ -149,8 +176,8 @@ function whatsNew(sha, commit) {
   return { since, lines: items.length ? items.reverse() : ['- No changes listed.'] };
 }
 
-/** tauri build arguments for this machine, one entry per build. */
-function buildTargets() {
+/** tauri build arguments for this machine and version, one entry per build. */
+function buildTargets(version) {
   switch (process.platform) {
     case 'darwin':
       return [
@@ -158,19 +185,54 @@ function buildTargets() {
         ['--target', 'x86_64-apple-darwin', '--bundles', 'dmg'],
       ];
     case 'win32':
-      return [['--bundles', 'nsis,msi']];
+      // MSI versions are numbers only, so a pre-release (1.2.3-beta.1) ships the .exe alone.
+      return [['--bundles', version.includes('-') ? 'nsis' : 'nsis,msi']];
     default:
       return [['--bundles', 'deb,rpm,appimage']];
   }
 }
 
-/** The bundle folders the builds above write to. */
+/** Every bundle folder the builds on this machine write to, and where finished installers are kept. */
 function bundleDirs(targetDir) {
-  return buildTargets().flatMap((args) => {
-    const t = args.indexOf('--target');
-    const base = t >= 0 ? path.join(targetDir, args[t + 1], 'release', 'bundle') : path.join(targetDir, 'release', 'bundle');
-    return args[args.indexOf('--bundles') + 1].split(',').map((kind) => path.join(base, kind));
-  });
+  const bases =
+    process.platform === 'darwin'
+      ? ['aarch64-apple-darwin', 'x86_64-apple-darwin'].map((t) => path.join(targetDir, t, 'release', 'bundle'))
+      : [path.join(targetDir, 'release', 'bundle')];
+  return [...bases.flatMap((base) => ['dmg', 'nsis', 'msi', 'deb', 'rpm', 'appimage'].map((kind) => path.join(base, kind))), keptDir(targetDir)];
+}
+
+/** Installers moved out of the bundle folders as soon as they are built (see keepInstallers). */
+function keptDir(targetDir) {
+  return path.join(targetDir, 'release-installers');
+}
+
+/**
+ * A tauri build empties its bundle folders first, so building Autopilot after Altar Studio (same
+ * target folder) would delete Altar Studio's installers. Each app's are moved aside right after
+ * its build; findInstallers looks there too. The fresh build replaces a kept installer of the same
+ * name (an earlier build of this version, say Autopilot's when its version did not change).
+ */
+function keepInstallers(targetDir, version, autopilot) {
+  const kept = keptDir(targetDir);
+  fs.mkdirSync(kept, { recursive: true });
+  const built = bundleDirs(targetDir).filter((d) => d !== kept);
+  for (const f of findIn(built, version, autopilot)) {
+    fs.renameSync(f.path, path.join(kept, path.basename(f.path)));
+  }
+}
+
+/** Remove kept installers of a version about to be built again, so none from an older build is uploaded. */
+function dropKeptInstallers(targetDir, version, autopilot) {
+  for (const f of findIn([keptDir(targetDir)], version, autopilot)) fs.rmSync(f.path, { force: true });
+}
+
+/** A tauri.conf.json at a commit, or null when the file is not there. */
+function confAt(commit, file) {
+  try {
+    return JSON.parse(git(['show', `${commit}:${file}`]));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -196,8 +258,27 @@ function removeWorktree(dir) {
   spawnSync('git', ['worktree', 'prune'], { cwd: ROOT });
 }
 
-/** Builds from a clean worktree at the tagged commit, never from the current checkout. */
-function build(tag, commit, targetDir) {
+/** Runs one app's tauri builds for this machine (retrying a failed macOS dmg step once). */
+function buildApp(label, cwd, version, env) {
+  for (const args of buildTargets(version)) {
+    log(`Building ${label} ${version}: ${args.join(' ')}`);
+    const cmd = ['run', 'tauri', 'build', '--', ...args];
+    if (run('npm', cmd, { cwd, env })) continue;
+    if (process.platform === 'darwin') {
+      detachLeftoverDmgs();
+      log('Build failed; retrying once.');
+      if (run('npm', cmd, { cwd, env })) continue;
+    }
+    throw new ReleaseError(`${label}: tauri build ${args.join(' ')} failed.`);
+  }
+}
+
+/**
+ * Builds from a clean worktree at the tagged commit, never from the current
+ * checkout: Altar Studio, then Autopilot when `autopilotVersion` is set. Both
+ * share the Rust target folder; Autopilot uses Altar Studio's node_modules.
+ */
+function build(tag, commit, targetDir, version, autopilotVersion) {
   const dir = path.join(os.tmpdir(), `altar-release-${tag}`);
   removeWorktree(dir);
   git(['worktree', 'add', '--detach', dir, commit]);
@@ -208,31 +289,45 @@ function build(tag, commit, targetDir) {
     for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete env[k];
 
     if (!run('npm', ['ci'], { cwd: dir, env })) throw new ReleaseError('npm ci failed in the release worktree.');
-    for (const args of buildTargets()) {
-      const cmd = ['run', 'tauri', 'build', '--', ...args];
-      if (run('npm', cmd, { cwd: dir, env })) continue;
-      if (process.platform === 'darwin') {
-        detachLeftoverDmgs();
-        log('Build failed; retrying once.');
-        if (run('npm', cmd, { cwd: dir, env })) continue;
-      }
-      throw new ReleaseError(`tauri build ${args.join(' ')} failed.`);
+    dropKeptInstallers(targetDir, version, false);
+    if (autopilotVersion) dropKeptInstallers(targetDir, autopilotVersion, true);
+    buildApp('Altar Studio', dir, version, env);
+    keepInstallers(targetDir, version, false);
+    if (autopilotVersion) {
+      buildApp(AUTOPILOT.name, path.join(dir, AUTOPILOT.dir), autopilotVersion, env);
+      keepInstallers(targetDir, autopilotVersion, true);
     }
   } finally {
     removeWorktree(dir);
   }
 }
 
-/** This version's installers from this machine's bundle folders, renamed the way GitHub names assets. */
-function findInstallers(targetDir, version) {
-  const versionRe = new RegExp(`(^|[_-])${version.replace(/[.]/g, '\\.')}([_-]|$)`);
+/** The pattern for a version in installer names. RPMs write a pre-release as 1.2.3~beta.1. */
+function versionPattern(version) {
+  const [main, pre] = version.split(/-(.*)/s);
+  const escape = (v) => v.replace(/[.]/g, '\\.');
+  return new RegExp(`(^|[_-])${escape(main)}${pre ? `[-~]${escape(pre)}` : ''}([_-]|$)`);
+}
+
+/**
+ * One app's installers for a version, from this machine's bundle folders,
+ * renamed the way GitHub names assets. Altar Studio's and Autopilot's land in
+ * the same folders and are told apart by name.
+ */
+function findInstallers(targetDir, version, autopilot = false) {
+  return findIn(bundleDirs(targetDir), version, autopilot);
+}
+
+/** One app's installers for a version in these folders (see findInstallers). */
+function findIn(dirs, version, autopilot = false) {
+  const versionRe = versionPattern(version);
   const files = [];
-  for (const dir of bundleDirs(targetDir)) {
+  for (const dir of dirs) {
     if (!fs.existsSync(dir)) continue;
     for (const name of fs.readdirSync(dir)) {
       const ext = path.extname(name);
       if (!['.dmg', '.exe', '.msi', '.deb', '.rpm', '.AppImage'].includes(ext)) continue;
-      if (!versionRe.test(name)) continue;
+      if (!versionRe.test(name) || isAutopilot(name) !== autopilot) continue;
       files.push({ path: path.join(dir, name), name: name.replace(/\s+/g, '.') });
     }
   }
@@ -247,8 +342,14 @@ function platformRank(name) {
   return i < 0 ? PLATFORMS.length : i;
 }
 
-function releaseText({ productName, tag, commit, notes, downloads }) {
-  const sorted = [...downloads].sort((a, b) => platformRank(a.name) - platformRank(b.name) || a.name.localeCompare(b.name));
+function releaseText({ productName, tag, commit, notes, downloads, autopilotVersion }) {
+  const sort = (list) => [...list].sort((a, b) => platformRank(a.name) - platformRank(b.name) || a.name.localeCompare(b.name));
+  const line = (d) => `${PLATFORMS[platformRank(d.name)]?.[1] ?? d.name}: ${d.url}`;
+  const sorted = sort(downloads.filter((d) => !isAutopilot(d.name)));
+  const autopilot = sort(downloads.filter((d) => isAutopilot(d.name)));
+  const autopilotSection = autopilot.length
+    ? ['', `${AUTOPILOT.name}${autopilotVersion ? ` ${autopilotVersion}` : ''} (optional, follows the service by listening)`, ...autopilot.map(line)]
+    : [];
   return [
     `${productName} ${tag}`,
     '',
@@ -260,7 +361,8 @@ function releaseText({ productName, tag, commit, notes, downloads }) {
     ...notes.lines,
     '',
     'Downloads',
-    ...sorted.map((d) => `${PLATFORMS[platformRank(d.name)]?.[1] ?? d.name}: ${d.url}`),
+    ...sorted.map(line),
+    ...autopilotSection,
     '',
   ].join('\n');
 }
@@ -302,13 +404,14 @@ async function uploadFile(client, bucket, key, body, contentType, size) {
   await upload.done();
 }
 
-async function listNames(client, bucket, prefix) {
+/** The objects under a prefix, as { name (after the prefix), size }. */
+async function listObjects(client, bucket, prefix) {
   const { ListObjectsV2Command } = await import('@aws-sdk/client-s3');
   const names = [];
   let token;
   do {
     const res = await client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: token }));
-    for (const o of res.Contents ?? []) names.push(o.Key.slice(prefix.length));
+    for (const o of res.Contents ?? []) names.push({ name: o.Key.slice(prefix.length), size: o.Size });
     token = res.IsTruncated ? res.NextContinuationToken : undefined;
   } while (token);
   return names;
@@ -326,31 +429,55 @@ async function release({ tag, sha }, r2) {
   }
   const notes = whatsNew(sha, commit);
   const targetDir = process.env.CARGO_TARGET_DIR || path.join(ROOT, 'src-tauri', 'target');
-
-  if (skipBuild) {
-    log(`Skipping the build; using ${version} installers already in ${targetDir}.`);
-  } else {
-    log(`Building ${tag} (${commit.slice(0, 7)}) for ${process.platform}. The push waits until the upload finishes.`);
-    build(tag, commit, targetDir);
-  }
-
-  const files = findInstallers(targetDir, version);
-  if (!files.length) throw new ReleaseError(`No ${version} installers found in ${bundleDirs(targetDir).join(', ')}.`);
+  // Autopilot ships beside Altar Studio from the commit that has it, under its own version.
+  const autopilotConf = skipAutopilot ? null : confAt(commit, AUTOPILOT.conf);
+  const autopilotVersion = autopilotConf?.version ?? null;
+  if (autopilotVersion) log(`${AUTOPILOT.name} ${autopilotVersion} ships with ${tag}.`);
 
   // Same layout on R2 and locally: releases/<tag>/build/<platform>/<installer>
   // and releases/<tag>/release.txt.
   const prefix = `releases/${tag}/`;
-  const platformName = PLATFORM_DIRS[process.platform] ?? process.platform;
+  const platformName = linux ? 'Linux' : (PLATFORM_DIRS[process.platform] ?? process.platform);
   const buildDir = `build/${platformName}/`;
+  const localRelease = path.join(ROOT, prefix);
+  // --linux: the packages release-linux.sh built (in Docker) are already in the release folder.
+  const find = (v, autopilot) => (linux ? findIn([path.join(localRelease, buildDir)], v, autopilot) : findInstallers(targetDir, v, autopilot));
+
+  if (indexOnly && dryRun) throw new ReleaseError('--index-only writes to the bucket; it has no dry run.');
+  if (indexOnly) {
+    log(`Rewriting ${TXT_NAME}${tag.includes('-') ? ` and ${BETA_KEY}` : ''} from the installers already in the bucket.`);
+  } else if (linux) {
+    log(`Uploading the Linux packages in ${path.relative(ROOT, path.join(localRelease, buildDir))}.`);
+  } else if (skipBuild) {
+    log(`Skipping the build; using installers already in ${targetDir}.`);
+  } else {
+    log(`Building ${tag} (${commit.slice(0, 7)}) for ${process.platform}. The push waits until the upload finishes.`);
+    build(tag, commit, targetDir, version, autopilotVersion);
+  }
+
+  const studioFiles = indexOnly ? [] : find(version, false);
+  if (!indexOnly && !studioFiles.length) {
+    throw new ReleaseError(`No ${version} installers found in ${linux ? path.join(localRelease, buildDir) : bundleDirs(targetDir).join(', ')}.`);
+  }
+  const autopilotFiles = autopilotVersion && !indexOnly ? find(autopilotVersion, true) : [];
+  if (autopilotVersion && !indexOnly && !autopilotFiles.length) {
+    throw new ReleaseError(`No ${AUTOPILOT.name} ${autopilotVersion} installers found. Build it, or release without it: RELEASE_SKIP_AUTOPILOT=1.`);
+  }
+  const files = [...studioFiles, ...autopilotFiles];
+
   const publicBase = r2.R2_PUBLIC_URL.replace(/\/+$/, '');
   const urlFor = (name) => `${publicBase}/${prefix}${name.split('/').map(encodeURIComponent).join('/')}`;
-  const localRelease = path.join(ROOT, prefix);
 
   fs.mkdirSync(path.join(localRelease, buildDir), { recursive: true });
-  for (const f of files) fs.copyFileSync(f.path, path.join(localRelease, buildDir, f.name));
+  for (const f of files) {
+    const dest = path.join(localRelease, buildDir, f.name);
+    if (path.resolve(f.path) !== path.resolve(dest)) fs.copyFileSync(f.path, dest);
+  }
 
   let client;
   let names = files.map((f) => buildDir + f.name);
+  /** Every installer of this tag in the bucket, as { name: 'build/<platform>/<file>', size }. */
+  let inBucket = [];
   if (dryRun) {
     log(`Dry run: would upload ${names.join(', ')} to ${r2.R2_BUCKET}/${prefix}`);
   } else {
@@ -362,7 +489,9 @@ async function release({ tag, sha }, r2) {
       await uploadFile(client, r2.R2_BUCKET, prefix + buildDir + f.name, fs.createReadStream(f.path), type, size);
     }
     // Every platform's builds, so installers another machine uploaded stay listed.
-    names = (await listNames(client, r2.R2_BUCKET, prefix + 'build/')).map((n) => 'build/' + n);
+    inBucket = (await listObjects(client, r2.R2_BUCKET, prefix + 'build/')).map((o) => ({ ...o, name: 'build/' + o.name }));
+    names = inBucket.map((o) => o.name);
+    if (indexOnly && !names.length) throw new ReleaseError(`Nothing is uploaded for ${tag} yet (${prefix}build/ is empty).`);
   }
 
   const text = releaseText({
@@ -371,6 +500,7 @@ async function release({ tag, sha }, r2) {
     commit,
     notes,
     downloads: names.map((name) => ({ name, url: urlFor(name) })),
+    autopilotVersion,
   });
   const localTxt = path.join(localRelease, TXT_NAME);
   fs.writeFileSync(localTxt, text);
@@ -384,15 +514,24 @@ async function release({ tag, sha }, r2) {
   if (dryRun) return;
   if (tag.includes('-')) {
     log(`${tag} is a pre-release, so ${LATEST_KEY} is left alone.`);
+    const written = await updateBeta(client, r2.R2_BUCKET, { tag, version, commit, autopilotVersion, notes: urlFor(TXT_NAME), inBucket, urlFor });
+    if (written) log(`The website's beta section now offers ${tag} for ${written.join(', ')}: ${publicBase}/${BETA_KEY}`);
     return;
   }
+  if (indexOnly) {
+    log(`${LATEST_KEY} is only updated by an upload, so it is left alone.`);
+    return;
+  }
+  const listed = (list) => list.map((f) => ({ name: f.name, url: urlFor(buildDir + f.name), size: fs.statSync(f.path).size }));
   const updated = await updateLatest(client, r2.R2_BUCKET, platformName, {
     version,
     tag,
     commit,
     date: new Date().toISOString(),
     notes: urlFor(TXT_NAME),
-    files: files.map((f) => ({ name: f.name, url: urlFor(buildDir + f.name), size: fs.statSync(f.path).size })),
+    // Altar Studio's installers only, as the website expects; Autopilot's have their own entry.
+    files: listed(studioFiles),
+    ...(autopilotFiles.length ? { autopilot: { version: autopilotVersion, files: listed(autopilotFiles) } } : {}),
   });
   if (updated) log(`Website download links now point at ${tag} for ${platformName}: ${publicBase}/${LATEST_KEY}`);
 }
@@ -403,12 +542,85 @@ async function putSmall(client, bucket, key, body, contentType) {
   await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType, CacheControl: 'no-cache' }));
 }
 
-/** Compares x.y.z versions: negative when a is older than b. */
+/**
+ * Compares versions the semver way: negative when a is older than b. x.y.z first; then a
+ * pre-release is older than its release, and pre-releases compare part by part
+ * (0.3.0-beta.10 is newer than 0.3.0-beta.9).
+ */
 function compareVersions(a, b) {
-  const pa = a.split('.').map(Number);
-  const pb = b.split('.').map(Number);
-  for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return (pa[i] || 0) - (pb[i] || 0);
+  const [ca, pa = ''] = splitVersion(a);
+  const [cb, pb = ''] = splitVersion(b);
+  const na = ca.split('.').map(Number);
+  const nb = cb.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (na[i] !== nb[i]) return (na[i] || 0) - (nb[i] || 0);
+  if (pa === pb) return 0;
+  if (!pa || !pb) return pa ? -1 : 1;
+  const xa = pa.split('.');
+  const xb = pb.split('.');
+  for (let i = 0; i < Math.max(xa.length, xb.length); i++) {
+    if (xa[i] === undefined || xb[i] === undefined) return xa[i] === undefined ? -1 : 1;
+    if (xa[i] === xb[i]) continue;
+    const numA = /^\d+$/.test(xa[i]);
+    const numB = /^\d+$/.test(xb[i]);
+    if (numA && numB) return Number(xa[i]) - Number(xb[i]);
+    if (numA !== numB) return numA ? -1 : 1;
+    return xa[i] < xb[i] ? -1 : 1;
+  }
   return 0;
+}
+
+function splitVersion(v) {
+  const i = v.indexOf('-');
+  return i < 0 ? [v] : [v.slice(0, i), v.slice(i + 1)];
+}
+
+/**
+ * releases/beta.json is what the website's beta section reads: the newest pre-release, with every
+ * platform it has in the bucket (written whole each time, from the bucket's listing, so a platform
+ * uploaded from another machine is picked up). An older tag never replaces a newer one.
+ * Returns the platforms written, or null when it was left alone.
+ */
+async function updateBeta(client, bucket, { tag, version, commit, autopilotVersion, notes, inBucket, urlFor }) {
+  const current = await readJson(client, bucket, BETA_KEY);
+  if (current?.version && compareVersions(current.version, version) > 0) {
+    log(`${BETA_KEY} stays at ${current.version}, which is newer than ${version}.`);
+    return null;
+  }
+  const date = new Date().toISOString();
+  const platforms = {};
+  for (const o of inBucket) {
+    const [, platform, name] = o.name.split('/');
+    if (!platform || !name) continue;
+    const entry = (platforms[platform] ??= {
+      version,
+      tag,
+      commit,
+      date: current?.tag === tag ? (current.platforms?.[platform]?.date ?? date) : date,
+      notes,
+      files: [],
+    });
+    const file = { name, url: urlFor(o.name), size: o.size };
+    if (isAutopilot(name)) {
+      if (autopilotVersion) (entry.autopilot ??= { version: autopilotVersion, files: [] }).files.push(file);
+    } else {
+      entry.files.push(file);
+    }
+  }
+  const next = { version, tag, updated: date, notes, ...(autopilotVersion ? { autopilotVersion } : {}), platforms };
+  await putSmall(client, bucket, BETA_KEY, `${JSON.stringify(next, null, 2)}\n`, 'application/json; charset=utf-8');
+  return Object.keys(platforms);
+}
+
+/** A JSON object in the bucket, or null when it isn't there. */
+async function readJson(client, bucket, key) {
+  const { GetObjectCommand } = await import('@aws-sdk/client-s3');
+  try {
+    const res = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+    return JSON.parse(await res.Body.transformToString());
+  } catch (err) {
+    if (err.name !== 'NoSuchKey' && err.$metadata?.httpStatusCode !== 404) throw err;
+    return null;
+  }
 }
 
 /**
@@ -444,7 +656,7 @@ async function main() {
   let releases;
   if (fromHook) {
     if (process.stdin.isTTY) {
-      console.log('Usage: npm run release:upload -- v1.2.3 [--dry-run] [--skip-build]');
+      console.log('Usage: npm run release:upload -- v1.2.3 [--dry-run] [--skip-build] [--index-only]');
       return 1;
     }
     releases = tagsFromPush();

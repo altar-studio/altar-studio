@@ -10,6 +10,7 @@ import { assetUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { acquireCamera, markTally, releaseCamera } from "./camera";
 import { KeyedVideo } from "./keyer";
+import { SungLineContext, sungTextLine } from "./sungLine";
 
 export type RenderMode = "thumb" | "preview" | "live" | "audience";
 
@@ -94,7 +95,7 @@ function textAnimOf(t: LtTimeline | null): TextAnim | undefined {
   return { mode: "in", effect: t.motion.text, delay: t.textDelay, speed: t.motion.speed };
 }
 
-export function TextBlock({ text, showOverflow, anim }: { text: RenderText; showOverflow?: boolean; anim?: TextAnim }) {
+export function TextBlock({ text, showOverflow, anim, sung }: { text: RenderText; showOverflow?: boolean; anim?: TextAnim; sung?: { line: number; color: string } | null }) {
   if (anim === "hidden") return null;
   // A shortened blank line, as the layout measured it.
   const blankEm = text.blankLine !== undefined ? text.blankLine * text.style.lineHeight : undefined;
@@ -119,7 +120,15 @@ export function TextBlock({ text, showOverflow, anim }: { text: RenderText; show
           <AnimatedText lines={text.lines} effect={anim.effect} mode={anim.mode} delay={anim.delay} speed={anim.speed} nowrap prefix={verse} blankLineEm={blankEm} />
         ) : (
           text.lines.map((l, i) => (
-            <div key={i} style={blankEm !== undefined && !l.trim() ? { height: `${blankEm}em` } : { whiteSpace: "pre-wrap", minHeight: "1em" }}>
+            <div
+              key={i}
+              style={
+                blankEm !== undefined && !l.trim()
+                  ? { height: `${blankEm}em` }
+                  : // The line being sung takes the color; the others fade back as the singer moves on.
+                    { whiteSpace: "pre-wrap", minHeight: "1em", transition: "color 250ms ease-out", ...(sung?.line === i && { color: sung.color }) }
+              }
+            >
               {verse(i)}
               {l}
             </div>
@@ -628,6 +637,10 @@ export function SlideContent({
   const showRest = lt !== "only";
   const showText = isLt ? showLt : showRest;
   const textAnim = textAnimOf(timeline);
+  // The line being sung, when this is the live slide Autopilot follows (an option).
+  const sungCtx = React.useContext(SungLineContext);
+  const sungAt = sungCtx && sungCtx.slideId === slide.id && mode !== "thumb" ? sungTextLine(slide, sungCtx.line) : null;
+  const sung = sungAt !== null && sungCtx ? { line: sungAt, color: sungCtx.color } : null;
   return (
     <LtTimelineContext.Provider value={timeline}>
       {showRest && split === "draw" && <SplitSide slide={slide} mode={mode} clearText={clearText} />}
@@ -657,7 +670,7 @@ export function SlideContent({
       )}
       {showRest && slide.marquee && <Marquee marquee={slide.marquee} animate={mode !== "thumb" && !still} hideText={clearText} />}
       {showText && !clearText && slide.heading && <TextBlock text={slide.heading} showOverflow={showOverflow} anim={textAnim} />}
-      {showText && !clearText && slide.text && <TextBlock text={slide.text} showOverflow={showOverflow} anim={textAnim} />}
+      {showText && !clearText && slide.text && <TextBlock text={slide.text} showOverflow={showOverflow} anim={textAnim} sung={sung} />}
       {showText && !clearText && slide.footer && textAnim !== "hidden" && (
         <div
           className="absolute flex items-end"
