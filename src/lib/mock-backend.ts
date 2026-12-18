@@ -552,7 +552,7 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "mcp_status":
     case "mcp_set":
     case "mcp_new_token":
-      return { enabled: false, running: false, port: 47821, url: "http://127.0.0.1:47821/mcp", token: "browser-preview", error: null };
+      return { enabled: false, running: false, port: 47821, url: "http://127.0.0.1:47821/mcp", token: "browser-preview", error: null, exe: "/Applications/Altar Studio.app/Contents/MacOS/altar-studio" };
     /* ---------------- Autopilot (needs the desktop app) ---------------- */
     case "autopilot_status":
     case "autopilot_pause":

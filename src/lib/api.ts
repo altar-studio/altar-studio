@@ -319,6 +319,8 @@ export interface McpStatus {
   url: string;
   token: string;
   error?: string | null;
+  /** This program, for assistants that start a program (Claude Desktop). */
+  exe: string;
 }
 
 /** Network mode: how Autopilot on another computer finds and trusts this one. */

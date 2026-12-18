@@ -69,6 +69,8 @@ pub struct McpStatus {
     pub url: String,
     pub token: String,
     pub error: Option<String>,
+    /// This program, for assistants that start a program instead of connecting to an address.
+    pub exe: String,
 }
 
 fn dir(app: &AppHandle) -> AppResult<PathBuf> {
@@ -111,6 +113,7 @@ fn status(app: &AppHandle) -> McpStatus {
         url: format!("http://127.0.0.1:{port}/mcp"),
         token: config.token,
         error: inner.error.clone(),
+        exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
     }
 }
 

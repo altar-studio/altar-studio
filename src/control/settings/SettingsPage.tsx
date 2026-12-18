@@ -957,6 +957,7 @@ function AssistantSettings() {
     );
   if (!st) return null;
   const claudeCode = `claude mcp add --transport http altar-studio ${st.url} --header "Authorization: Bearer ${st.token}"`;
+  const claudeDesktop = JSON.stringify({ mcpServers: { "altar-studio": { command: st.exe, args: ["--mcp-stdio"] } } }, null, 2);
   return (
     <Page
       title="AI assistant"
@@ -994,6 +995,15 @@ function AssistantSettings() {
                 >
                   New key
                 </Button>
+              </div>
+            </Field>
+            <Field
+              label="Connect Claude Desktop"
+              hint="In Claude Desktop open Settings → Developer → Edit Config, paste this into claude_desktop_config.json (add the altar-studio entry if the file already has mcpServers), save and restart Claude Desktop. Altar Studio must be running. It needs no key: it uses this computer's settings."
+            >
+              <div className="flex gap-2">
+                <textarea readOnly value={claudeDesktop} rows={7} className="w-full rounded-md border border-hairline bg-transparent p-2 font-mono text-xs" />
+                <Button size="sm" variant="secondary" onClick={() => void copy(claudeDesktop, "Claude Desktop settings")}>Copy</Button>
               </div>
             </Field>
             <Field label="Connect Claude Code" hint="Run this once in a terminal. Other assistants need the address and key above, sent as an Authorization: Bearer header.">

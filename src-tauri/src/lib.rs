@@ -20,6 +20,7 @@ mod error;
 mod graphics;
 mod library;
 mod mcp;
+mod mcp_bridge;
 mod outputs;
 mod permissions;
 mod package;
@@ -50,6 +51,10 @@ impl AppState {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // `altar-studio --mcp-stdio`: the bridge for assistants that start a program (mcp_bridge.rs).
+    if std::env::args().any(|a| a == "--mcp-stdio") {
+        return mcp_bridge::run();
+    }
     let launched = std::time::Instant::now();
     let mut context = tauri::generate_context!();
     let graphics = graphics::configure(&mut context);
