@@ -8,7 +8,7 @@
 // aarch64 and x86_64 each get the matching decoder.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -26,7 +26,9 @@ console.log(`[decoder] cargo ${args.join(" ")}`);
 execFileSync("cargo", args, { stdio: "inherit" });
 
 const profile = debug ? "debug" : "release";
-const built = triple !== host ? join(crate, "target", triple, profile, `altar-decoder${exe}`) : join(crate, "target", profile, `altar-decoder${exe}`);
+// Cargo builds into CARGO_TARGET_DIR when it is set (the release scripts share one target folder).
+const targetDir = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : join(crate, "target");
+const built = triple !== host ? join(targetDir, triple, profile, `altar-decoder${exe}`) : join(targetDir, profile, `altar-decoder${exe}`);
 const dest = join(root, "src-tauri", "binaries", `altar-decoder-${triple}${exe}`);
 mkdirSync(dirname(dest), { recursive: true });
 copyFileSync(built, dest);
