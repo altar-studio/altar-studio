@@ -549,6 +549,10 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "speech_stop":
       mockSpeechStop();
       return null;
+    case "mcp_status":
+    case "mcp_set":
+    case "mcp_new_token":
+      return { enabled: false, running: false, port: 47821, url: "http://127.0.0.1:47821/mcp", token: "browser-preview", error: null };
     /* ---------------- Autopilot (needs the desktop app) ---------------- */
     case "autopilot_status":
     case "autopilot_pause":

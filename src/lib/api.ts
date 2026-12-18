@@ -212,6 +212,10 @@ export const api = {
   autopilotPairStart: () => invoke<AutopilotStatus>("autopilot_pair_start"),
   autopilotPairCancel: () => invoke<AutopilotStatus>("autopilot_pair_cancel"),
   autopilotUnpair: (deviceId: string) => invoke<AutopilotStatus>("autopilot_unpair", { deviceId }),
+  /* MCP server: lets an AI assistant prepare material (never Live) */
+  mcpStatus: () => invoke<McpStatus>("mcp_status"),
+  mcpSet: (enabled: boolean) => invoke<McpStatus>("mcp_set", { enabled }),
+  mcpNewToken: () => invoke<McpStatus>("mcp_new_token"),
   /** An Autopilot request finished without going Live: in Preview, or not done (`refusal`). */
   autopilotRequestDone: (requestId: string, previewed: boolean, refusal?: string) =>
     invoke<void>("autopilot_request_done", { requestId, previewed, refusal: refusal ?? null }),
@@ -306,6 +310,15 @@ export interface AutopilotKindTrack {
   outcomes: number;
   right: number;
   need: number;
+}
+
+export interface McpStatus {
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  url: string;
+  token: string;
+  error?: string | null;
 }
 
 /** Network mode: how Autopilot on another computer finds and trusts this one. */

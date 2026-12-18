@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Toaster } from "sonner";
-import { api, errorMessage } from "@/lib/api";
+import { api, errorMessage, listen } from "@/lib/api";
+import type { ResourceKind } from "@/lib/types";
 import { BRAND, MARK_LIT, MARK_PATHS, MARK_PATHS_COMPACT } from "@/lib/brand";
 import { hideSplash } from "@/lib/splash";
 import { cn } from "@/lib/utils";
@@ -23,6 +24,7 @@ import { FirstRun } from "./FirstRun";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { OutputsDialog } from "./OutputsDialog";
 import { EditorHost } from "./editors/EditorHost";
+import { notifyLibraryChanged } from "./resources/SongsPanel";
 import { DocumentImportDialog } from "./import/DocumentImportDialog";
 import { useSpeech } from "@/state/speech";
 import { useAutopilot } from "@/state/autopilot";
@@ -47,6 +49,16 @@ export function ControlApp() {
       const ws = useWorkspace.getState();
       if (!ws.ready) return;
       cleanup = await usePresent.getState().init();
+      // An AI assistant prepared something through the MCP server: show it without a restart.
+      const stopLibrary = await listen<{ kind: ResourceKind }>("library:changed", ({ kind }) => {
+        void useWorkspace.getState().reloadKind(kind);
+        notifyLibraryChanged();
+      });
+      const stopPresent = cleanup;
+      cleanup = () => {
+        stopPresent?.();
+        stopLibrary();
+      };
       void useSpeech.getState().init().catch((e) => console.error("Listening unavailable:", errorMessage(e)));
       void useAutopilot
         .getState()

@@ -37,7 +37,7 @@ quick-xml = "0.37"
 altar-speech = { path = "../crates/altar-speech" }
 # The Autopilot Link (autopilot.rs): a WebSocket server the Autopilot app connects to.
 autopilot-link = { path = "../crates/autopilot-link" }
-tokio = { version = "1", features = ["net", "sync", "time", "macros", "rt"] }
+tokio = { version = "1", features = ["net", "sync", "time", "macros", "rt", "io-util"] }
 tokio-tungstenite = "0.30"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # Network mode: announce Altar Studio on the local network (Bonjour / mDNS), list its addresses.

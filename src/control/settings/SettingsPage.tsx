@@ -1,7 +1,7 @@
 /* Settings: church profile, displays, presentation behaviour, confidence, Bibles, workspace storage
  * and backups, shortcuts and about (spec "Navigation and first run"). */
 import * as React from "react";
-import { Archive, BookOpen, Building2, Download, ExternalLink, FileInput, FolderOpen, Info, Keyboard, Mic, Monitor, Moon, Paintbrush, PanelBottom, Presentation, Radio, RotateCcw, ScreenShare, Square, Sun, Trash2, Upload, Volume2 } from "lucide-react";
+import { Archive, BookOpen, Building2, Download, ExternalLink, FileInput, FolderOpen, Info, Keyboard, Mic, Monitor, Moon, Paintbrush, PanelBottom, Presentation, Radio, RotateCcw, Sparkles, ScreenShare, Square, Sun, Trash2, Upload, Volume2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,7 +21,7 @@ import { DEFAULT_SPEECH_MODEL, useSpeech } from "@/state/speech";
 import { useAutopilot } from "@/state/autopilot";
 import { DEFAULT_SUNG_COLOR } from "@/state/sungLine";
 import { KIND_NAME, earnedText } from "../present/AutopilotPill";
-import type { AutopilotKind } from "@/lib/api";
+import type { AutopilotKind, McpStatus } from "@/lib/api";
 import { DownloadProgress, LevelMeter, SilentWarning, downloadSpeechModel, installSpeechModelFromFile, toggleListening } from "../resources/Listening";
 import { OutputsPanel } from "../OutputsDialog";
 import { SHORTCUTS } from "../keyboard";
@@ -41,6 +41,7 @@ const TABS = [
   { id: "bibles", label: "Bibles", icon: BookOpen },
   { id: "listening", label: "Listening", icon: Mic },
   { id: "autopilot", label: "Autopilot", icon: Radio },
+  { id: "assistant", label: "AI assistant", icon: Sparkles },
   { id: "import", label: "Document import", icon: FileInput },
   { id: "workspace", label: "Workspace & backups", icon: Archive },
   { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
@@ -92,6 +93,7 @@ export function SettingsPage() {
           {tab === "bibles" && <BibleSettings />}
           {tab === "listening" && <ListeningSettings />}
           {tab === "autopilot" && <AutopilotSettings />}
+          {tab === "assistant" && <AssistantSettings />}
           {tab === "import" && <ImportSettings />}
           {tab === "workspace" && <WorkspaceSettings />}
           {tab === "shortcuts" && <ShortcutSettings />}
@@ -935,6 +937,83 @@ function ListeningSettings() {
           <li>“Verse 17” after “John 3:16” is read as John 3:17. A chapter heard without a verse opens in the chapter browser.</li>
           <li>The green light in the control bar shows when the microphone is on.</li>
         </ul>
+      </Card>
+    </Page>
+  );
+}
+
+/* ---------------- AI assistant (MCP) ---------------- */
+
+function AssistantSettings() {
+  const [st, setSt] = React.useState<McpStatus | null>(null);
+  const act = (what: string, p: Promise<McpStatus>) => p.then(setSt).catch((e) => toast.error(`Could not ${what}`, { description: errorMessage(e) }));
+  React.useEffect(() => {
+    api.mcpStatus().then(setSt).catch((e) => console.error("MCP status unavailable:", errorMessage(e)));
+  }, []);
+  const copy = (text: string, what: string) =>
+    navigator.clipboard.writeText(text).then(
+      () => toast.success(`Copied the ${what}`),
+      () => toast.error("Could not copy", { description: "Select the text and copy it yourself." }),
+    );
+  if (!st) return null;
+  const claudeCode = `claude mcp add --transport http altar-studio ${st.url} --header "Authorization: Bearer ${st.token}"`;
+  return (
+    <Page
+      title="AI assistant"
+      description="Let an AI assistant such as Claude prepare material for you: write The Word, prayers and slides, quote scripture exactly, and restyle lower thirds to match your church. It can only prepare: it cannot put anything on the screen or change the schedule."
+    >
+      <Card>
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <div className="font-semibold">Allow an assistant to connect</div>
+            <div className="text-xs text-muted-foreground">
+              Off by default. When on, only programs on this computer that have the key below can connect.
+            </div>
+          </div>
+          <Switch checked={st.enabled} onCheckedChange={(v) => void act(v ? "switch it on" : "switch it off", api.mcpSet(v))} />
+        </div>
+        {st.error && <div className="text-xs text-destructive">{st.error}</div>}
+        {st.enabled && st.running && (
+          <div className="flex flex-col gap-3">
+            <Field label="Address">
+              <div className="flex gap-2">
+                <Input readOnly value={st.url} className="font-mono text-xs" />
+                <Button size="sm" variant="secondary" onClick={() => void copy(st.url, "address")}>Copy</Button>
+              </div>
+            </Field>
+            <Field label="Key" hint="Treat it like a password. Anyone with it, on this computer, can add and edit your library items.">
+              <div className="flex gap-2">
+                <Input readOnly type="password" value={st.token} className="font-mono text-xs" />
+                <Button size="sm" variant="secondary" onClick={() => void copy(st.token, "key")}>Copy</Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={async () => {
+                    if (await confirmDialog("Every assistant already connected will need the new key.", "Make a new key?")) void act("make a new key", api.mcpNewToken());
+                  }}
+                >
+                  New key
+                </Button>
+              </div>
+            </Field>
+            <Field label="Connect Claude Code" hint="Run this once in a terminal. Other assistants need the address and key above, sent as an Authorization: Bearer header.">
+              <div className="flex gap-2">
+                <Input readOnly type="password" value={claudeCode} className="font-mono text-xs" />
+                <Button size="sm" variant="secondary" onClick={() => void copy(claudeCode, "command")}>Copy</Button>
+              </div>
+            </Field>
+          </div>
+        )}
+      </Card>
+      <Card>
+        <div className="text-sm font-medium">What an assistant can do</div>
+        <ul className="list-disc pl-5 text-xs text-muted-foreground">
+          <li>Look at your themes, songs, presentations and lower thirds, and the church name.</li>
+          <li>Look up scripture from your installed Bibles, word for word.</li>
+          <li>Add a new sermon (The Word), prayer, slide set or announcement to the library, and edit one when it has the latest version.</li>
+          <li>Save a copy of a lower third in your colours and font. The original is never changed.</li>
+        </ul>
+        <div className="text-xs text-muted-foreground">It cannot go Live, change Preview or the schedule, or delete anything.</div>
       </Card>
     </Page>
   );

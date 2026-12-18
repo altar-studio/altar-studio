@@ -19,6 +19,7 @@ mod docparse;
 mod error;
 mod graphics;
 mod library;
+mod mcp;
 mod outputs;
 mod permissions;
 mod package;
@@ -68,12 +69,14 @@ pub fn run() {
         .manage(speech::SpeechState::default())
         .manage(autopilot::AutopilotState::default())
         .manage(decoder::DecoderState::default())
+        .manage(mcp::McpState::default())
         .setup(move |app| {
             if let Err(e) = workspace::open_initial(app.handle()) {
                 eprintln!("Failed to open workspace: {e}");
             }
             outputs::spawn_display_watch(app.handle().clone());
             autopilot::load_track(app.handle());
+            mcp::autostart(app.handle());
             #[cfg(debug_assertions)]
             autopilot::dev_autostart(app.handle());
             // Splash window first; it opens the control window after two seconds.
@@ -176,6 +179,9 @@ pub fn run() {
             autopilot_net::autopilot_pair_start,
             autopilot_net::autopilot_pair_cancel,
             autopilot_net::autopilot_unpair,
+            mcp::mcp_status,
+            mcp::mcp_set,
+            mcp::mcp_new_token,
             decoder::companion_state,
             decoder::decoder_sources,
             decoder::decoder_play,
