@@ -6,6 +6,8 @@ import type {
   Asset,
   BiblePack,
   Frame,
+  GraphicsInfo,
+  GraphicsMode,
   LiveState,
   LiveTarget,
   MonitorInfo,
@@ -172,6 +174,8 @@ export const api = {
   outputOpen: (role: "audience" | "confidence", monitorKey: string) => invoke<void>("output_open", { role, monitorKey }),
   outputClose: (role: "audience" | "confidence") => invoke<void>("output_close", { role }),
   outputIdentify: (seconds?: number) => invoke<void>("output_identify", { seconds }),
+  graphicsGet: () => invoke<GraphicsInfo>("graphics_get"),
+  graphicsSet: (mode: GraphicsMode) => invoke<void>("graphics_set", { mode }),
 
   /* Listening: offline speech-to-text for spoken scripture references */
   speechModels: () => invoke<SpeechModel[]>("speech_models"),

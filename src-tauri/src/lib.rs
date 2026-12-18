@@ -12,6 +12,7 @@ mod db;
 mod decoder;
 mod docparse;
 mod error;
+mod graphics;
 mod library;
 mod outputs;
 mod permissions;
@@ -44,6 +45,8 @@ impl AppState {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let launched = std::time::Instant::now();
+    let mut context = tauri::generate_context!();
+    let graphics = graphics::configure(&mut context);
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             use tauri::Manager;
@@ -55,6 +58,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
+        .manage(graphics)
         .manage(coordinator::Coordinator::default())
         .manage(speech::SpeechState::default())
         .manage(decoder::DecoderState::default())
@@ -137,6 +141,8 @@ pub fn run() {
             outputs::output_open,
             outputs::output_close,
             outputs::output_identify,
+            graphics::graphics_get,
+            graphics::graphics_set,
             speech::speech_models,
             speech::speech_model_download,
             speech::speech_model_cancel,
@@ -172,6 +178,6 @@ pub fn run() {
                 }
             }
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running Altar Studio");
 }

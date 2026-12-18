@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Badge, Field, Kbd, Label, ScrollArea, Slider, Switch } from "@/components/ui/misc";
 import { SimpleSelect } from "@/components/ui/menu";
 import { api, confirmDialog, errorMessage, inTauri, pickFiles, pickSavePath } from "@/lib/api";
-import { formatBytes, cn } from "@/lib/utils";
+import { formatBytes, cn, isWindows } from "@/lib/utils";
 import { BUNDLED_BIBLES, installBundledBible } from "@/lib/bundledBible";
 import { FX_OPTIONS } from "@/render/fx";
 import { ltMotionOf } from "@/render/defaults";
@@ -22,7 +22,7 @@ import { OutputsPanel } from "../OutputsDialog";
 import { SHORTCUTS } from "../keyboard";
 import { AssetPicker, AssetThumb, FontChoiceFields } from "../editors/shared";
 import { canZoomInterface, DEFAULT_INTERFACE, UI_FONTS, UI_HEADING_FONTS, UI_SCALES, useAppearance, type UiFontId, type UiHeadingFontId } from "@/state/appearance";
-import type { AppSettings, FontChoice, LowerThirdMotion, SplitCameraFit } from "@/lib/types";
+import type { AppSettings, FontChoice, GraphicsInfo, GraphicsMode, LowerThirdMotion, SplitCameraFit } from "@/lib/types";
 import { DEFAULT_PARSER_ID, PARSERS, parserOptions, type ParserDef, type ParserOption } from "@/lib/parsers";
 import { Logo, Wordmark } from "../ControlApp";
 
@@ -77,6 +77,7 @@ export function SettingsPage() {
           {tab === "displays" && (
             <Page title="Displays" description="Assign the audience projector and an optional stage display. Identify shows a numbered test pattern on every screen.">
               <OutputsPanel />
+              {inTauri && isWindows && <GraphicsSettings />}
             </Page>
           )}
           {tab === "presentation" && <PresentationSettings />}
@@ -108,6 +109,41 @@ function Page({ title, description, children }: { title: string; description?: s
 
 function Card({ children, className }: { children: React.ReactNode; className?: string }) {
   return <div className={cn("flex flex-col gap-4 rounded-xl border border-hairline bg-panel p-5", className)}>{children}</div>;
+}
+
+/** Which graphics card draws the app, on Windows computers with two. Saved per computer. */
+function GraphicsSettings() {
+  const [info, setInfo] = React.useState<GraphicsInfo | null>(null);
+  const refresh = () => api.graphicsGet().then(setInfo);
+  React.useEffect(() => {
+    refresh().catch((e) => console.error("Graphics setting unavailable:", errorMessage(e)));
+  }, []);
+  if (!info) return null;
+  return (
+    <Card>
+      <Field label="Graphics card" hint="For computers with two graphics cards, such as Intel and NVIDIA. The dedicated card is better for video, and uses more battery.">
+        <SimpleSelect<GraphicsMode>
+          value={info.mode}
+          onChange={(v) =>
+            void api
+              .graphicsSet(v)
+              .then(refresh)
+              .catch((e) => toast.error("Could not save the graphics card", { description: errorMessage(e) }))
+          }
+          options={[
+            { value: "auto", label: "Dedicated card when plugged in" },
+            { value: "dedicated", label: "Always the dedicated card" },
+            { value: "system", label: "Let Windows choose" },
+          ]}
+        />
+      </Field>
+      <p className={cn("text-xs", info.restartNeeded ? "text-warning" : "text-muted-foreground")}>
+        {info.restartNeeded
+          ? `Close and reopen Altar Studio to switch to ${info.dedicated ? "Windows' choice" : "the dedicated card"}.`
+          : `In use now: ${info.dedicated ? "the dedicated card" : "Windows' choice, usually the built-in graphics"}.`}
+      </p>
+    </Card>
+  );
 }
 
 function ChurchSettings() {

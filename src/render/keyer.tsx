@@ -259,9 +259,9 @@ export function loadVideoFrame(src: string, at = 0.4, timeoutMs = 6000): Promise
 /* ---------------- Component ---------------- */
 
 /**
- * A video drawn with a key applied. `live` plays and keys every frame on the GPU; otherwise one
- * representative frame is keyed on the CPU (thumbnails). Falls back to the plain video if keying
- * is not possible (no WebGL, tainted media).
+ * A video drawn with a key applied. `live` plays and keys every frame on the GPU, or on the CPU at
+ * a lower resolution when WebGL is unavailable; otherwise one representative frame is keyed on the
+ * CPU (thumbnails). Falls back to the plain video if keying is not possible (tainted media).
  */
 export function KeyedVideo({
   src,
@@ -283,6 +283,7 @@ export function KeyedVideo({
   const keyRef = React.useRef(keying);
   keyRef.current = keying;
   const [failed, setFailed] = React.useState(false);
+  const [cpu, setCpu] = React.useState(false);
 
   // Thumbnails: key a representative frame once.
   React.useEffect(() => {
@@ -309,34 +310,54 @@ export function KeyedVideo({
     };
   }, [live, src, keying.mode, keying.color, keying.tolerance, keying.softness, keying.spill]);
 
-  // Live: key every frame on the GPU.
+  // Live: key every frame.
   React.useEffect(() => {
     if (!live) return;
     const v = vRef.current;
     const c = cRef.current;
     if (!v || !c) return;
-    let keyer: GlKeyer | null = null;
-    try {
-      keyer = createGlKeyer(c);
-    } catch {
-      keyer = null;
-    }
+    const create = (): GlKeyer | null => {
+      if (cpu) return { draw: (video, key) => keyFrameCpu(video as HTMLVideoElement, key, c), dispose: () => {} };
+      try {
+        return createGlKeyer(c);
+      } catch {
+        return null;
+      }
+    };
+    let keyer = create();
     if (!keyer) {
-      setFailed(true);
+      setCpu(true);
       return;
     }
+    // A GPU process crash also takes the canvas's WebGL context; set it up again once it is back.
+    // After repeated crashes the browser refuses WebGL for a while, so do not wait for long.
+    let giveUp: ReturnType<typeof setTimeout> | undefined;
+    const onLost = (e: Event) => {
+      e.preventDefault(); // without this the browser never restores it
+      keyer = null;
+      giveUp = setTimeout(() => setCpu(true), 3000);
+    };
+    const onRestored = () => {
+      clearTimeout(giveUp);
+      keyer = create();
+      if (keyer) lastTime = -1; // draw the current frame even if the video is paused
+      else setCpu(true);
+    };
+    c.addEventListener("webglcontextlost", onLost);
+    c.addEventListener("webglcontextrestored", onRestored);
     let raf = 0;
     let lastTime = -1;
     let lastKey = "";
     const tick = () => {
       raf = requestAnimationFrame(tick);
+      if (!keyer) return;
       const k = keyRef.current;
       const sig = JSON.stringify(k);
       if (v.readyState < 2 || (v.currentTime === lastTime && sig === lastKey)) return;
       lastTime = v.currentTime;
       lastKey = sig;
       try {
-        keyer!.draw(v, k);
+        keyer.draw(v, k);
       } catch {
         cancelAnimationFrame(raf);
         setFailed(true);
@@ -345,9 +366,12 @@ export function KeyedVideo({
     raf = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(raf);
+      clearTimeout(giveUp);
+      c.removeEventListener("webglcontextlost", onLost);
+      c.removeEventListener("webglcontextrestored", onRestored);
       keyer?.dispose();
     };
-  }, [live, src]);
+  }, [live, src, cpu]);
 
   if (failed) return <video src={src} autoPlay={live} muted loop={loop} playsInline onEnded={onEnded} style={style} />;
   return (
@@ -365,7 +389,8 @@ export function KeyedVideo({
         // Kept in layout (not display:none) so the browser keeps decoding frames.
         style={{ ...style, opacity: 0, pointerEvents: "none" }}
       />
-      <canvas ref={cRef} style={style} />
+      {/* A canvas keeps its first kind of context, so the CPU needs a new one. */}
+      <canvas key={cpu ? "cpu" : "gpu"} ref={cRef} style={style} />
     </>
   );
 }

@@ -46,6 +46,7 @@ export function isTextInput(el: EventTarget | null): boolean {
 }
 
 export const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+export const isWindows = typeof navigator !== "undefined" && /Win/i.test(navigator.platform);
 
 export function debounce<A extends unknown[]>(fn: (...args: A) => void, ms: number) {
   let t: ReturnType<typeof setTimeout> | undefined;

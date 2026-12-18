@@ -68,6 +68,8 @@ const COMMANDS: &[&str] = &[
     "output_open",
     "output_close",
     "output_identify",
+    "graphics_get",
+    "graphics_set",
     "speech_models",
     "speech_model_download",
     "speech_model_cancel",

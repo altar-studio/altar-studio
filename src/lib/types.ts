@@ -462,6 +462,19 @@ export interface OverlayCue {
   motion?: LowerThirdMotion;
 }
 
+/* ---------------- Graphics card (Windows) ---------------- */
+
+/** "auto" is the dedicated card while plugged in; "system" leaves the choice to Windows. */
+export type GraphicsMode = "auto" | "dedicated" | "system";
+
+export interface GraphicsInfo {
+  mode: GraphicsMode;
+  /** The dedicated card was asked for at this launch. */
+  dedicated: boolean;
+  /** The next launch would choose differently from this one. */
+  restartNeeded: boolean;
+}
+
 /* ---------------- Feeds ---------------- */
 
 export interface FeedData {
