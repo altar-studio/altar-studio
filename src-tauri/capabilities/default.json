@@ -85,6 +85,8 @@
     "allow-output-open",
     "allow-output-close",
     "allow-output-identify",
+    "allow-graphics-get",
+    "allow-graphics-set",
     "allow-speech-models",
     "allow-speech-model-download",
     "allow-speech-model-cancel",
