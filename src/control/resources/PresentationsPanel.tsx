@@ -149,7 +149,7 @@ export function PresentationsPanel({ subtype }: { subtype: PresentationSubtype }
           <Plus /> New
         </Button>
         {subtype === "announcement" ? null : subtype !== "slides" ? (
-          <Button size="sm" variant="secondary" onClick={() => useUI.getState().setImportDocOpen(true)}>
+          <Button size="sm" variant="secondary" onClick={() => useUI.getState().setImportDocOpen(true, subtype === "sermon" ? "word" : "prayer")}>
             <FileUp /> Import document
           </Button>
         ) : (

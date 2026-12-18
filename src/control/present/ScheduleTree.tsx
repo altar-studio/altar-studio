@@ -388,7 +388,7 @@ export function ScheduleTree() {
               <DropdownMenuItem onSelect={() => useService.getState().addNodes([noteItem("")])}>
                 <StickyNote /> Private note
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => useUI.getState().setImportDocOpen(true)}>
+              <DropdownMenuItem onSelect={() => useUI.getState().setImportDocOpen(true, useUI.getState().resourceSection === "word" ? "word" : "prayer")}>
                 <ScrollText /> Import service document…
               </DropdownMenuItem>
             </DropdownMenuContent>

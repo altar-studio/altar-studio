@@ -37,6 +37,14 @@ interface ScriptureMemory {
 const useScriptureMemory = create<ScriptureMemory>(() => ({ text: "", mode: "browse", passage: null, query: "" }));
 const remember = (patch: Partial<ScriptureMemory>) => useScriptureMemory.setState(patch);
 
+/** Put a reference in the reference box without staging it: the sermon or prayer stays in Main
+ *  View until the operator edits the reference or presses Enter. Marked handled with the same key
+ *  the reference box uses, so its auto-stage skips it. */
+function prefillReference(text: string, pack: BiblePack | null) {
+  const st = validateReference(text, pack);
+  remember({ text, handled: `${pack?.id}|${st.state}|${st.state === "complete" ? st.canonical : text}` });
+}
+
 /** The Bible the Scripture panel shows: chosen there, else the default, else the first installed. */
 export function currentBiblePack(): BiblePack | null {
   const { bibles, settings } = useWorkspace.getState();
@@ -153,6 +161,7 @@ export function ScripturePanel() {
             openDocs={openDocs}
             showHeard={showHeard}
             pack={pack}
+            onPick={(t) => prefillReference(t, pack)}
             onOpenChapter={(t) => {
               // A chapter heard without a verse: open it and let the operator type the verse.
               setText(t);
@@ -167,7 +176,19 @@ export function ScripturePanel() {
 }
 
 /** Right half: the open sermon's scriptures, the scriptures heard while listening, or both as tabs. */
-function ScriptureSide({ openDocs, showHeard, pack, onOpenChapter }: { openDocs: StagedEntry[]; showHeard: boolean; pack: BiblePack | null; onOpenChapter: (text: string) => void }) {
+function ScriptureSide({
+  openDocs,
+  showHeard,
+  pack,
+  onPick,
+  onOpenChapter,
+}: {
+  openDocs: StagedEntry[];
+  showHeard: boolean;
+  pack: BiblePack | null;
+  onPick: (text: string) => void;
+  onOpenChapter: (text: string) => void;
+}) {
   const tab = useScriptureSide((s) => s.tab);
   const seen = useScriptureSide((s) => s.seen);
   const newest = useSpeech((s) => s.heard[0]?.key ?? null);
@@ -175,7 +196,7 @@ function ScriptureSide({ openDocs, showHeard, pack, onOpenChapter }: { openDocs:
   const both = openDocs.length > 0 && showHeard;
   const active = both ? tab : openDocs.length ? "docs" : "heard";
   if (!both) {
-    return active === "docs" ? <DocumentScriptures entries={openDocs} pack={pack} /> : <HeardScriptures pack={pack} onOpenChapter={onOpenChapter} />;
+    return active === "docs" ? <DocumentScriptures entries={openDocs} pack={pack} onPick={onPick} /> : <HeardScriptures pack={pack} onOpenChapter={onOpenChapter} />;
   }
   const first = openDocs[0];
   const docTitle = openDocs.length === 1 ? first.item.title : `${openDocs.length} documents`;
@@ -198,7 +219,7 @@ function ScriptureSide({ openDocs, showHeard, pack, onOpenChapter }: { openDocs:
         </button>
       </div>
       <div className="min-h-0 flex-1">
-        {active === "docs" ? <DocumentScriptures entries={openDocs} pack={pack} header={false} /> : <HeardScriptures pack={pack} header={false} onOpenChapter={onOpenChapter} />}
+        {active === "docs" ? <DocumentScriptures entries={openDocs} pack={pack} header={false} onPick={onPick} /> : <HeardScriptures pack={pack} header={false} onOpenChapter={onOpenChapter} />}
       </div>
     </div>
   );

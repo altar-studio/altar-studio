@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { ResourceKind } from "@/lib/types";
+import type { ImportTarget } from "@/lib/docparse";
 
 export type Page = "present" | "library" | "services" | "settings";
 
@@ -37,6 +38,8 @@ interface UIStore {
   shortcutsOpen: boolean;
   outputsOpen: boolean;
   importDocOpen: boolean;
+  /** The format the document import starts on: the tab it was opened from (The Word or Prayer). */
+  importDocTarget: ImportTarget;
   searchFocusNonce: number;
   /** Live item slides / stage display section open. When it is closed, Main View sends a
    *  slide Live on one click or one Enter instead of click-to-stage and Enter twice. */
@@ -56,7 +59,7 @@ interface UIStore {
   openEditor: (r: EditorRequest | null) => void;
   setShortcutsOpen: (v: boolean) => void;
   setOutputsOpen: (v: boolean) => void;
-  setImportDocOpen: (v: boolean) => void;
+  setImportDocOpen: (v: boolean, target?: ImportTarget) => void;
 }
 
 export const useUI = create<UIStore>((set, get) => ({
@@ -67,6 +70,7 @@ export const useUI = create<UIStore>((set, get) => ({
   shortcutsOpen: false,
   outputsOpen: false,
   importDocOpen: false,
+  importDocTarget: "prayer",
   searchFocusNonce: 0,
   liveDetailsOpen: true,
   setLiveDetailsOpen: (liveDetailsOpen) => set({ liveDetailsOpen }),
@@ -90,7 +94,7 @@ export const useUI = create<UIStore>((set, get) => ({
   openEditor: (editor) => set({ editor }),
   setShortcutsOpen: (shortcutsOpen) => set({ shortcutsOpen }),
   setOutputsOpen: (outputsOpen) => set({ outputsOpen }),
-  setImportDocOpen: (importDocOpen) => set({ importDocOpen }),
+  setImportDocOpen: (importDocOpen, target) => set(target ? { importDocOpen, importDocTarget: target } : { importDocOpen }),
 }));
 
 // Development only: a hot update would swap in an empty copy of this store while event listeners
