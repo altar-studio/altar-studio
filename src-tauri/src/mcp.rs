@@ -379,9 +379,9 @@ fn handle_one(app: &AppHandle, message: Value) -> Option<Value> {
 }
 
 const INSTRUCTIONS: &str = "Altar Studio prepares church services. These tools prepare material in the library: \
-The Word (sermon slides), prayers, slides, announcements and lower-third designs. They cannot present anything: \
+The Word (sermon slides), prayers, slides, announcements, songs and hymns, themes and lower-third designs. They cannot present anything: \
 nothing here goes Live or changes the schedule; the operator does that. \
-Look up scripture with bible_passage and quote it exactly rather than from memory. \
+Look up scripture with bible_passage or search_bible and quote it exactly rather than from memory; for a scripture slide give a \"passage\" and the text is filled in from the Bible. \
 Call church_style first to match the church's themes and name. New material is added beside what exists; \
 to change a presentation you must give the revision you read it at.";
 
@@ -396,9 +396,15 @@ fn tool_definitions() -> Value {
             "body": { "type": "string", "description": "The text on the slide. Keep it short enough to read from the back of the room." },
             "reference": { "type": "string", "description": "A scripture reference such as \"John 3:16-17\"" },
             "scripture": { "type": "string", "description": "Passage text shown after the body" },
-            "notes": { "type": "string", "description": "Private notes for the operator; never projected" }
+            "notes": { "type": "string", "description": "Private notes for the operator; never projected" },
+            "passage": { "type": "object", "description": "A scripture slide filled from the Bible, word for word (use this instead of typing verses)", "properties": {
+                "translation": { "type": "string" }, "book": { "type": "string", "description": "Book id, e.g. JHN" },
+                "chapter": { "type": "integer" }, "start": { "type": "integer" }, "end": { "type": "integer" },
+                "verseNumbers": { "type": "boolean", "description": "Put verse numbers in the text" }
+            }, "required": ["book", "chapter", "start"] }
         }
     });
+    let layout_mode = json!({ "type": "string", "enum": ["full", "lowerthird"], "description": "full: each slide fills the screen; lowerthird: its text in a band at the bottom" });
     json!([
         {
             "name": "church_style",
@@ -443,6 +449,7 @@ fn tool_definitions() -> Value {
                 "title": { "type": "string" },
                 "slides": { "type": "array", "items": slide, "minItems": 1 },
                 "themeId": { "type": "string", "description": "A theme id from church_style; omit for the default" },
+                "layoutMode": layout_mode.clone(),
                 "notes": { "type": "string" }
             }, "required": ["subtype", "title", "slides"] }
         },
@@ -453,10 +460,13 @@ fn tool_definitions() -> Value {
                 "id": { "type": "string" },
                 "expectedRevision": { "type": "integer", "description": "The revision you read; the change is refused if it has changed since" },
                 "title": { "type": "string" },
+                "themeId": { "type": "string" },
+                "layoutMode": layout_mode,
                 "slides": { "type": "array", "items": { "type": "object", "properties": {
                     "id": { "type": "string", "description": "An existing slide's id, to keep its formatting" },
                     "kind": slide["properties"]["kind"], "heading": { "type": "string" }, "body": { "type": "string" },
-                    "reference": { "type": "string" }, "scripture": { "type": "string" }, "notes": { "type": "string" }
+                    "reference": { "type": "string" }, "scripture": { "type": "string" }, "notes": { "type": "string" },
+                    "passage": slide["properties"]["passage"]
                 } } }
             }, "required": ["id", "expectedRevision"] }
         },
@@ -475,6 +485,44 @@ fn tool_definitions() -> Value {
                     "key": { "type": "string" }, "value": { "type": "string" }
                 }, "required": ["key", "value"] } }
             }, "required": ["sourceId", "title"] }
+        },
+        {
+            "name": "search_bible",
+            "description": "Find verses by words in an installed translation, for when you know what a verse says but not where it is.",
+            "inputSchema": { "type": "object", "properties": {
+                "translation": { "type": "string", "description": "A translation id from list_bibles; omit for the default" },
+                "query": { "type": "string" },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 50 }
+            }, "required": ["query"] }
+        },
+        {
+            "name": "create_song",
+            "description": "Add a song or hymn to the library. Give each section's lyrics as lines; a line of --- forces a slide break. The arrangement lists the sections in the order they are sung (by label such as \"Verse 1\" or \"Chorus\", repeats allowed); leave it out to sing them in the order given. Only enter lyrics you were given or that are public domain.",
+            "inputSchema": song_schema(false)
+        },
+        {
+            "name": "update_song",
+            "description": "Change an existing song: any field you give replaces the old one (sections replace all sections). Read it with get_resource first and pass its revision.",
+            "inputSchema": song_schema(true)
+        },
+        {
+            "name": "restyle_theme",
+            "description": "Save a copy of a theme in the church's colours and font. The original is never changed. Use the copy's id as themeId in create_presentation, update_presentation or create_song.",
+            "inputSchema": { "type": "object", "properties": {
+                "sourceId": { "type": "string", "description": "A theme id from church_style" },
+                "title": { "type": "string" },
+                "replaceColors": { "type": "array", "items": { "type": "object", "properties": {
+                    "from": { "type": "string" }, "to": { "type": "string" }
+                }, "required": ["from", "to"] } },
+                "fontFamily": { "type": "string" }
+            }, "required": ["sourceId", "title"] }
+        },
+        {
+            "name": "duplicate_resource",
+            "description": "Save a copy of a song, presentation, theme or lower third under a new title, to adapt it without touching the original.",
+            "inputSchema": { "type": "object", "properties": {
+                "id": { "type": "string" }, "title": { "type": "string" }
+            }, "required": ["id", "title"] }
         }
     ])
 }
@@ -546,6 +594,11 @@ fn call_tool(app: &AppHandle, name: &str, args: Value) -> AppResult<Value> {
         "create_presentation" => create_presentation(app, &args),
         "update_presentation" => update_presentation(app, &args),
         "restyle_lower_third" => restyle_lower_third(app, &args),
+        "search_bible" => search_bible(app, &args),
+        "create_song" => save_song(app, &args, None),
+        "update_song" => save_song(app, &args, Some(())),
+        "restyle_theme" => restyle_theme(app, &args),
+        "duplicate_resource" => duplicate_resource(app, &args),
         other => Err(AppError::invalid(format!("Unknown tool \"{other}\""))),
     }
 }
@@ -597,8 +650,10 @@ fn create_presentation(app: &AppHandle, args: &Value) -> AppResult<Value> {
     }
     let title = need_str(args, "title")?;
     let input = args.get("slides").and_then(|s| s.as_array()).filter(|s| !s.is_empty()).ok_or_else(|| AppError::invalid("\"slides\" needs at least one slide"))?;
-    let slides = input.iter().map(|s| build_slide(s, None)).collect::<AppResult<Vec<_>>>()?;
+    let mut default_tr = None;
+    let slides = input.iter().map(|s| build_slide(&resolve_passages(app, s, &mut default_tr)?, None)).collect::<AppResult<Vec<_>>>()?;
     let mut data = json!({ "subtype": subtype, "slides": slides });
+    set_layout_mode(&mut data, args)?;
     if let Some(theme) = arg_str(args, "themeId") {
         let t = library::library_get(app.state(), theme.to_string())?;
         if t.kind != "theme" {
@@ -651,15 +706,22 @@ fn update_presentation(app: &AppHandle, args: &Value) -> AppResult<Value> {
             return Err(AppError::invalid("\"slides\" cannot be empty"));
         }
         let old: Vec<Value> = r.data.get("slides").and_then(|s| s.as_array()).cloned().unwrap_or_default();
+        let mut default_tr = None;
         let slides = input
             .iter()
             .map(|s| {
+                let s = &resolve_passages(app, s, &mut default_tr)?;
                 let prior = s.get("id").and_then(|i| i.as_str()).and_then(|i| old.iter().find(|o| o.get("id").and_then(|x| x.as_str()) == Some(i)));
                 build_slide(s, prior)
             })
             .collect::<AppResult<Vec<_>>>()?;
         r.data["slides"] = json!(slides);
     }
+    if let Some(t) = arg_str(args, "themeId") {
+        check_theme(app, t)?;
+        r.data["themeId"] = json!(t);
+    }
+    set_layout_mode(&mut r.data, args)?;
     let subtype = r.data.get("subtype").and_then(|s| s.as_str()).unwrap_or("slides").to_string();
     let slides = r.data.get("slides").and_then(|s| s.as_array()).cloned().unwrap_or_default();
     r.subtitle = subtitle_for(&subtype, slides.len());
@@ -667,6 +729,20 @@ fn update_presentation(app: &AppHandle, args: &Value) -> AppResult<Value> {
     let saved = library::library_save(app.state(), r, Some(expected))?;
     changed(app, "presentation", &saved.id);
     Ok(summary(&saved))
+}
+
+/// "full" fills the screen with each slide; "lowerthird" shows its text in a band at the bottom.
+fn set_layout_mode(data: &mut Value, args: &Value) -> AppResult<()> {
+    if let Some(m) = arg_str(args, "layoutMode") {
+        if m != "full" && m != "lowerthird" {
+            return Err(AppError::invalid("layoutMode must be full or lowerthird"));
+        }
+        if !data.get("layout").map(|l| l.is_object()).unwrap_or(false) {
+            data["layout"] = json!({});
+        }
+        data["layout"]["mode"] = json!(m);
+    }
+    Ok(())
 }
 
 fn normalize_hex(s: &str) -> Option<String> {
@@ -790,6 +866,356 @@ fn restyle_lower_third(app: &AppHandle, args: &Value) -> AppResult<Value> {
     Ok(out)
 }
 
+fn song_schema(update: bool) -> Value {
+    let mut props = json!({
+        "title": { "type": "string" },
+        "contentType": { "type": "string", "enum": ["song", "hymn"] },
+        "authors": { "type": "array", "items": { "type": "string" } },
+        "hymnal": { "type": "string" },
+        "hymnNumber": { "type": "string" },
+        "ccli": { "type": "string" },
+        "copyright": { "type": "string" },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "linesPerSlide": { "type": "integer", "enum": [0, 1, 2, 4], "description": "0: a whole section per slide (or manual breaks)" },
+        "themeId": { "type": "string" },
+        "sections": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": {
+            "type": { "type": "string", "enum": ["verse", "chorus", "prechorus", "bridge", "refrain", "tag", "intro", "ending", "custom"] },
+            "label": { "type": "string", "description": "e.g. \"Verse 1\"; numbered automatically when omitted" },
+            "text": { "type": "string", "description": "The lyrics, one line per line" }
+        }, "required": ["type", "text"] } },
+        "arrangement": { "type": "array", "items": { "type": "string" }, "description": "Section labels in the order sung" }
+    });
+    let mut required = json!(["title", "sections"]);
+    if update {
+        props["id"] = json!({ "type": "string" });
+        props["expectedRevision"] = json!({ "type": "integer", "description": "The revision you read" });
+        required = json!(["id", "expectedRevision"]);
+    }
+    json!({ "type": "object", "properties": props, "required": required })
+}
+
+fn default_translation(app: &AppHandle, args: &Value) -> AppResult<String> {
+    match arg_str(args, "translation") {
+        Some(t) => Ok(t.to_string()),
+        None => app
+            .state::<AppState>()
+            .workspace()?
+            .get_setting("app")?
+            .and_then(|s| s.get("defaultTranslation").and_then(|t| t.as_str()).map(String::from))
+            .ok_or_else(|| AppError::invalid("No default translation is set; pass \"translation\" (see list_bibles)")),
+    }
+}
+
+fn search_bible(app: &AppHandle, args: &Value) -> AppResult<Value> {
+    let translation = default_translation(app, args)?;
+    let limit = args.get("limit").and_then(|v| v.as_i64()).unwrap_or(10).clamp(1, 50);
+    let rows = crate::bible::bible_search(app.state(), translation.clone(), need_str(args, "query")?.to_string(), Some(limit))?;
+    Ok(json!({ "translation": translation, "verses": rows }))
+}
+
+/// Section type -> (label, short code).
+fn section_kind(t: &str) -> AppResult<(&'static str, &'static str)> {
+    Ok(match t {
+        "verse" => ("Verse", "V"),
+        "chorus" => ("Chorus", "C"),
+        "prechorus" => ("Pre-Chorus", "PC"),
+        "bridge" => ("Bridge", "B"),
+        "refrain" => ("Refrain", "R"),
+        "tag" => ("Tag", "T"),
+        "intro" => ("Intro", "I"),
+        "ending" => ("Ending", "E"),
+        "custom" => ("Section", "S"),
+        other => return Err(AppError::invalid(format!("Unknown section type \"{other}\""))),
+    })
+}
+
+/// The editor's own sections (types.ts: SongSection); a type used more than once is numbered.
+fn build_sections(input: &[Value]) -> AppResult<Vec<Value>> {
+    let mut totals = std::collections::HashMap::new();
+    for s in input {
+        *totals.entry(s.get("type").and_then(|t| t.as_str()).unwrap_or("").to_string()).or_insert(0) += 1;
+    }
+    let mut seen = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for s in input {
+        let t = s.get("type").and_then(|t| t.as_str()).unwrap_or("");
+        let (label, short) = section_kind(t)?;
+        let text = s.get("text").and_then(|x| x.as_str()).unwrap_or("").replace("\r\n", "\n");
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(AppError::invalid("Every section needs lyrics in \"text\""));
+        }
+        let n = seen.entry(t.to_string()).or_insert(0);
+        *n += 1;
+        let numbered = totals[t] > 1;
+        let (label, short) = match clean(s.get("label").and_then(|l| l.as_str())) {
+            Some(l) => (l, if numbered { format!("{short}{n}") } else { short.to_string() }),
+            None if numbered => (format!("{label} {n}"), format!("{short}{n}")),
+            None => (label.to_string(), short.to_string()),
+        };
+        out.push(json!({ "id": uuid::Uuid::new_v4().to_string(), "type": t, "label": label, "short": short, "text": text }));
+    }
+    Ok(out)
+}
+
+fn arrangement_ids(sections: &[Value], wanted: Option<&Vec<Value>>) -> AppResult<Vec<Value>> {
+    let Some(wanted) = wanted else { return Ok(sections.iter().map(|s| s["id"].clone()).collect()) };
+    wanted
+        .iter()
+        .map(|w| {
+            let w = w.as_str().unwrap_or("").trim().to_ascii_lowercase();
+            sections
+                .iter()
+                .find(|s| s["label"].as_str().map(|l| l.to_ascii_lowercase()) == Some(w.clone()) || s["short"].as_str().map(|l| l.to_ascii_lowercase()) == Some(w.clone()))
+                .map(|s| s["id"].clone())
+                .ok_or_else(|| AppError::invalid(format!("The arrangement names \"{w}\", which is not a section label or code")))
+        })
+        .collect()
+}
+
+fn song_texts(title: &str, d: &Value) -> (String, String) {
+    let list = |k: &str| d.get(k).and_then(|a| a.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>()).unwrap_or_default();
+    let get = |k: &str| d.get(k).and_then(|x| x.as_str()).unwrap_or("");
+    let sections = d.get("sections").and_then(|s| s.as_array()).cloned().unwrap_or_default();
+    let lyrics: Vec<String> = sections.iter().map(|s| s["text"].as_str().unwrap_or("").lines().filter(|l| l.trim() != "---").collect::<Vec<_>>().join("\n")).collect();
+    let first = sections
+        .iter()
+        .flat_map(|s| s["text"].as_str().unwrap_or("").lines().map(str::trim).filter(|l| !l.is_empty() && *l != "---").take(1).collect::<Vec<_>>())
+        .next()
+        .unwrap_or("");
+    let hymn = get("contentType") == "hymn";
+    let number = get("hymnNumber");
+    let mut parts = vec![list("authors").join(", ")];
+    if hymn {
+        parts.push(if number.is_empty() { "Hymn".to_string() } else if get("hymnal").is_empty() { format!("Hymn #{number}") } else { format!("Hymn #{number} ({})", get("hymnal")) });
+    }
+    parts.push(first.to_string());
+    let subtitle = parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");
+    let hymn_search = if number.is_empty() { String::new() } else { format!("#{number} hymn{number} {number}") };
+    let search = [title.to_string(), list("authors").join(" "), list("tags").join(" "), hymn_search, get("hymnal").to_string(), get("ccli").to_string(), get("contentType").to_string(), lyrics.join("\n")].join("\n");
+    (subtitle, search)
+}
+
+fn check_theme(app: &AppHandle, id: &str) -> AppResult<()> {
+    let t = library::library_get(app.state(), id.to_string())?;
+    if t.kind != "theme" {
+        return Err(AppError::invalid("themeId is not a theme"));
+    }
+    Ok(())
+}
+
+fn save_song(app: &AppHandle, args: &Value, update: Option<()>) -> AppResult<Value> {
+    let mut base = if update.is_some() {
+        let id = need_str(args, "id")?;
+        let expected = args.get("expectedRevision").and_then(|v| v.as_i64()).ok_or_else(|| AppError::invalid("\"expectedRevision\" is required"))?;
+        let r = library::library_get(app.state(), id.to_string())?;
+        if r.kind != "song" {
+            return Err(AppError::invalid("That item is not a song"));
+        }
+        if r.revision != expected {
+            return Err(AppError::invalid(format!("\"{}\" is at revision {} now, not {expected}: someone changed it. Read it again with get_resource and redo the edit.", r.title, r.revision)));
+        }
+        r
+    } else {
+        Resource {
+            id: uuid::Uuid::new_v4().to_string(),
+            kind: "song".into(),
+            title: need_str(args, "title")?.to_string(),
+            subtitle: String::new(),
+            search_text: String::new(),
+            data: json!({ "contentType": "song", "authors": [], "tags": [], "sections": [], "arrangement": [], "linesPerSlide": 2 }),
+            revision: 0,
+            archived: false,
+            created_at: 0,
+            updated_at: 0,
+        }
+    };
+    if let Some(t) = arg_str(args, "title") {
+        base.title = t.to_string();
+    }
+    let d = &mut base.data;
+    if let Some(c) = arg_str(args, "contentType") {
+        if c != "song" && c != "hymn" {
+            return Err(AppError::invalid("contentType must be song or hymn"));
+        }
+        d["contentType"] = json!(c);
+    }
+    for key in ["authors", "tags"] {
+        if let Some(a) = args.get(key).and_then(|a| a.as_array()) {
+            d[key] = json!(a.iter().filter_map(|x| x.as_str()).map(str::trim).filter(|x| !x.is_empty()).collect::<Vec<_>>());
+        }
+    }
+    for key in ["hymnal", "hymnNumber", "ccli", "copyright"] {
+        if args.get(key).is_some() {
+            match clean(args.get(key).and_then(|v| v.as_str())) {
+                Some(v) => d[key] = json!(v),
+                None => {
+                    d.as_object_mut().map(|o| o.remove(key));
+                }
+            }
+        }
+    }
+    if let Some(n) = args.get("linesPerSlide").and_then(|v| v.as_i64()) {
+        if ![0, 1, 2, 4].contains(&n) {
+            return Err(AppError::invalid("linesPerSlide must be 0, 1, 2 or 4"));
+        }
+        d["linesPerSlide"] = json!(n);
+    }
+    if let Some(t) = arg_str(args, "themeId") {
+        check_theme(app, t)?;
+        d["themeId"] = json!(t);
+    }
+    if let Some(input) = args.get("sections").and_then(|s| s.as_array()) {
+        if input.is_empty() {
+            return Err(AppError::invalid("\"sections\" needs at least one section"));
+        }
+        let sections = build_sections(input)?;
+        d["arrangement"] = json!(arrangement_ids(&sections, args.get("arrangement").and_then(|a| a.as_array()))?);
+        d["sections"] = json!(sections);
+    } else if let Some(wanted) = args.get("arrangement").and_then(|a| a.as_array()) {
+        let sections = d.get("sections").and_then(|s| s.as_array()).cloned().unwrap_or_default();
+        d["arrangement"] = json!(arrangement_ids(&sections, Some(wanted))?);
+    }
+    if d.get("sections").and_then(|s| s.as_array()).map(|s| s.is_empty()).unwrap_or(true) {
+        return Err(AppError::invalid("A song needs at least one section"));
+    }
+    let (subtitle, search) = song_texts(&base.title, &base.data);
+    base.subtitle = subtitle;
+    base.search_text = search;
+    let expected = update.map(|_| base.revision);
+    let saved = library::library_save(app.state(), base, expected)?;
+    changed(app, "song", &saved.id);
+    Ok(summary(&saved))
+}
+
+fn restyle_theme(app: &AppHandle, args: &Value) -> AppResult<Value> {
+    let source = library::library_get(app.state(), need_str(args, "sourceId")?.to_string())?;
+    if source.kind != "theme" {
+        return Err(AppError::invalid("That item is not a theme"));
+    }
+    let title = need_str(args, "title")?;
+    let mut data = source.data.clone();
+    let mut map = Vec::new();
+    for pair in args.get("replaceColors").and_then(|c| c.as_array()).into_iter().flatten() {
+        let from = pair.get("from").and_then(|v| v.as_str()).and_then(normalize_hex).filter(|h| h.len() == 6);
+        let to = pair.get("to").and_then(|v| v.as_str()).and_then(normalize_hex).filter(|h| h.len() == 6);
+        match (from, to) {
+            (Some(f), Some(t)) => map.push((f, t)),
+            _ => return Err(AppError::invalid("replaceColors needs 6-digit hex colours such as #1d4ed8")),
+        }
+    }
+    let recoloured = if map.is_empty() { 0 } else { swap_colors(&mut data, &map) };
+    let font = arg_str(args, "fontFamily");
+    let fonts = font.map(|f| set_font_keys(&mut data, f)).unwrap_or(0);
+    let saved = library::library_save(
+        app.state(),
+        Resource {
+            id: uuid::Uuid::new_v4().to_string(),
+            kind: "theme".into(),
+            title: title.to_string(),
+            subtitle: source.subtitle.clone(),
+            search_text: format!("{title} {}", source.search_text),
+            data,
+            revision: 0,
+            archived: false,
+            created_at: 0,
+            updated_at: 0,
+        },
+        None,
+    )?;
+    changed(app, "theme", &saved.id);
+    let mut out = summary(&saved);
+    out["coloursReplaced"] = json!(recoloured);
+    out["fontsSet"] = json!(fonts);
+    Ok(out)
+}
+
+/// Set every `fontFamily` value in a theme (its text and heading styles, footer, backgrounds).
+fn set_font_keys(v: &mut Value, family: &str) -> usize {
+    match v {
+        Value::Object(o) => {
+            let mut n = 0;
+            if o.contains_key("fontFamily") {
+                o.insert("fontFamily".into(), json!(family));
+                n += 1;
+            }
+            for x in o.values_mut() {
+                n += set_font_keys(x, family);
+            }
+            n
+        }
+        Value::Array(a) => a.iter_mut().map(|x| set_font_keys(x, family)).sum(),
+        _ => 0,
+    }
+}
+
+fn duplicate_resource(app: &AppHandle, args: &Value) -> AppResult<Value> {
+    let source = library::library_get(app.state(), need_str(args, "id")?.to_string())?;
+    if !["song", "presentation", "theme", "lowerthird"].contains(&source.kind.as_str()) {
+        return Err(AppError::invalid("Only songs, presentations, themes and lower thirds can be duplicated"));
+    }
+    let title = need_str(args, "title")?;
+    let mut data = source.data.clone();
+    if let Some(o) = data.as_object_mut() {
+        // A copy is no longer the pack's own design or the imported file.
+        o.remove("pack");
+        o.remove("source");
+    }
+    let saved = library::library_save(
+        app.state(),
+        Resource {
+            id: uuid::Uuid::new_v4().to_string(),
+            kind: source.kind.clone(),
+            title: title.to_string(),
+            subtitle: source.subtitle.clone(),
+            search_text: source.search_text.replacen(&source.title, title, 1),
+            data,
+            revision: 0,
+            archived: false,
+            created_at: 0,
+            updated_at: 0,
+        },
+        None,
+    )?;
+    changed(app, &saved.kind, &saved.id);
+    Ok(summary(&saved))
+}
+
+/// Slides given as a passage ({ "passage": { book, chapter, start, end } }) get the verse text and
+/// the reference from the Bible itself, so scripture on a slide is never retyped.
+fn resolve_passages(app: &AppHandle, input: &Value, default: &mut Option<String>) -> AppResult<Value> {
+    let mut slide = input.clone();
+    let Some(p) = input.get("passage").filter(|p| p.is_object()) else { return Ok(slide) };
+    let translation = match arg_str(p, "translation") {
+        Some(t) => t.to_string(),
+        None => {
+            if default.is_none() {
+                *default = Some(default_translation(app, &json!({}))?);
+            }
+            default.clone().unwrap()
+        }
+    };
+    let int = |k: &str| p.get(k).and_then(|v| v.as_i64()).ok_or_else(|| AppError::invalid(format!("passage needs \"{k}\"")));
+    let (book, chapter, start, end) = (need_str(p, "book")?.to_string(), int("chapter")?, int("start")?, int("end").unwrap_or(int("start")?));
+    let rows = crate::bible::bible_passage(app.state(), translation.clone(), book.clone(), chapter, start, end)?;
+    let numbers = p.get("verseNumbers").and_then(|v| v.as_bool()).unwrap_or(false);
+    let text = rows.iter().map(|r| if numbers { format!("{} {}", r.verse, r.text) } else { r.text.clone() }).collect::<Vec<_>>().join(" ");
+    let name = crate::bible::bible_list(app.state())?
+        .into_iter()
+        .find(|b| b.id == translation)
+        .and_then(|b| b.structure.get("books").and_then(|bs| bs.as_array()).cloned())
+        .and_then(|bs| bs.into_iter().find(|b| b.get("id").and_then(|i| i.as_str()).map(|i| i.eq_ignore_ascii_case(&book)).unwrap_or(false)))
+        .and_then(|b| b.get("name").and_then(|n| n.as_str()).map(String::from))
+        .unwrap_or(book);
+    let reference = if end > start { format!("{name} {chapter}:{start}-{end}") } else { format!("{name} {chapter}:{start}") };
+    let o = slide.as_object_mut().unwrap();
+    o.remove("passage");
+    o.insert("kind".into(), json!("scripture"));
+    o.insert("body".into(), json!(text));
+    o.insert("reference".into(), json!(reference));
+    Ok(slide)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -836,6 +1262,59 @@ mod tests {
         assert_eq!(s["body"], "text");
         assert!(s.get("notes").is_none(), "a field left out is cleared");
         assert!(build_slide(&json!({ "kind": "bogus" }), None).is_err());
+    }
+
+    #[test]
+    fn sections_are_numbered_only_when_repeated_and_the_arrangement_finds_them() {
+        let input = vec![
+            json!({ "type": "verse", "text": "A\nB" }),
+            json!({ "type": "chorus", "text": "C" }),
+            json!({ "type": "verse", "text": "D", "label": "Verse two" }),
+        ];
+        let s = build_sections(&input).unwrap();
+        assert_eq!(s[0]["label"], "Verse 1");
+        assert_eq!(s[0]["short"], "V1");
+        assert_eq!(s[1]["label"], "Chorus");
+        assert_eq!(s[1]["short"], "C");
+        assert_eq!(s[2]["label"], "Verse two");
+        assert_eq!(s[2]["short"], "V2");
+        let order = arrangement_ids(&s, Some(&vec![json!("verse 1"), json!("C"), json!("Verse two"), json!("c")])).unwrap();
+        assert_eq!(order, vec![s[0]["id"].clone(), s[1]["id"].clone(), s[2]["id"].clone(), s[1]["id"].clone()]);
+        assert!(arrangement_ids(&s, Some(&vec![json!("Bridge")])).is_err());
+        assert!(build_sections(&[json!({ "type": "verse", "text": " " })]).is_err());
+        assert!(build_sections(&[json!({ "type": "nope", "text": "x" })]).is_err());
+        assert_eq!(arrangement_ids(&s, None).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_hymn_gets_the_subtitle_and_search_words_the_editor_gives() {
+        let d = json!({ "contentType": "hymn", "authors": ["J. Newton"], "tags": ["grace"], "hymnal": "Redemption", "hymnNumber": "12",
+            "sections": [{ "text": "---\nAmazing grace\nhow sweet" }] });
+        let (sub, search) = song_texts("Amazing Grace", &d);
+        assert_eq!(sub, "J. Newton · Hymn #12 (Redemption) · Amazing grace");
+        assert!(search.contains("#12 hymn12 12"));
+        assert!(search.contains("Amazing grace\nhow sweet"));
+        assert!(!search.contains("---"));
+    }
+
+    #[test]
+    fn layout_mode_is_checked_and_kept_beside_other_layout_settings() {
+        let mut d = json!({ "layout": { "align": "left" } });
+        set_layout_mode(&mut d, &json!({ "layoutMode": "lowerthird" })).unwrap();
+        assert_eq!(d["layout"], json!({ "align": "left", "mode": "lowerthird" }));
+        assert!(set_layout_mode(&mut d, &json!({ "layoutMode": "side" })).is_err());
+        let mut e = json!({});
+        set_layout_mode(&mut e, &json!({})).unwrap();
+        assert!(e.get("layout").is_none());
+    }
+
+    #[test]
+    fn theme_fonts_are_set_wherever_a_style_has_one() {
+        let mut t = json!({ "text": { "fontFamily": "A", "fontSize": 40 }, "heading": { "fontFamily": "B" }, "footer": { "show": true } });
+        assert_eq!(set_font_keys(&mut t, "Lora"), 2);
+        assert_eq!(t["text"]["fontFamily"], "Lora");
+        assert_eq!(t["heading"]["fontFamily"], "Lora");
+        assert!(t["footer"].get("fontFamily").is_none());
     }
 
     #[test]

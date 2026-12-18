@@ -1019,9 +1019,9 @@ function AssistantSettings() {
         <div className="text-sm font-medium">What an assistant can do</div>
         <ul className="list-disc pl-5 text-xs text-muted-foreground">
           <li>Look at your themes, songs, presentations and lower thirds, and the church name.</li>
-          <li>Look up scripture from your installed Bibles, word for word.</li>
-          <li>Add a new sermon (The Word), prayer, slide set or announcement to the library, and edit one when it has the latest version.</li>
-          <li>Save a copy of a lower third in your colours and font. The original is never changed.</li>
+          <li>Look up and search scripture in your installed Bibles, and put passages on slides word for word.</li>
+          <li>Add a new sermon (The Word), prayer, slide set, announcement, song or hymn to the library, and edit one when it has the latest version.</li>
+          <li>Save a copy of a theme or lower third in your colours and font, or a copy of any song or presentation to adapt. Originals are never changed.</li>
         </ul>
         <div className="text-xs text-muted-foreground">It cannot go Live, change Preview or the schedule, or delete anything.</div>
       </Card>
