@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import "@/styles/globals.css";
 import App from "@/App";
+import { checkMediaHost } from "@/lib/api";
 import { isOutputWindow } from "@/lib/role";
 import { installSplash, removeSplash } from "@/lib/splash";
 import { applyColorScheme, applyInterface, useAppearance } from "@/state/appearance";
@@ -17,8 +18,10 @@ if (isOutputWindow) {
   applyInterface(ui);
 }
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>,
+void checkMediaHost().then(() =>
+  ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>,
+  ),
 );

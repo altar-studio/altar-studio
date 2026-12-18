@@ -13,6 +13,7 @@ mod decoder;
 mod docparse;
 mod error;
 mod library;
+mod media_host;
 mod outputs;
 mod permissions;
 mod package;

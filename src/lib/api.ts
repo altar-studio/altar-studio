@@ -2,6 +2,7 @@
  * Tauri), calls are routed to an in-memory mock backend so the interface can still be explored. */
 import { invoke as tauriInvoke, convertFileSrc, isTauri } from "@tauri-apps/api/core";
 import { emit as tauriEmit, listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
+import { MEDIA_CHECK_FILE, MEDIA_HOST, mediaHostUrl } from "./mediaUrl";
 import type {
   Asset,
   BiblePack,
@@ -19,6 +20,7 @@ import type {
 } from "./types";
 
 export const inTauri = isTauri();
+const isWindows = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
 
 let mock: typeof import("./mock-backend") | null = null;
 async function getMock() {
@@ -45,10 +47,37 @@ export async function emitEvent(event: string, payload: unknown): Promise<void> 
   m.mockEmit(event, payload);
 }
 
+/** Whether this page can load media from the media host (see mediaUrl.ts). */
+let mediaHostReady = false;
+
+/**
+ * Find out whether WebView2 serves the workspace's media to this page. Call it before the first
+ * render. A mapping made after the page loaded does not reach the page, and one can fail, so until
+ * this succeeds assetUrl uses Tauri's asset protocol. Does nothing except on Windows.
+ */
+export async function checkMediaHost(): Promise<void> {
+  if (!inTauri || !isWindows) return;
+  try {
+    await fetch(`https://${MEDIA_HOST}/${MEDIA_CHECK_FILE}`, { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(1500) });
+    mediaHostReady = true;
+  } catch {
+    console.warn("Media host unavailable; using the asset protocol for media");
+  }
+}
+
+/** Open another workspace. This page's media host still serves the previous one until it reloads. */
+async function workspaceOpen(path: string): Promise<void> {
+  await invoke<void>("workspace_open", { path });
+  mediaHostReady = false;
+}
+
+/** True when reloading the page would let it load media from the media host again. */
+export const mediaHostNeedsReload = () => inTauri && isWindows && !mediaHostReady;
+
 export function assetUrl(path: string | undefined): string | undefined {
   if (!path) return undefined;
   if (!inTauri) return path.startsWith("data:") || path.startsWith("blob:") || path.startsWith("/") ? path : undefined;
-  return convertFileSrc(path);
+  return (mediaHostReady && mediaHostUrl(path)) || convertFileSrc(path);
 }
 
 export function errorMessage(e: unknown): string {
@@ -66,7 +95,7 @@ export interface WorkspaceInfo {
 }
 export const api = {
   workspaceInfo: () => invoke<WorkspaceInfo>("workspace_info"),
-  workspaceOpen: (path: string) => invoke<void>("workspace_open", { path }),
+  workspaceOpen,
   workspaceReveal: () => invoke<void>("workspace_reveal"),
 
   /* Library */

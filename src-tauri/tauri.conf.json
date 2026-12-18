@@ -50,10 +50,10 @@
         "script-src": "'self' 'wasm-unsafe-eval'",
         "style-src": "'self' 'unsafe-inline'",
         "font-src": "'self' data:",
-        "img-src": "'self' asset: http://asset.localhost data: blob:",
-        "media-src": "'self' asset: http://asset.localhost blob: mediastream:",
+        "img-src": "'self' asset: http://asset.localhost https://altar-media.example data: blob:",
+        "media-src": "'self' asset: http://asset.localhost https://altar-media.example blob: mediastream:",
         "worker-src": "'self' blob:",
-        "connect-src": "'self' ipc: http://ipc.localhost asset: http://asset.localhost blob: data:"
+        "connect-src": "'self' ipc: http://ipc.localhost asset: http://asset.localhost https://altar-media.example blob: data:"
       },
       "assetProtocol": {
         "enable": true,

@@ -54,6 +54,7 @@ fn open_control(app: &AppHandle) {
     };
     match WebviewWindowBuilder::from_config(app, &config).and_then(|b| b.build()) {
         Ok(ctl) => {
+            crate::media_host::attach(&ctl);
             crate::permissions::grant_camera(&ctl);
             let _ = ctl.set_focus();
         }

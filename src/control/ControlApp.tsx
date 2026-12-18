@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Toaster } from "sonner";
-import { api, errorMessage } from "@/lib/api";
+import { api, errorMessage, mediaHostNeedsReload } from "@/lib/api";
 import { BRAND, MARK_LIT, MARK_PATHS, MARK_PATHS_COMPACT } from "@/lib/brand";
 import { hideSplash } from "@/lib/splash";
 import { cn } from "@/lib/utils";
@@ -127,6 +127,8 @@ export function ControlApp() {
           onDone={async () => {
             setFirstRun(false);
             await api.settingsSet("firstRunComplete", true);
+            // Setup may have moved the workspace, which this page only picks up by reloading.
+            if (mediaHostNeedsReload()) return location.reload();
             await useWorkspace.getState().init();
             await useService.getState().loadList();
             await openLastService();

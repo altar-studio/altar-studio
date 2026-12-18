@@ -55,6 +55,7 @@ fn open_at(app: &AppHandle, path: &Path) -> AppResult<()> {
     let _ = app.asset_protocol_scope().allow_directory(path.join("assets"), true);
     let state = app.state::<AppState>();
     *state.workspace.write().map_err(|_| AppError::invalid("lock poisoned"))? = Some(Arc::new(ws));
+    crate::media_host::attach_all(app);
     Ok(())
 }
 

@@ -290,6 +290,7 @@ pub async fn output_open(app: AppHandle, coord: State<'_, Coordinator>, role: St
         None => builder,
     };
     let window = builder.build()?;
+    crate::media_host::attach(&window);
     // Cameras in the scene must never trigger a permission prompt on the projector.
     crate::permissions::grant_camera(&window);
     // Cover the target display before the window is shown: fullscreen (in `reveal`) applies to
