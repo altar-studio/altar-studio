@@ -121,7 +121,7 @@ function GraphicsSettings() {
   if (!info) return null;
   return (
     <Card>
-      <Field label="Graphics card" hint="For computers with two graphics cards, such as Intel and NVIDIA. The dedicated card is better for video, and uses more battery.">
+      <Field label="Graphics card" hint="For computers with two graphics cards: built-in graphics and a dedicated NVIDIA, AMD or Intel card. The dedicated card is better for video, and uses more battery.">
         <SimpleSelect<GraphicsMode>
           value={info.mode}
           onChange={(v) =>
