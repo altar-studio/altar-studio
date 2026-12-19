@@ -705,7 +705,7 @@ function BibleSettings() {
           variant="ghost"
           onClick={() =>
             void import("@tauri-apps/plugin-opener")
-              .then(({ openUrl }) => openUrl("https://altarstudio.org/download#bibles"))
+              .then(({ openUrl }) => openUrl("https://altarstudio.org/bibles"))
               .catch((e) => toast.error("Could not open the website", { description: errorMessage(e) }))
           }
         >
