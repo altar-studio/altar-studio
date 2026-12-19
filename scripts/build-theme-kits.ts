@@ -12,7 +12,7 @@
  * Photos: --photos defaults to ../theme-kits. A kit's photo slot <key> is filled from
  * <photos>/<slug>/<key>.jpg|.jpeg|.png|.webp, credited in <photos>/<slug>/credits.json:
  *   [{ "file": "bokeh.jpg", "photoId": "…", "photographer": "…", "photographerUrl": "https://unsplash.com/@…",
- *      "photoUrl": "https://unsplash.com/photos/…", "downloaded": "2027-01-10", "changes": "Cropped 16:9, graded amber" }]
+ *      "photoUrl": "https://unsplash.com/photos/…", "downloaded": "2026-12-19", "changes": "Cropped 16:9, graded amber" }]
  * The build fails if any photo has no complete credit entry, if a kit breaks the kit rules
  * (bundled fonts, 4.5 : 1 contrast), if a photo slot's dim is under what the photo measured
  * in photo-dims.json (plus a margin), or if a paid kit carries an Unsplash photo with no record of
