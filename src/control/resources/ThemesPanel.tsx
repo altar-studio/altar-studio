@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge, EmptyState, ScrollArea } from "@/components/ui/misc";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/menu";
-import { api, errorMessage, type ThemeKitInspect } from "@/lib/api";
+import { api } from "@/lib/api";
 import { findNode } from "@/lib/items";
 import type { Resource, ScheduleItem, ThemeData } from "@/lib/types";
 import { cn, uid } from "@/lib/utils";
@@ -17,9 +17,8 @@ import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
 import { SearchBox } from "./common";
 import { ExportKitDialog } from "./ExportKitDialog";
-import { ImportKitDialog } from "./ImportKitDialog";
 import { KitFilter, KitHeading, useInstalledKits } from "./KitFilter";
-import { applyKit, groupByKit, lookFromLibrary, pickThemeKit, useKitFilter } from "./themeKits";
+import { applyKit, groupByKit, lookFromLibrary, importKitFromFile, useKitFilter } from "./themeKits";
 
 export function ThemesPanel() {
   const themes = useWorkspace((s) => s.themes);
@@ -33,21 +32,10 @@ export function ThemesPanel() {
   const groups = groupByKit(list, kits, filter);
   const headings = filter === "all" && kits.length > 0;
 
-  const [kit, setKit] = React.useState<{ path: string; inspect: ThemeKitInspect } | null>(null);
   const [exporting, setExporting] = React.useState(false);
-  const importKit = async () => {
-    const path = await pickThemeKit();
-    if (!path) return;
-    try {
-      setKit({ path, inspect: await api.themeKitInspect(path) });
-    } catch (e) {
-      toast.error("This theme kit can't be imported", { description: errorMessage(e) });
-    }
-  };
 
   return (
     <div className="flex h-full flex-col">
-      {kit && <ImportKitDialog path={kit.path} inspect={kit.inspect} onClose={() => setKit(null)} />}
       {exporting && <ExportKitDialog initialKit={filter} onClose={() => setExporting(false)} />}
       <div className="flex items-center gap-2 p-2">
         <SearchBox value={q} onChange={setQ} placeholder="Search themes" section="themes" className="flex-1" />
@@ -59,7 +47,7 @@ export function ThemesPanel() {
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => void importKit()}>
+            <DropdownMenuItem onSelect={() => void importKitFromFile()}>
               <PackageOpen /> Import kit…
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setExporting(true)}>

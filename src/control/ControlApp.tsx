@@ -26,12 +26,15 @@ import { OutputsDialog } from "./OutputsDialog";
 import { EditorHost } from "./editors/EditorHost";
 import { notifyLibraryChanged } from "./resources/SongsPanel";
 import { DocumentImportDialog } from "./import/DocumentImportDialog";
+import { KitImportHost } from "./resources/ImportKitDialog";
+import { FileDropHint, installFileDrop } from "./fileDrop";
 import { useSpeech } from "@/state/speech";
 import { useAutopilot } from "@/state/autopilot";
 import { installAutopilotBridge } from "@/state/autopilotBridge";
 import { installCameraWarmup } from "@/render/cameraWarmup";
 
 export function ControlApp() {
+  React.useEffect(() => installFileDrop(), []);
   const ready = useWorkspace((s) => s.ready);
   const error = useWorkspace((s) => s.error);
   const info = useWorkspace((s) => s.info);
@@ -157,6 +160,8 @@ export function ControlApp() {
       <ShortcutsDialog />
       <OutputsDialog />
       <DocumentImportDialog />
+      <KitImportHost />
+      <FileDropHint />
       <Toaster
         theme={scheme}
         position="bottom-right"

@@ -563,6 +563,60 @@ pub async fn theme_kit_export(state: State<'_, AppState>, path: String, kit: The
         .map_err(|e| AppError::invalid(e.to_string()))?
 }
 
+/* Dropped kits. The control window takes file drops as web drops (native drops would end the
+ * window's own drag and drop), which carry a file's bytes but not its path; the importer reads a
+ * path, so a dropped kit is saved to a private temporary folder first and removed afterwards. */
+
+const MAX_DROPPED_KIT: usize = 1024 * 1024 * 1024;
+
+fn drops_dir() -> std::path::PathBuf {
+    std::env::temp_dir().join("altar-studio-kit-drops")
+}
+
+/// Is `path` a dropped kit in the drops folder (and nothing else on the computer)?
+fn is_dropped_kit(path: &Path) -> bool {
+    let dir = drops_dir();
+    path.extension().is_some_and(|e| e == "altartheme")
+        && path.parent().is_some_and(|p| p == dir)
+        && path.file_name().is_some_and(|n| !n.to_string_lossy().starts_with('.'))
+}
+
+/// Save a dropped kit's bytes (the raw request body) and return the path to inspect and import.
+#[tauri::command]
+pub fn theme_kit_stage(request: tauri::ipc::Request) -> AppResult<String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(AppError::invalid("Expected raw bytes"));
+    };
+    if bytes.len() > MAX_DROPPED_KIT {
+        return Err(AppError::invalid("This theme kit is too large to drop; use Themes → Kits → Import kit… instead"));
+    }
+    let dir = drops_dir();
+    std::fs::create_dir_all(&dir)?;
+    // Drops left behind by a crash: anything older than a day.
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        let day = std::time::Duration::from_secs(86_400);
+        for e in entries.flatten() {
+            let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > day);
+            if old && is_dropped_kit(&e.path()) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    let path = dir.join(format!("{}.altartheme", uuid::Uuid::new_v4()));
+    std::fs::write(&path, bytes)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Remove a dropped kit once its dialog closes. Only files `theme_kit_stage` made are removed.
+#[tauri::command]
+pub fn theme_kit_unstage(path: String) -> AppResult<()> {
+    let p = Path::new(&path);
+    if is_dropped_kit(p) {
+        let _ = std::fs::remove_file(p);
+    }
+    Ok(())
+}
+
 /// The kit's verified lower-third pack, for the control window's pack installer.
 #[tauri::command]
 pub async fn theme_kit_lower_thirds(path: String) -> AppResult<tauri::ipc::Response> {
@@ -833,6 +887,21 @@ mod tests {
         let err = export_kit(&ws, &temp("x.zip"), req("test.kit", json!([theme("kit:test.kit:theme:song", "S", "#000")]), json!({}))).unwrap_err();
         assert!(err.to_string().contains(".altartheme"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_dropped_kits_are_removed() {
+        let dir = drops_dir();
+        assert!(is_dropped_kit(&dir.join("x.altartheme")));
+        assert!(!is_dropped_kit(&dir.join("x.altar")));
+        assert!(!is_dropped_kit(&dir.join("sub").join("x.altartheme")));
+        assert!(!is_dropped_kit(&std::env::temp_dir().join("x.altartheme")));
+        assert!(!is_dropped_kit(Path::new("/Users/someone/Desktop/kit.altartheme")));
+        let other = temp("keep.altartheme");
+        std::fs::write(&other, b"x").unwrap();
+        theme_kit_unstage(other.to_string_lossy().into_owned()).unwrap();
+        assert!(other.exists(), "a kit outside the drops folder is never removed");
+        let _ = std::fs::remove_file(other);
     }
 
     #[test]

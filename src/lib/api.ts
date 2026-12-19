@@ -152,6 +152,13 @@ export const api = {
   packageImport: (path: string) => invoke<PackageInspect>("package_import", { path }),
   themeKitInspect: (path: string) => invoke<ThemeKitInspect>("theme_kit_inspect", { path }),
   themeKitImport: (path: string) => invoke<ThemeKitImport>("theme_kit_import", { path }),
+  /** Save a dropped kit (a web drop carries no path) where the importer can read it; returns its path. */
+  themeKitStage: async (file: File) => {
+    if (!inTauri) return (await getMock()).mockStageFile(file);
+    return tauriInvoke<string>("theme_kit_stage", new Uint8Array(await file.arrayBuffer()));
+  },
+  /** Remove a dropped kit saved by themeKitStage. */
+  themeKitUnstage: (path: string) => invoke<void>("theme_kit_unstage", { path }),
   themeKitExport: (path: string, kit: ThemeKitExport) => invoke<ThemeKitExportResult>("theme_kit_export", { path, kit }),
   /** The kit's lower-third pack (.altarlt bytes), verified against the kit's manifest. */
   themeKitLowerThirds: async (path: string) => new Uint8Array(await invoke<ArrayBuffer>("theme_kit_lower_thirds", { path })),

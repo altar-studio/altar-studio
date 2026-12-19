@@ -160,6 +160,11 @@ function toDataUrl(bytes: Uint8Array, mime: string): Promise<string> {
 }
 
 let pendingFiles: File[] = [];
+/** A dropped file, readable by the mock importers as `mock://<name>`. */
+export function mockStageFile(file: File): string {
+  pendingFiles = [...pendingFiles.filter((f) => f.name !== file.name), file];
+  return `mock://${file.name}`;
+}
 
 /** A theme kit in the browser preview. The desktop app's importer (theme_kit.rs) checks every
  *  entry's size and SHA-256; here only the layout and the kit's own id prefix are checked. */
@@ -736,6 +741,8 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
       persist();
       return { ...inspect, added, updated, sampleServiceId: sampleId, sampleAdded };
     }
+    case "theme_kit_unstage":
+      return null;
     case "theme_kit_export":
       return mockExportKit(a.path, a.kit);
     case "speech_model_install":

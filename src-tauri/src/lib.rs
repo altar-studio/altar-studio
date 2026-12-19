@@ -141,6 +141,8 @@ pub fn run() {
             theme_kit::theme_kit_import,
             theme_kit::theme_kit_lower_thirds,
             theme_kit::theme_kit_export,
+            theme_kit::theme_kit_stage,
+            theme_kit::theme_kit_unstage,
             docparse::docx_extract,
             pptx::pptx_import,
             coordinator::live_state,

@@ -9,7 +9,7 @@ import { compareVersions } from "@/lib/ltpack";
 import type { BreakerData } from "@/lib/types";
 import { useService } from "@/state/service";
 import { ThemePreview } from "./ThemesPanel";
-import { installThemeKit, kitThemes } from "./themeKits";
+import { closeKitImport, installThemeKit, kitThemes, useKitImport } from "./themeKits";
 
 const PART: Record<string, string> = { song: "Songs", scripture: "Scripture", presentation: "Sermons & prayers", announcement: "Announcements" };
 
@@ -133,4 +133,11 @@ export function ImportKitDialog({ path, inspect, onClose, onInstalled }: { path:
       </DialogContent>
     </Dialog>
   );
+}
+
+/** The import dialog, once for the whole window (Import kit… and dropped kits). */
+export function KitImportHost() {
+  const pending = useKitImport((s) => s.pending);
+  if (!pending) return null;
+  return <ImportKitDialog key={pending.path} path={pending.path} inspect={pending.inspect} onClose={closeKitImport} />;
 }

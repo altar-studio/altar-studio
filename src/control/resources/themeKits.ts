@@ -6,7 +6,7 @@
  * fills the church logo into the kit's breakers and logo slots, and applies the kit. */
 import { toast } from "sonner";
 import { create } from "zustand";
-import { api, errorMessage, inTauri, pickFiles, pickSavePath, type ThemeKitExport, type ThemeKitExportResult, type ThemeKitImport } from "@/lib/api";
+import { api, errorMessage, inTauri, pickFiles, pickSavePath, type ThemeKitExport, type ThemeKitExportResult, type ThemeKitImport, type ThemeKitInspect } from "@/lib/api";
 import { LT_PACK_FORMAT, slugify, templateAssetHashes, writeLtPack, type LtPack } from "@/lib/ltpack";
 import type { KitExportPlan } from "@/themes/kitExport";
 import type { BreakerData, LowerThirdData, Resource, ScheduleNode, ThemeData } from "@/lib/types";
@@ -32,6 +32,35 @@ export interface KitLook {
 export async function pickThemeKit(): Promise<string | undefined> {
   const [path] = await pickFiles({ title: "Import theme kit", filters: [{ name: "Altar Studio theme kit", extensions: [THEME_KIT_EXT] }] });
   return path;
+}
+
+/** The kit waiting in the import dialog. One dialog serves Themes → Kits → Import kit… and kits
+ *  dropped anywhere on the window (`staged`: a temporary copy, removed when the dialog closes). */
+export const useKitImport = create<{ pending: { path: string; inspect: ThemeKitInspect; staged: boolean } | null }>(() => ({ pending: null }));
+
+/** Check a kit file and open the import dialog for it. */
+export async function openKitImport(path: string, opts: { staged?: boolean } = {}) {
+  try {
+    const inspect = await api.themeKitInspect(path);
+    const prev = useKitImport.getState().pending;
+    if (prev?.staged && prev.path !== path) void api.themeKitUnstage(prev.path);
+    useKitImport.setState({ pending: { path, inspect, staged: !!opts.staged } });
+  } catch (e) {
+    if (opts.staged) void api.themeKitUnstage(path);
+    toast.error("This theme kit can't be imported", { description: errorMessage(e) });
+  }
+}
+
+export function closeKitImport() {
+  const prev = useKitImport.getState().pending;
+  if (prev?.staged) void api.themeKitUnstage(prev.path);
+  useKitImport.setState({ pending: null });
+}
+
+/** Themes → Kits → Import kit…: pick a file and open the dialog. */
+export async function importKitFromFile() {
+  const path = await pickThemeKit();
+  if (path) await openKitImport(path);
 }
 
 /** The look of an imported kit, from its kit.json. */
