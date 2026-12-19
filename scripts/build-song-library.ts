@@ -47,6 +47,8 @@ const LAST_PD_DEATH = THIS_YEAR - 71;
 
 /** Fixed zip entry date, so unchanged files build to identical bytes. */
 const ZIP_DATE = new Date(2000, 0, 1);
+/** Entry options: no folder entries, which JSZip would otherwise stamp with the current time. */
+const ZIP_ENTRY = { date: ZIP_DATE, createFolders: false };
 
 interface Section {
   label: string;
@@ -196,7 +198,7 @@ function songDocx(song: Song, language: string): Promise<Buffer> {
 <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="120" w:after="40"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:color w:val="2F5597"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:style>
 </w:styles>`;
   const zip = new JSZip();
-  const add = (path: string, data: string) => zip.file(path, data, { date: ZIP_DATE });
+  const add = (path: string, data: string) => zip.file(path, data, ZIP_ENTRY);
   add(
     "[Content_Types].xml",
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -278,8 +280,8 @@ for (const { info, songs } of built) {
     const docx = await songDocx(s, info.language);
     writeFileSync(join(OUT, info.id, `${s.id}.txt`), txt);
     writeFileSync(join(OUT, info.id, `${s.id}.docx`), docx);
-    txtZip.file(`${zipName}/${s.id}.txt`, txt, { date: ZIP_DATE });
-    docxZip.file(`${zipName}/${s.id}.docx`, docx, { date: ZIP_DATE });
+    txtZip.file(`${zipName}/${s.id}.txt`, txt, ZIP_ENTRY);
+    docxZip.file(`${zipName}/${s.id}.docx`, docx, ZIP_ENTRY);
     const m = s.meta;
     entries.push({
       id: s.id,
@@ -298,7 +300,7 @@ for (const { info, songs } of built) {
       docx: `${info.id}/${s.id}.docx`,
     });
   }
-  for (const z of [txtZip, docxZip]) z.file(`${zipName}/LICENCE.txt`, licence, { date: ZIP_DATE });
+  for (const z of [txtZip, docxZip]) z.file(`${zipName}/LICENCE.txt`, licence, ZIP_ENTRY);
   const files = { txt: `${info.id}-${info.version}-txt.zip`, docx: `${info.id}-${info.version}-docx.zip` };
   const txtBytes = await zipped(txtZip);
   const docxBytes = await zipped(docxZip);
