@@ -17,7 +17,8 @@ import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
 import { SearchBox } from "./common";
 import { ImportKitDialog } from "./ImportKitDialog";
-import { applyKit, lookFromLibrary, pickThemeKit } from "./themeKits";
+import { KitFilter, KitHeading, useInstalledKits } from "./KitFilter";
+import { applyKit, groupByKit, lookFromLibrary, pickThemeKit, useKitFilter } from "./themeKits";
 
 export function ThemesPanel() {
   const themes = useWorkspace((s) => s.themes);
@@ -26,6 +27,10 @@ export function ThemesPanel() {
   const list = Object.values(themes)
     .filter((t) => !q || t.title.toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => a.title.localeCompare(b.title));
+  const kits = useInstalledKits();
+  const filter = useKitFilter((s) => s.value);
+  const groups = groupByKit(list, kits, filter);
+  const headings = filter === "all" && kits.length > 0;
 
   const [kit, setKit] = React.useState<{ path: string; inspect: ThemeKitInspect } | null>(null);
   const importKit = async () => {
@@ -43,6 +48,7 @@ export function ThemesPanel() {
       {kit && <ImportKitDialog path={kit.path} inspect={kit.inspect} onClose={() => setKit(null)} />}
       <div className="flex items-center gap-2 p-2">
         <SearchBox value={q} onChange={setQ} placeholder="Search themes" section="themes" className="flex-1" />
+        <KitFilter />
         <Button size="sm" variant="secondary" onClick={() => void importKit()}>
           <Package /> Import kit…
         </Button>
@@ -62,12 +68,17 @@ export function ThemesPanel() {
         </DropdownMenu>
       </div>
       <ScrollArea className="min-h-0 flex-1">
-        {list.length === 0 ? (
+        {groups.every((g) => !g.items.length) ? (
           <EmptyState icon={<Palette />} title="No themes" description="Themes set backgrounds, fonts and safe margins for songs, scripture and slides." />
         ) : (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2 px-2 pb-2">
-            {list.map((t) => (
-              <ThemeCard key={t.id} theme={t} defaults={defaults} />
+            {groups.map((g) => (
+              <React.Fragment key={g.kit?.id ?? "own"}>
+                {headings && <KitHeading kit={g.kit} count={g.items.length} />}
+                {g.items.map((t) => (
+                  <ThemeCard key={t.id} theme={t} defaults={defaults} />
+                ))}
+              </React.Fragment>
             ))}
           </div>
         )}

@@ -5,12 +5,16 @@
  * newer version updates them in place. This module then installs the kit's lower-third pack,
  * fills the church logo into the kit's breakers and logo slots, and applies the kit. */
 import { toast } from "sonner";
+import { create } from "zustand";
 import { api, errorMessage, pickFiles, type ThemeKitImport } from "@/lib/api";
 import type { BreakerData, LowerThirdData, Resource, ScheduleNode, ThemeData } from "@/lib/types";
 import { usePresent } from "@/state/present";
 import { useService } from "@/state/service";
 import { useWorkspace } from "@/state/workspace";
 import { installLtPack } from "../services/ltPacks";
+import { findUses, kitIdOf, SAMPLE_USE, usesAfter, type InstalledKit, type KitFilterValue, type KitRemovalPlan } from "@/themes/kitLibrary";
+
+export { groupByKit, installedKits, type InstalledKit, type KitGroup } from "@/themes/kitLibrary";
 
 export const THEME_KIT_EXT = "altartheme";
 
@@ -157,4 +161,54 @@ export function kitThemes(resources: Resource[]): Resource<ThemeData>[] {
   return (resources.filter((r) => r.kind === "theme") as Resource<ThemeData>[]).sort(
     (a, b) => order.indexOf(a.data.appliesTo[0]) - order.indexOf(b.data.appliesTo[0]),
   );
+}
+
+/* ---------------- Kits filter and Remove kit ---------------- */
+
+/** "all", "own" (items from no kit) or a kit id. Shared by Themes, Breakers and Lower Thirds. */
+export const useKitFilter = create<{ value: KitFilterValue; set: (v: KitFilterValue) => void }>((set) => ({
+  value: "all",
+  set: (value) => set({ value }),
+}));
+
+/** Everything Remove kit needs to know, read fresh from the workspace. */
+export async function planKitRemoval(kit: InstalledKit): Promise<KitRemovalPlan> {
+  const ws = useWorkspace.getState();
+  const kitIds = new Set([kit.id]);
+  const items = ([...Object.values(ws.themes), ...Object.values(ws.breakers), ...Object.values(ws.lowerThirds)] as Resource[]).filter((r) => kitIdOf(r, kitIds) === kit.id);
+  const own = new Set(items.map((r) => r.id));
+  const sampleId = `kit:${kit.id}:sample`;
+  const texts: { label: string; text: string }[] = [];
+  let sample: KitRemovalPlan["sample"] = null;
+  for (const s of await api.serviceList()) {
+    const full = await api.serviceGet(s.id);
+    if (s.id === sampleId) sample = { id: s.id, name: full.name, unchanged: full.revision <= 1 };
+    texts.push({ label: s.id === sampleId ? SAMPLE_USE : full.name, text: JSON.stringify(full.data) });
+  }
+  // Every library item, so a song or presentation that names a kit theme keeps it.
+  for (const r of await api.libraryList({ withData: true, limit: 20000 })) {
+    if (own.has(r.id)) continue;
+    texts.push({ label: r.title, text: JSON.stringify(r.data) });
+  }
+  const { defaultThemes, church } = ws.settings;
+  texts.push({ label: "workspace defaults", text: JSON.stringify(defaultThemes) });
+  texts.push({ label: "the Ctrl+L logo breaker", text: JSON.stringify(church.logoBreakerId ?? null) });
+  texts.push({ label: "the default transition", text: JSON.stringify(church.transitionBreakerId ?? null) });
+  return { kit, items, uses: findUses([...own], texts), sample };
+}
+
+/** Remove kit: archive the kit's items nothing uses (Undo restores them) and, if chosen, delete its
+ *  sample service. Items still in use stay. */
+export async function removeKit(plan: KitRemovalPlan, deleteSample: boolean): Promise<{ archived: Resource[]; kept: Resource[] }> {
+  const uses = usesAfter(plan, deleteSample);
+  const archived = plan.items.filter((r) => !uses.has(r.id));
+  const kept = plan.items.filter((r) => uses.has(r.id));
+  if (deleteSample && plan.sample) {
+    await api.serviceDelete(plan.sample.id);
+    await useService.getState().loadList();
+  }
+  if (archived.length) await api.libraryDelete(archived.map((r) => r.id));
+  const ws = useWorkspace.getState();
+  await Promise.all([ws.reloadKind("theme"), ws.reloadKind("breaker"), ws.reloadKind("lowerthird")]);
+  return { archived, kept };
 }

@@ -21,10 +21,17 @@ import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
 import { ImageFieldInput } from "../editors/LogoPicker";
 import { exportLtPack, importLtPacks } from "../services/ltPacks";
+import { KitFilter, KitHeading, useInstalledKits } from "./KitFilter";
+import { groupByKit, useKitFilter } from "./themeKits";
 
 export function LowerThirdsPanel() {
   const lts = useWorkspace((s) => s.lowerThirds);
-  const list = Object.values(lts).sort((a, b) => a.title.localeCompare(b.title));
+  const all = Object.values(lts).sort((a, b) => a.title.localeCompare(b.title));
+  const kits = useInstalledKits();
+  const filter = useKitFilter((s) => s.value);
+  const groups = groupByKit(all, kits, filter);
+  const headings = filter === "all" && kits.length > 0;
+  const list = groups.flatMap((g) => g.items);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const selected = (selectedId && lts[selectedId]) || list[0] || null;
   const [exporting, setExporting] = React.useState(false);
@@ -33,10 +40,11 @@ export function LowerThirdsPanel() {
     <div className="flex h-full min-h-0">
       <div className="flex w-[44%] min-w-[220px] flex-col border-r border-hairline">
         <div className="flex items-center gap-1.5 p-2">
-          <span className="flex-1 text-[11.5px] text-muted-foreground">Templates</span>
+          <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted-foreground">Templates</span>
+          <KitFilter className="h-6 max-w-36 min-w-0 shrink px-2" />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button size="xs">
+              <Button size="xs" className="shrink-0">
                 <Plus /> New
               </Button>
             </DropdownMenuTrigger>
@@ -52,7 +60,7 @@ export function LowerThirdsPanel() {
               <DropdownMenuItem onSelect={() => void importLtPacks().then((id) => id && setSelectedId(id))}>
                 <PackageOpen /> Import pack (.altarlt)…
               </DropdownMenuItem>
-              <DropdownMenuItem disabled={!list.length} onSelect={() => setExporting(true)}>
+              <DropdownMenuItem disabled={!all.length} onSelect={() => setExporting(true)}>
                 <Package /> Export pack…
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -63,29 +71,34 @@ export function LowerThirdsPanel() {
             <EmptyState icon={<Layers />} title="No lower thirds" description="Design names, roles and announcements, or import transparent artwork." />
           ) : (
             <div className="flex flex-col gap-1 px-2 pb-2">
-              {list.map((r) => (
-                <button
-                  key={r.id}
-                  onClick={() => setSelectedId(r.id)}
-                  onDoubleClick={() => useUI.getState().openEditor({ kind: "lowerthird", id: r.id })}
-                  className={cn("flex items-center gap-2 overflow-hidden rounded-lg border-2 bg-panel-sunken text-left", selected?.id === r.id ? "border-primary" : "border-transparent hover:border-hairline-strong")}
-                >
-                  <div className="checkerboard relative aspect-video w-24 shrink-0">
-                    <LtThumb data={r.data} />
-                  </div>
-                  <div className="min-w-0 flex-1 py-1">
-                    <div className="truncate text-[12px] font-medium">{r.title}</div>
-                    <div className="truncate text-[10.5px] text-muted-foreground">{r.data.pack ? r.data.pack.name : r.data.source === "imported" ? "Imported" : `${r.data.fields.length} fields`}</div>
-                  </div>
-                  <LiveDot id={r.id} />
-                </button>
+              {groups.map((g) => (
+                <React.Fragment key={g.kit?.id ?? "own"}>
+                  {headings && <KitHeading kit={g.kit} count={g.items.length} />}
+                  {g.items.map((r) => (
+                    <button
+                      key={r.id}
+                      onClick={() => setSelectedId(r.id)}
+                      onDoubleClick={() => useUI.getState().openEditor({ kind: "lowerthird", id: r.id })}
+                      className={cn("flex items-center gap-2 overflow-hidden rounded-lg border-2 bg-panel-sunken text-left", selected?.id === r.id ? "border-primary" : "border-transparent hover:border-hairline-strong")}
+                    >
+                      <div className="checkerboard relative aspect-video w-24 shrink-0">
+                        <LtThumb data={r.data} />
+                      </div>
+                      <div className="min-w-0 flex-1 py-1">
+                        <div className="truncate text-[12px] font-medium">{r.title}</div>
+                        <div className="truncate text-[10.5px] text-muted-foreground">{r.data.pack ? r.data.pack.name : r.data.source === "imported" ? "Imported" : `${r.data.fields.length} fields`}</div>
+                      </div>
+                      <LiveDot id={r.id} />
+                    </button>
+                  ))}
+                </React.Fragment>
               ))}
             </div>
           )}
         </ScrollArea>
       </div>
       <div className="min-w-0 flex-1">{selected ? <CueControl key={selected.id} template={selected} /> : null}</div>
-      {exporting && <ExportPackDialog templates={list} initial={selected?.id} onClose={() => setExporting(false)} />}
+      {exporting && <ExportPackDialog templates={all} initial={selected?.id} onClose={() => setExporting(false)} />}
     </div>
   );
 }
