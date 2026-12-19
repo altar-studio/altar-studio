@@ -1,11 +1,11 @@
 /* Reusable themes with workspace defaults and per-item overrides (FR13). */
 import * as React from "react";
-import { Check, Copy, MoreHorizontal, Palette, Pencil, Plus, Star, Trash2, Wand2 } from "lucide-react";
+import { Check, Copy, MoreHorizontal, Package, Palette, Pencil, Plus, Sparkles, Star, Trash2, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge, EmptyState, ScrollArea } from "@/components/ui/misc";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/menu";
-import { api } from "@/lib/api";
+import { api, errorMessage, type ThemeKitInspect } from "@/lib/api";
 import { findNode } from "@/lib/items";
 import type { Resource, ScheduleItem, ThemeData } from "@/lib/types";
 import { cn, uid } from "@/lib/utils";
@@ -16,6 +16,8 @@ import { useService } from "@/state/service";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
 import { SearchBox } from "./common";
+import { ImportKitDialog } from "./ImportKitDialog";
+import { applyKit, lookFromLibrary, pickThemeKit } from "./themeKits";
 
 export function ThemesPanel() {
   const themes = useWorkspace((s) => s.themes);
@@ -25,10 +27,25 @@ export function ThemesPanel() {
     .filter((t) => !q || t.title.toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => a.title.localeCompare(b.title));
 
+  const [kit, setKit] = React.useState<{ path: string; inspect: ThemeKitInspect } | null>(null);
+  const importKit = async () => {
+    const path = await pickThemeKit();
+    if (!path) return;
+    try {
+      setKit({ path, inspect: await api.themeKitInspect(path) });
+    } catch (e) {
+      toast.error("This theme kit can't be imported", { description: errorMessage(e) });
+    }
+  };
+
   return (
     <div className="flex h-full flex-col">
+      {kit && <ImportKitDialog path={kit.path} inspect={kit.inspect} onClose={() => setKit(null)} />}
       <div className="flex items-center gap-2 p-2">
         <SearchBox value={q} onChange={setQ} placeholder="Search themes" section="themes" className="flex-1" />
+        <Button size="sm" variant="secondary" onClick={() => void importKit()}>
+          <Package /> Import kit…
+        </Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button size="sm">
@@ -134,6 +151,16 @@ function ThemeCard({ theme, defaults }: { theme: Resource<ThemeData>; defaults: 
             <DropdownMenuItem onSelect={() => useUI.getState().openEditor({ kind: "theme", id: theme.id })}>
               <Pencil /> Edit
             </DropdownMenuItem>
+            {theme.data.kit && (
+              <DropdownMenuItem
+                onSelect={async () => {
+                  await applyKit(lookFromLibrary(theme.data.kit!.id));
+                  toast.success(`Applied “${theme.data.kit!.name}”`, { description: "Its themes are the workspace defaults. Existing service items keep the theme they were prepared with." });
+                }}
+              >
+                <Sparkles /> Apply kit “{theme.data.kit.name}”
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem
               onSelect={async () => {
                 await api.librarySave({ ...theme, id: uid(), title: `${theme.title} (copy)` });

@@ -1,0 +1,160 @@
+/* Theme kits (.altartheme): import, Apply kit and restyle (themes plan, phase 2).
+ *
+ * The desktop importer (src-tauri/src/theme_kit.rs) validates the kit and saves its themes,
+ * breakers, photos and sample service under ids of the form `kit:<kit id>:<key>`, so importing a
+ * newer version updates them in place. This module then installs the kit's lower-third pack,
+ * fills the church logo into the kit's breakers and logo slots, and applies the kit. */
+import { toast } from "sonner";
+import { api, errorMessage, pickFiles, type ThemeKitImport } from "@/lib/api";
+import type { BreakerData, LowerThirdData, Resource, ScheduleNode, ThemeData } from "@/lib/types";
+import { usePresent } from "@/state/present";
+import { useService } from "@/state/service";
+import { useWorkspace } from "@/state/workspace";
+import { installLtPack } from "../services/ltPacks";
+
+export const THEME_KIT_EXT = "altartheme";
+
+export type KitPart = "song" | "scripture" | "presentation" | "announcement";
+
+/** What Apply kit sets: theme ids by part, and the logo breaker. */
+export interface KitLook {
+  themes: Partial<Record<KitPart, string>>;
+  logoBreakerId?: string;
+}
+
+/** Pick a .altartheme file. */
+export async function pickThemeKit(): Promise<string | undefined> {
+  const [path] = await pickFiles({ title: "Import theme kit", filters: [{ name: "Altar Studio theme kit", extensions: [THEME_KIT_EXT] }] });
+  return path;
+}
+
+/** The look of an imported kit, from its kit.json. */
+export function lookFromImport(res: Pick<ThemeKitImport, "kit">): KitLook {
+  return { themes: { ...res.kit.defaults }, logoBreakerId: res.kit.breakers?.logo };
+}
+
+/** The look of a kit already in the library, from its items' kit references. */
+export function lookFromLibrary(kitId: string): KitLook {
+  const ws = useWorkspace.getState();
+  const look: KitLook = { themes: {} };
+  for (const t of Object.values(ws.themes)) {
+    if (t.data.kit?.id !== kitId) continue;
+    const part = t.data.appliesTo[0];
+    if (part) look.themes[part] ??= t.id;
+  }
+  look.logoBreakerId = Object.values(ws.breakers).find((b) => b.data.kit?.id === kitId && b.data.isLogo)?.id;
+  return look;
+}
+
+/** Apply kit: the kit's themes become the workspace defaults (new items take them; existing items
+ *  keep theirs) and its logo breaker becomes the logo breaker (Ctrl+L). */
+export async function applyKit(look: KitLook) {
+  const ws = useWorkspace.getState();
+  const { song, scripture, presentation } = look.themes;
+  await ws.updateSettings({
+    defaultThemes: { ...ws.settings.defaultThemes, ...(song ? { song } : {}), ...(scripture ? { scripture } : {}), ...(presentation ? { presentation } : {}) },
+    ...(look.logoBreakerId ? { church: { ...ws.settings.church, logoBreakerId: look.logoBreakerId } } : {}),
+  });
+}
+
+/** The theme part an item takes, as the renderer resolves it (announcement slides have their own). */
+function partOf(node: Extract<ScheduleNode, { type: "item" }>): KitPart | null {
+  switch (node.kind) {
+    case "song":
+    case "hymn":
+      return "song";
+    case "scripture":
+      return "scripture";
+    case "prayer":
+    case "sermon":
+      return "presentation";
+    case "slides":
+      return (node.snapshot as { subtype?: string } | undefined)?.subtype === "announcement" ? "announcement" : "presentation";
+    default:
+      return null;
+  }
+}
+
+/** Point every themed item of the open service at the kit's themes. Returns the number restyled.
+ *  As with any theme change, Preview updates and Live changes only when you go live again. */
+export function restyleOpenService(look: KitLook): number {
+  const svc = useService.getState();
+  if (!svc.current) return 0;
+  let n = 0;
+  const walk = (nodes: ScheduleNode[]) => {
+    for (const node of nodes) {
+      if (node.type === "group") walk(node.children);
+      else {
+        const part = partOf(node);
+        const themeId = part && (look.themes[part] ?? (part === "announcement" ? look.themes.presentation : undefined));
+        if (themeId && node.themeId !== themeId) {
+          svc.updateItem(node.id, { themeId });
+          n++;
+        }
+      }
+    }
+  };
+  walk(svc.current.data.items);
+  if (n) usePresent.getState().restageCurrent();
+  return n;
+}
+
+/** Put the church logo (Settings → Church) into the kit's breakers and lower-third logo slots that
+ *  have none, so the kit looks like the church's own from the first slide. Returns the count filled. */
+async function fillChurchLogo(kitId: string): Promise<number> {
+  const ws = useWorkspace.getState();
+  const logo = ws.settings.church.logoHash;
+  if (!logo) return 0;
+  const breakers = (Object.values(ws.breakers) as Resource<BreakerData>[])
+    .filter((b) => b.data.kit?.id === kitId && !b.data.logoHash)
+    .map((b) => ({ ...b, data: { ...b.data, logoHash: logo } }));
+  const lowerThirds = (Object.values(ws.lowerThirds) as Resource<LowerThirdData>[])
+    .filter((t) => t.data.pack?.id === kitId && t.data.fields?.some((f) => f.type === "image" && f.key === "logo" && !f.value))
+    .map((t) => ({ ...t, data: { ...t.data, fields: t.data.fields.map((f) => (f.type === "image" && f.key === "logo" && !f.value ? { ...f, value: logo } : f)) } }));
+  if (!breakers.length && !lowerThirds.length) return 0;
+  await api.librarySaveBatch([...breakers, ...lowerThirds]);
+  await Promise.all([ws.reloadKind("breaker"), ws.reloadKind("lowerthird")]);
+  return breakers.length + lowerThirds.length;
+}
+
+export interface KitInstallOptions {
+  apply: boolean;
+  restyle: boolean;
+}
+
+/** Import a checked kit file, then install its lower thirds, fill the logo and apply it as chosen. */
+export async function installThemeKit(path: string, opts: KitInstallOptions): Promise<ThemeKitImport | null> {
+  try {
+    const res = await api.themeKitImport(path);
+    let lowerThirds = 0;
+    if (res.hasLowerThirds) lowerThirds = (await installLtPack(await api.themeKitLowerThirds(path), { confirm: false })).installed;
+    await useWorkspace.getState().init();
+    await useService.getState().loadList();
+    await fillChurchLogo(res.manifest.id);
+    const look = lookFromImport(res);
+    if (opts.apply) await applyKit(look);
+    const restyled = opts.restyle ? restyleOpenService(look) : 0;
+
+    const parts = [
+      res.updated ? `${res.added + res.updated} items (${res.updated} updated)` : `${res.added} items`,
+      lowerThirds ? `${lowerThirds} lower thirds` : "",
+      res.sampleAdded ? "a sample service" : "",
+    ].filter(Boolean);
+    const applied = [opts.apply ? "Its themes are now the workspace defaults." : "", restyled ? `${restyled} item${restyled === 1 ? "" : "s"} in the open service restyled; Live changes when you go live again.` : ""];
+    toast.success(`Installed “${res.manifest.name}” ${res.manifest.version}`, {
+      description: [`${parts.join(" · ")}.`, ...applied].filter(Boolean).join(" "),
+    });
+    return res;
+  } catch (e) {
+    toast.error("Could not import the theme kit", { description: errorMessage(e) });
+    return null;
+  }
+}
+
+/** Themes of a kit, in part order, for previews. */
+export function kitThemes(resources: Resource[]): Resource<ThemeData>[] {
+  const order: KitPart[] = ["song", "scripture", "presentation", "announcement"];
+  return (resources.filter((r) => r.kind === "theme") as Resource<ThemeData>[]).sort(
+    (a, b) => order.indexOf(a.data.appliesTo[0]) - order.indexOf(b.data.appliesTo[0]),
+  );
+}

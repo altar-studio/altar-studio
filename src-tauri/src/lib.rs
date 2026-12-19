@@ -27,6 +27,7 @@ mod package;
 mod pptx;
 mod speech;
 mod splash;
+mod theme_kit;
 mod workspace;
 
 use std::sync::{Arc, RwLock};
@@ -136,6 +137,9 @@ pub fn run() {
             package::package_export,
             package::package_inspect,
             package::package_import,
+            theme_kit::theme_kit_inspect,
+            theme_kit::theme_kit_import,
+            theme_kit::theme_kit_lower_thirds,
             docparse::docx_extract,
             pptx::pptx_import,
             coordinator::live_state,

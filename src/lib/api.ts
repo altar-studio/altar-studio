@@ -150,6 +150,10 @@ export const api = {
     invoke<{ size: number; entries: number }>("package_export", { path, manifest, service, resources, assetHashes }),
   packageInspect: (path: string) => invoke<PackageInspect>("package_inspect", { path }),
   packageImport: (path: string) => invoke<PackageInspect>("package_import", { path }),
+  themeKitInspect: (path: string) => invoke<ThemeKitInspect>("theme_kit_inspect", { path }),
+  themeKitImport: (path: string) => invoke<ThemeKitImport>("theme_kit_import", { path }),
+  /** The kit's lower-third pack (.altarlt bytes), verified against the kit's manifest. */
+  themeKitLowerThirds: async (path: string) => new Uint8Array(await invoke<ArrayBuffer>("theme_kit_lower_thirds", { path })),
   /** keepEmpty adds "empty" blocks for blank paragraphs (stanza breaks in lyrics). */
   docxExtract: (path: string, keepEmpty = false) => invoke<DocBlock[]>("docx_extract", { path, keepEmpty }),
   pptxImport: (path: string) => invoke<PptxImport>("pptx_import", { path }),
@@ -433,6 +437,34 @@ export interface PackageInspect {
   resources: Resource[];
   assets: { hash: string; name: string; present: boolean }[];
   warnings: string[];
+}
+
+/** A theme kit (.altartheme) as the importer read it; nothing is written yet. */
+export interface ThemeKitInspect {
+  manifest: { id: string; name: string; version: string; author?: string; description?: string; license?: string; [k: string]: unknown };
+  kit: {
+    /** Theme ids by part. */
+    defaults?: Partial<Record<"song" | "scripture" | "presentation" | "announcement", string>>;
+    /** Breaker ids by role: logo, welcome, stand, offering, countdown, moment. */
+    breakers?: Record<string, string>;
+  };
+  resources: Resource[];
+  assets: { hash: string; name: string; present: boolean }[];
+  credits: { file?: string; photographer?: string; photographerUrl?: string; photoUrl?: string; source?: string; changes?: string }[];
+  hasLowerThirds: boolean;
+  sample: string | null;
+  /** The kit's first preview picture, as a data URL. */
+  preview: string | null;
+  installedVersion: string | null;
+  installedIds: string[];
+  warnings: string[];
+}
+
+export interface ThemeKitImport extends ThemeKitInspect {
+  added: number;
+  updated: number;
+  sampleServiceId: string | null;
+  sampleAdded: boolean;
 }
 
 export interface PptxImport {

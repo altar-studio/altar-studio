@@ -13,6 +13,7 @@
     "test": "vitest run",
     "decoder": "node scripts/build-decoder.mjs",
     "packs:lower-thirds": "node scripts/build-lower-third-packs.ts",
+    "packs:themes": "node scripts/build-theme-kits.ts",
     "release:upload": "node scripts/release-upload.mjs",
     "release:linux": "bash scripts/linux/release-linux.sh",
     "autopilot:measure": "node autopilot/scripts/measure.mjs",

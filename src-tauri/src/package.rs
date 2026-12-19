@@ -48,7 +48,7 @@ const MAX_JSON_BYTES: u64 = 256 * 1024 * 1024;
 const IN_MEMORY_ASSET_LIMIT: u64 = 256 * 1024 * 1024;
 
 const BLOCKED_EXTENSIONS: &[&str] = &["exe", "dll", "bat", "cmd", "com", "sh", "ps1", "app", "msi", "scr", "js", "vbs", "jar"];
-const ARCHIVE_EXTENSIONS: &[&str] = &["zip", "7z", "rar", "altar"];
+const ARCHIVE_EXTENSIONS: &[&str] = &["zip", "7z", "rar", "altar", "altarlt", "altartheme"];
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,29 +77,19 @@ pub struct PackageInspect {
 }
 
 /// An asset entry that passed validation and can be imported.
-struct AssetEntry {
-    entry_name: String,
-    hash: String,
-    ext: String,
-    name: String,
-    size: u64,
+pub(crate) struct AssetEntry {
+    pub(crate) entry_name: String,
+    pub(crate) hash: String,
+    pub(crate) ext: String,
+    pub(crate) name: String,
+    pub(crate) size: u64,
 }
 
-/// The only entry names a package may contain.
-enum EntryKind {
-    Manifest,
-    Service,
-    Resources,
-    AssetList,
-    AssetsDir,
-    Asset { hash: String, ext: String },
-}
-
-fn is_sha256_hex(s: &str) -> bool {
+pub(crate) fn is_sha256_hex(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
@@ -241,8 +231,10 @@ fn export_package(
 /* Validation                                                          */
 /* ------------------------------------------------------------------ */
 
-/// Generic safety rules for an entry name, independent of the package layout.
-fn check_entry_name(name: &str) -> AppResult<()> {
+/// Generic safety rules for an entry name, independent of the archive layout. `noun` names the
+/// archive in messages ("Package", "Theme kit"); `allowed_archives` are nested archives the layout
+/// itself names (a kit's lowerthirds.altarlt).
+fn check_entry_name(name: &str, noun: &str, allowed_archives: &[&str]) -> AppResult<()> {
     let bad = name.is_empty()
         || name.starts_with('/')
         || name.starts_with('\\')
@@ -251,40 +243,32 @@ fn check_entry_name(name: &str) -> AppResult<()> {
         || name.contains('\0')
         || Path::new(name).is_absolute();
     if bad {
-        return Err(AppError::invalid(format!("Package contains an unsafe file name \"{name}\"")));
+        return Err(AppError::invalid(format!("{noun} contains an unsafe file name \"{name}\"")));
     }
     if let Some(ext) = extension_of(name) {
         if BLOCKED_EXTENSIONS.contains(&ext.as_str()) {
-            return Err(AppError::invalid(format!("Package contains a program or script file \"{name}\"; it was rejected")));
+            return Err(AppError::invalid(format!("{noun} contains a program or script file \"{name}\"; it was rejected")));
         }
-        if ARCHIVE_EXTENSIONS.contains(&ext.as_str()) {
-            return Err(AppError::invalid(format!("Package contains a nested archive \"{name}\"; it was rejected")));
+        if ARCHIVE_EXTENSIONS.contains(&ext.as_str()) && !allowed_archives.contains(&name) {
+            return Err(AppError::invalid(format!("{noun} contains a nested archive \"{name}\"; it was rejected")));
         }
     }
     Ok(())
 }
 
-fn entry_kind(name: &str) -> Option<EntryKind> {
-    Some(match name {
-        "manifest.json" => EntryKind::Manifest,
-        "service.json" => EntryKind::Service,
-        "resources.json" => EntryKind::Resources,
-        "assets.json" => EntryKind::AssetList,
-        "assets/" => EntryKind::AssetsDir,
-        _ => {
-            let rest = name.strip_prefix("assets/")?;
-            let (hash, ext) = rest.split_once('.')?;
-            if !is_sha256_hex(hash) || ext.contains(['.', '/', '\\']) || assets::classify(ext).is_none() {
-                return None;
-            }
-            EntryKind::Asset { hash: hash.to_string(), ext: ext.to_ascii_lowercase() }
-        }
-    })
+/// `assets/<sha256>.<ext>` with a media extension the app imports.
+fn asset_entry(name: &str) -> Option<(String, String)> {
+    let rest = name.strip_prefix("assets/")?;
+    let (hash, ext) = rest.split_once('.')?;
+    if !is_sha256_hex(hash) || ext.contains(['.', '/', '\\']) || assets::classify(ext).is_none() {
+        return None;
+    }
+    Some((hash.to_string(), ext.to_ascii_lowercase()))
 }
 
-fn open_archive(path: &Path) -> AppResult<ZipArchive<BufReader<File>>> {
+pub(crate) fn open_archive(path: &Path) -> AppResult<ZipArchive<BufReader<File>>> {
     let file = File::open(path)?;
-    ZipArchive::new(BufReader::new(file)).map_err(|_| AppError::invalid("This file is not a valid Altar service package"))
+    ZipArchive::new(BufReader::new(file)).map_err(|_| AppError::invalid("This file is not a valid Altar Studio archive"))
 }
 
 /// Read an entry fully while hashing it. `keep` controls whether the bytes are returned
@@ -313,7 +297,7 @@ fn read_entry_hashed<R: Read + Seek>(
         }
         total += n as u64;
         if total > declared {
-            return Err(AppError::invalid(format!("{name} is larger than its recorded size; the package is damaged")));
+            return Err(AppError::invalid(format!("{name} is larger than its recorded size; the file is damaged")));
         }
         hasher.update(&buf[..n]);
         if let Some(k) = kept.as_mut() {
@@ -321,71 +305,116 @@ fn read_entry_hashed<R: Read + Seek>(
         }
     }
     if total != declared {
-        return Err(AppError::invalid(format!("{name} is shorter than its recorded size; the package is damaged")));
+        return Err(AppError::invalid(format!("{name} is shorter than its recorded size; the file is damaged")));
     }
     Ok((name, total, hex::encode(hasher.finalize()), kept))
 }
 
-fn parse_json(name: &str, bytes: &[u8]) -> AppResult<Value> {
-    serde_json::from_slice(bytes).map_err(|e| AppError::invalid(format!("{name} in the package is not valid JSON: {e}")))
+pub(crate) fn parse_json(name: &str, bytes: &[u8]) -> AppResult<Value> {
+    serde_json::from_slice(bytes).map_err(|e| AppError::invalid(format!("{name} is not valid JSON: {e}")))
 }
 
-/// Validate a package completely and return what it contains. Nothing is written anywhere.
-fn validate(path: &Path) -> AppResult<(PackageInspect, Vec<AssetEntry>)> {
+/// The layout of an archive kind built on the package's checks.
+pub(crate) struct ArchiveSpec<'a> {
+    /// Value of manifest.json's `format`.
+    pub format: &'a str,
+    /// What the archive is called in messages.
+    pub noun: &'a str,
+    /// Entries (besides manifest.json and assets/<sha256>.<ext>) whose bytes are kept in memory.
+    pub docs: &'a dyn Fn(&str) -> bool,
+    /// Directory entries the layout may contain, with their trailing slash.
+    pub dirs: &'a [&'a str],
+    pub required: &'a [&'a str],
+    /// Nested archives the layout names.
+    pub allowed_archives: &'a [&'a str],
+}
+
+/// A verified archive: every entry was listed in the manifest with a matching size and SHA-256.
+pub(crate) struct Verified {
+    pub manifest: Value,
+    pub docs: HashMap<String, Vec<u8>>,
+    pub assets: Vec<AssetEntry>,
+}
+
+enum Entry {
+    Manifest,
+    Doc,
+    Asset { hash: String, ext: String },
+}
+
+/// Check an archive completely against `spec`. Nothing is written anywhere.
+pub(crate) fn verify_archive(path: &Path, spec: &ArchiveSpec) -> AppResult<Verified> {
+    let noun = spec.noun;
     let mut zip = open_archive(path)?;
     if zip.len() > MAX_ENTRIES {
-        return Err(AppError::invalid(format!("Package has {} files; at most {MAX_ENTRIES} are allowed", zip.len())));
+        return Err(AppError::invalid(format!("{noun} has {} files; at most {MAX_ENTRIES} are allowed", zip.len())));
     }
 
     // Pass 1: names, types and sizes from the central directory, without decompressing.
     let mut names = HashSet::new();
-    let mut kinds: Vec<Option<EntryKind>> = Vec::with_capacity(zip.len());
+    let mut kinds: Vec<Option<Entry>> = Vec::with_capacity(zip.len());
     let (mut total_size, mut total_compressed) = (0u64, 0u64);
     for i in 0..zip.len() {
         let f = zip.by_index_raw(i)?;
         let name = f.name().to_string();
-        check_entry_name(&name)?;
+        check_entry_name(&name, noun, spec.allowed_archives)?;
         if let Some(mode) = f.unix_mode() {
             if mode & 0o170000 == 0o120000 {
-                return Err(AppError::invalid(format!("Package contains a symbolic link \"{name}\"; it was rejected")));
+                return Err(AppError::invalid(format!("{noun} contains a symbolic link \"{name}\"; it was rejected")));
             }
         }
-        let kind = entry_kind(&name)
-            .ok_or_else(|| AppError::invalid(format!("Package contains an unexpected file \"{name}\"")))?;
-        if f.is_dir() != matches!(kind, EntryKind::AssetsDir) {
-            return Err(AppError::invalid(format!("Package contains an unexpected file \"{name}\"")));
-        }
+        let unexpected = || AppError::invalid(format!("{noun} contains an unexpected file \"{name}\""));
+        let kind = if name == "assets/" || spec.dirs.contains(&name.as_str()) {
+            if !f.is_dir() {
+                return Err(unexpected());
+            }
+            None
+        } else {
+            if f.is_dir() {
+                return Err(unexpected());
+            }
+            Some(if name == "manifest.json" {
+                Entry::Manifest
+            } else if let Some((hash, ext)) = asset_entry(&name) {
+                Entry::Asset { hash, ext }
+            } else if (spec.docs)(&name) {
+                Entry::Doc
+            } else {
+                return Err(unexpected());
+            })
+        };
         if !names.insert(name.clone()) {
-            return Err(AppError::invalid(format!("Package contains \"{name}\" more than once")));
+            return Err(AppError::invalid(format!("{noun} contains \"{name}\" more than once")));
         }
         let (size, compressed) = (f.size(), f.compressed_size());
         if size > RATIO_EXEMPT_BYTES && size / compressed.max(1) > MAX_RATIO {
-            return Err(AppError::invalid(format!("\"{name}\" is compressed suspiciously well (over {MAX_RATIO}:1); the package was rejected")));
+            return Err(AppError::invalid(format!("\"{name}\" is compressed suspiciously well (over {MAX_RATIO}:1); the file was rejected")));
         }
         total_size = total_size.saturating_add(size);
         total_compressed = total_compressed.saturating_add(compressed);
         if total_size > MAX_TOTAL_UNCOMPRESSED {
-            return Err(AppError::invalid("Package contents exceed the 20 GB limit"));
+            return Err(AppError::invalid(format!("{noun} contents exceed the 20 GB limit")));
         }
-        kinds.push(if matches!(kind, EntryKind::AssetsDir) { None } else { Some(kind) });
+        kinds.push(kind);
     }
     if total_size > RATIO_EXEMPT_BYTES && total_size / total_compressed.max(1) > MAX_RATIO {
-        return Err(AppError::invalid(format!("Package is compressed suspiciously well (over {MAX_RATIO}:1); it was rejected")));
+        return Err(AppError::invalid(format!("{noun} is compressed suspiciously well (over {MAX_RATIO}:1); it was rejected")));
     }
-    for required in ["manifest.json", "service.json", "resources.json"] {
-        if !names.contains(required) {
-            return Err(AppError::invalid(format!("Package is incomplete: {required} is missing")));
+    for required in std::iter::once(&"manifest.json").chain(spec.required) {
+        if !names.contains(*required) {
+            return Err(AppError::invalid(format!("{noun} is incomplete: {required} is missing")));
         }
     }
 
     // Manifest first: it carries the checksums everything else is verified against.
-    let manifest_index = kinds.iter().position(|k| matches!(k, Some(EntryKind::Manifest))).unwrap_or(0);
+    let manifest_index = kinds.iter().position(|k| matches!(k, Some(Entry::Manifest))).unwrap_or(0);
     let (_, _, _, bytes) = read_entry_hashed(&mut zip, manifest_index, true)?;
     let manifest = parse_json("manifest.json", &bytes.unwrap_or_default())?;
     let format = manifest.get("format").and_then(Value::as_str).unwrap_or("");
-    if format != FORMAT {
+    if format != spec.format {
         return Err(AppError::invalid(format!(
-            "Unsupported package format \"{format}\"; this version of Altar Studio reads {FORMAT}"
+            "Unsupported format \"{format}\"; this version of Altar Studio reads {}",
+            spec.format
         )));
     }
     let mut declared: HashMap<String, (u64, String)> = HashMap::new();
@@ -395,64 +424,65 @@ fn validate(path: &Path) -> AppResult<(PackageInspect, Vec<AssetEntry>)> {
             e.get("size").and_then(Value::as_u64),
             e.get("sha256").and_then(Value::as_str),
         ) else {
-            return Err(AppError::invalid("The package manifest has a malformed checksum entry"));
+            return Err(AppError::invalid(format!("The {} manifest has a malformed checksum entry", noun.to_lowercase())));
         };
         declared.insert(p.to_string(), (size, sha.to_ascii_lowercase()));
     }
 
     // Pass 2: decompress every entry and verify it against the manifest.
-    let (mut service, mut resources, mut asset_list) = (Value::Null, Vec::new(), Vec::new());
+    let mut docs = HashMap::new();
     let mut asset_entries = Vec::new();
     let mut verified = HashSet::new();
     for (i, kind) in kinds.iter().enumerate() {
         let Some(kind) = kind else { continue };
-        if matches!(kind, EntryKind::Manifest) {
+        if matches!(kind, Entry::Manifest) {
             continue;
         }
-        let keep = !matches!(kind, EntryKind::Asset { .. });
+        let keep = matches!(kind, Entry::Doc);
         let (name, size, sha, bytes) = read_entry_hashed(&mut zip, i, keep)?;
         let (exp_size, exp_sha) = declared
             .get(&name)
-            .ok_or_else(|| AppError::invalid(format!("\"{name}\" is not listed in the package manifest")))?;
+            .ok_or_else(|| AppError::invalid(format!("\"{name}\" is not listed in the {} manifest", noun.to_lowercase())))?;
         if *exp_size != size || *exp_sha != sha {
-            return Err(AppError::invalid(format!("\"{name}\" failed its checksum; the package is damaged or was modified")));
+            return Err(AppError::invalid(format!("\"{name}\" failed its checksum; the file is damaged or was modified")));
         }
         verified.insert(name.clone());
-        let bytes = bytes.unwrap_or_default();
         match kind {
-            EntryKind::Service => service = parse_json(&name, &bytes)?,
-            EntryKind::Resources => match parse_json(&name, &bytes)? {
-                Value::Array(items) => resources = items,
-                _ => return Err(AppError::invalid("resources.json in the package must be a list")),
-            },
-            EntryKind::AssetList => match parse_json(&name, &bytes)? {
-                Value::Array(items) => asset_list = items,
-                _ => return Err(AppError::invalid("assets.json in the package must be a list")),
-            },
-            EntryKind::Asset { hash, ext } => {
+            Entry::Doc => {
+                docs.insert(name, bytes.unwrap_or_default());
+            }
+            Entry::Asset { hash, ext } => {
                 if sha != *hash {
-                    return Err(AppError::invalid(format!("\"{name}\" does not match its content hash; the package is damaged")));
+                    return Err(AppError::invalid(format!("\"{name}\" does not match its content hash; the file is damaged")));
                 }
                 asset_entries.push(AssetEntry { entry_name: name, hash: hash.clone(), ext: ext.clone(), name: String::new(), size });
             }
-            EntryKind::Manifest | EntryKind::AssetsDir => {}
+            Entry::Manifest => {}
         }
     }
     if let Some(p) = declared.keys().find(|p| !verified.contains(*p)) {
-        return Err(AppError::invalid(format!("Package is incomplete: {p} is missing")));
+        return Err(AppError::invalid(format!("{noun} is incomplete: {p} is missing")));
     }
-    if !service.is_object() {
-        return Err(AppError::invalid("service.json in the package must be an object"));
-    }
-    if resources.iter().any(|r| !r.is_object()) {
-        return Err(AppError::invalid("resources.json in the package contains an invalid item"));
-    }
+    Ok(Verified { manifest, docs, assets: asset_entries })
+}
 
-    // Assemble the asset overview: listed assets, included-but-unlisted files and declared gaps.
+/// A JSON list document, or an empty list when the entry is absent.
+pub(crate) fn json_list(v: &Verified, name: &str) -> AppResult<Vec<Value>> {
+    match v.docs.get(name) {
+        None => Ok(Vec::new()),
+        Some(bytes) => match parse_json(name, bytes)? {
+            Value::Array(items) => Ok(items),
+            _ => Err(AppError::invalid(format!("{name} must be a list"))),
+        },
+    }
+}
+
+/// Name the verified assets from an assets.json list and report the ones the archive lacks.
+pub(crate) fn name_assets(asset_list: &[Value], asset_entries: &mut [AssetEntry], manifest: &Value) -> Vec<PackageAsset> {
     let included: HashMap<String, usize> = asset_entries.iter().enumerate().map(|(i, a)| (a.hash.clone(), i)).collect();
     let mut overview: Vec<PackageAsset> = Vec::new();
     let mut seen = HashSet::new();
-    for a in &asset_list {
+    for a in asset_list {
         let Some(hash) = a.get("hash").and_then(Value::as_str).map(str::to_ascii_lowercase) else { continue };
         if !is_sha256_hex(&hash) || !seen.insert(hash.clone()) {
             continue;
@@ -483,6 +513,32 @@ fn validate(path: &Path) -> AppResult<(PackageInspect, Vec<AssetEntry>)> {
             }
         }
     }
+    overview
+}
+
+/// Validate a package completely and return what it contains. Nothing is written anywhere.
+fn validate(path: &Path) -> AppResult<(PackageInspect, Vec<AssetEntry>)> {
+    let mut v = verify_archive(
+        path,
+        &ArchiveSpec {
+            format: FORMAT,
+            noun: "Package",
+            docs: &|n| matches!(n, "service.json" | "resources.json" | "assets.json"),
+            dirs: &[],
+            required: &["service.json", "resources.json"],
+            allowed_archives: &[],
+        },
+    )?;
+    let service = parse_json("service.json", &v.docs["service.json"])?;
+    let resources = json_list(&v, "resources.json")?;
+    let asset_list = json_list(&v, "assets.json")?;
+    if !service.is_object() {
+        return Err(AppError::invalid("service.json in the package must be an object"));
+    }
+    if resources.iter().any(|r| !r.is_object()) {
+        return Err(AppError::invalid("resources.json in the package contains an invalid item"));
+    }
+    let overview = name_assets(&asset_list, &mut v.assets, &v.manifest);
 
     let mut warnings = Vec::new();
     let missing = overview.iter().filter(|a| !a.present).count();
@@ -494,14 +550,14 @@ fn validate(path: &Path) -> AppResult<(PackageInspect, Vec<AssetEntry>)> {
         ));
     }
 
-    Ok((PackageInspect { manifest, service, resources, assets: overview, warnings }, asset_entries))
+    Ok((PackageInspect { manifest: v.manifest, service, resources, assets: overview, warnings }, v.assets))
 }
 
 /* ------------------------------------------------------------------ */
 /* Import                                                              */
 /* ------------------------------------------------------------------ */
 
-fn import_asset<R: Read + Seek>(ws: &Workspace, zip: &mut ZipArchive<R>, a: &AssetEntry) -> AppResult<()> {
+pub(crate) fn import_asset<R: Read + Seek>(ws: &Workspace, zip: &mut ZipArchive<R>, a: &AssetEntry) -> AppResult<()> {
     let mut f = zip.by_name(&a.entry_name)?;
     if f.size() != a.size {
         return Err(AppError::invalid(format!("\"{}\" changed while importing", a.entry_name)));
@@ -683,4 +739,40 @@ pub async fn package_import(state: State<'_, AppState>, path: String) -> AppResu
     tauri::async_runtime::spawn_blocking(move || import_package(&ws, Path::new(&path)))
         .await
         .map_err(|e| AppError::invalid(e.to_string()))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Theme kits (scripts/build-theme-kits.ts) ship as service packages. Point ALTAR_KIT_DIR at a
+    /// folder of extracted kit .altar files to check that each one validates, imports with every
+    /// photo, and imports again as the same items (no "(imported)" copies). Skipped when unset.
+    #[test]
+    fn theme_kit_packages_import_cleanly_and_reinstall_in_place() {
+        let Ok(dir) = std::env::var("ALTAR_KIT_DIR") else { return };
+        let mut kits: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|e| e == "altar"))
+            .collect();
+        kits.sort();
+        assert!(!kits.is_empty(), "no .altar files in {dir}");
+        let root = std::env::temp_dir().join(format!("altar-kit-test-{}", uuid::Uuid::new_v4()));
+        let ws = Workspace::open(&root).unwrap();
+        for kit in &kits {
+            let (inspect, assets) = validate(kit).unwrap_or_else(|e| panic!("{}: {e}", kit.display()));
+            assert!(inspect.warnings.is_empty(), "{}: {:?}", kit.display(), inspect.warnings);
+            let first = import_package(&ws, kit).unwrap();
+            assert_eq!(first.resources.len(), inspect.resources.len());
+            for a in &assets {
+                assert!(assets::get_asset(&ws, &a.hash).unwrap().is_some(), "{}: photo {} not imported", kit.display(), a.hash);
+            }
+            let again = import_package(&ws, kit).unwrap();
+            let titles: Vec<&str> = again.resources.iter().filter_map(|r| r.get("title").and_then(Value::as_str)).collect();
+            assert!(titles.iter().all(|t| !t.ends_with("(imported)")), "{}: reinstall made copies: {titles:?}", kit.display());
+            println!("{}: {} items, {} photos", kit.file_name().unwrap().to_string_lossy(), titles.len(), assets.len());
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

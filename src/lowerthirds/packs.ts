@@ -19,10 +19,10 @@ export interface PackDesign {
 
 /* ---------------- Builders ---------------- */
 
-type El = Omit<LowerThirdElement, "id" | "type" | "x" | "y" | "w" | "h">;
-type Box = [x: number, y: number, w: number, h: number];
+export type El = Omit<LowerThirdElement, "id" | "type" | "x" | "y" | "w" | "h">;
+export type Box = [x: number, y: number, w: number, h: number];
 
-class Design {
+export class Design {
   els: LowerThirdElement[] = [];
   private n = 0;
   private dx: number;
@@ -64,15 +64,15 @@ function slug(s: string) {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
 
-const lin = (angle: number, ...stops: [string, number][]) => ({ type: "linear" as const, angle, stops: stops.map(([color, at]) => ({ color, at })) });
-const rad = (...stops: [string, number][]) => ({ type: "radial" as const, stops: stops.map(([color, at]) => ({ color, at })) });
-const shadow = (blur = 18, y = 8, a = 0.4) => ({ color: `rgba(0,0,0,${a})`, blur, x: 0, y });
+export const lin = (angle: number, ...stops: [string, number][]) => ({ type: "linear" as const, angle, stops: stops.map(([color, at]) => ({ color, at })) });
+export const rad = (...stops: [string, number][]) => ({ type: "radial" as const, stops: stops.map(([color, at]) => ({ color, at })) });
+export const shadow = (blur = 18, y = 8, a = 0.4) => ({ color: `rgba(0,0,0,${a})`, blur, x: 0, y });
 
-const f = (key: string, label: string, value: string, extra: Partial<LowerThirdField> = {}): LowerThirdField => ({ key, label, value, binding: "none", ...extra });
-const LOGO = f("logo", "Logo (optional)", "", { type: "image" });
+export const f = (key: string, label: string, value: string, extra: Partial<LowerThirdField> = {}): LowerThirdField => ({ key, label, value, binding: "none", ...extra });
+export const LOGO = f("logo", "Logo (optional)", "", { type: "image" });
 const CLOCK = f("time", "Time", "", { binding: "clock.time" });
 
-function lt(d: Design, fields: LowerThirdField[], anim: LowerThirdData["animation"] = { in: "slide", out: "fade", durationMs: 450 }, build?: LtBuild): LowerThirdData {
+export function lt(d: Design, fields: LowerThirdField[], anim: LowerThirdData["animation"] = { in: "slide", out: "fade", durationMs: 450 }, build?: LtBuild): LowerThirdData {
   return { source: "native", anchor: "canvas", animation: anim, fields, elements: d.els, ...(build ? { build } : {}) };
 }
 
