@@ -6,12 +6,14 @@
  * fills the church logo into the kit's breakers and logo slots, and applies the kit. */
 import { toast } from "sonner";
 import { create } from "zustand";
-import { api, errorMessage, pickFiles, type ThemeKitImport } from "@/lib/api";
+import { api, errorMessage, inTauri, pickFiles, pickSavePath, type ThemeKitExport, type ThemeKitExportResult, type ThemeKitImport } from "@/lib/api";
+import { LT_PACK_FORMAT, slugify, templateAssetHashes, writeLtPack, type LtPack } from "@/lib/ltpack";
+import type { KitExportPlan } from "@/themes/kitExport";
 import type { BreakerData, LowerThirdData, Resource, ScheduleNode, ThemeData } from "@/lib/types";
 import { usePresent } from "@/state/present";
 import { useService } from "@/state/service";
 import { useWorkspace } from "@/state/workspace";
-import { installLtPack } from "../services/ltPacks";
+import { assetBytes, installLtPack } from "../services/ltPacks";
 import { findUses, kitIdOf, SAMPLE_USE, usesAfter, type InstalledKit, type KitFilterValue, type KitRemovalPlan } from "@/themes/kitLibrary";
 
 export { groupByKit, installedKits, type InstalledKit, type KitGroup } from "@/themes/kitLibrary";
@@ -211,4 +213,55 @@ export async function removeKit(plan: KitRemovalPlan, deleteSample: boolean): Pr
   const ws = useWorkspace.getState();
   await Promise.all([ws.reloadKind("theme"), ws.reloadKind("breaker"), ws.reloadKind("lowerthird")]);
   return { archived, kept };
+}
+
+/* ---------------- Export kit ---------------- */
+
+function toBase64(bytes: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+/** Save a kit built by `buildKitExport`: its lower thirds become the kit's .altarlt (pack id = kit
+ *  id), then the desktop writes the file with its media and checks it as the importer would. */
+export async function saveThemeKit(plan: KitExportPlan): Promise<ThemeKitExportResult | null> {
+  const meta = plan.manifest as { id: string; name: string; version: string; author?: string; description?: string };
+  let lowerThirds: string | null = null;
+  if (plan.lowerThirds.length) {
+    const assets: LtPack["assets"] = {};
+    for (const t of plan.lowerThirds)
+      for (const h of templateAssetHashes(t.data)) {
+        if (assets[h]) continue;
+        const b = await assetBytes(h);
+        if (b) assets[h] = b;
+      }
+    const bytes = await writeLtPack({
+      manifest: {
+        format: LT_PACK_FORMAT,
+        id: meta.id,
+        name: meta.name,
+        version: meta.version,
+        author: meta.author,
+        description: meta.description,
+        createdAt: new Date().toISOString(),
+        templates: [],
+      },
+      templates: plan.lowerThirds,
+      assets,
+    });
+    lowerThirds = toBase64(bytes);
+  }
+  const file = `${slugify(meta.name) || "theme-kit"}.${THEME_KIT_EXT}`;
+  const path = inTauri ? await pickSavePath({ title: "Export theme kit", defaultPath: file, filters: [{ name: "Altar Studio theme kit", extensions: [THEME_KIT_EXT] }] }) : file;
+  if (!path) return null;
+  return api.themeKitExport(path, {
+    manifest: plan.manifest,
+    kit: plan.kit as ThemeKitExport["kit"],
+    resources: plan.resources,
+    sample: plan.sample,
+    lowerThirds,
+    assetHashes: plan.assetHashes,
+    previewHash: plan.previewHash ?? null,
+  });
 }

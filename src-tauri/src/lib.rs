@@ -140,6 +140,7 @@ pub fn run() {
             theme_kit::theme_kit_inspect,
             theme_kit::theme_kit_import,
             theme_kit::theme_kit_lower_thirds,
+            theme_kit::theme_kit_export,
             docparse::docx_extract,
             pptx::pptx_import,
             coordinator::live_state,

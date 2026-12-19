@@ -108,6 +108,8 @@ export interface KitRef {
   version: string;
   /** The item's key in the kit: its id is `kit:<id>:<key>`. */
   key: string;
+  /** A breaker's role in its kit (logo, welcome, stand, offering, countdown, moment). */
+  role?: string;
 }
 
 export interface ThemeData {

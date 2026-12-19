@@ -1,7 +1,7 @@
 /* The Kits filter shared by Themes, Breakers and Lower Thirds, its group headings, and Remove kit
  * (themes plan, phase 2). */
 import * as React from "react";
-import { Check, ChevronDown, Package, Sparkles, Trash2 } from "lucide-react";
+import { Check, ChevronDown, ListFilter, Package, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/misc";
@@ -11,6 +11,7 @@ import { api, errorMessage } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/state/workspace";
 import { installedKits, usesAfter, type InstalledKit, type KitRemovalPlan } from "@/themes/kitLibrary";
+import { ExportKitDialog } from "./ExportKitDialog";
 import { applyKit, lookFromLibrary, planKitRemoval, removeKit, useKitFilter } from "./themeKits";
 
 /** The library's kits, kept current with the workspace. */
@@ -26,6 +27,7 @@ export function KitFilter({ className }: { className?: string }) {
   const kits = useInstalledKits();
   const { value, set } = useKitFilter();
   const [removing, setRemoving] = React.useState<InstalledKit | null>(null);
+  const [exporting, setExporting] = React.useState<InstalledKit | null>(null);
   const chosen = kits.find((k) => k.id === value) ?? null;
   // A removed kit no longer filters.
   React.useEffect(() => {
@@ -43,7 +45,7 @@ export function KitFilter({ className }: { className?: string }) {
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button size="sm" variant={chosen || value === "own" ? "secondary" : "ghost"} className={cn("max-w-48 gap-1", className)} aria-label="Kits filter">
-            <Package /> <span className="min-w-0 truncate">{label}</span> <ChevronDown className="opacity-60" />
+            <ListFilter /> <span className="min-w-0 truncate">{label}</span> <ChevronDown className="opacity-60" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-64">
@@ -65,6 +67,9 @@ export function KitFilter({ className }: { className?: string }) {
               >
                 <Sparkles /> Apply kit
               </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setExporting(chosen)}>
+                <Package /> Export kit…
+              </DropdownMenuItem>
               <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(chosen)}>
                 <Trash2 /> Remove kit…
               </DropdownMenuItem>
@@ -73,6 +78,7 @@ export function KitFilter({ className }: { className?: string }) {
         </DropdownMenuContent>
       </DropdownMenu>
       {removing && <RemoveKitDialog kit={removing} onClose={() => setRemoving(null)} />}
+      {exporting && <ExportKitDialog initialKit={exporting.id} onClose={() => setExporting(null)} />}
     </>
   );
 }

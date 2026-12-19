@@ -12,9 +12,14 @@
 //! assets/<sha256>.<ext>  images and video loops
 //! lowerthirds.altarlt    optional lower-third pack, installed with the kit by the control window
 //! sample/service.json    optional sample service
-//! credits.json           optional [ { file, photographer, photographerUrl, photoUrl, source, changes, … } ]
+//! credits.json           optional [ { hash, file, photographer, photographerUrl, photoUrl, source, changes, … } ];
+//!                        a credit with the hash of one of the kit's assets is kept with that photo
+//!                        (asset meta `credit`), so a kit exported from the library credits it again
 //! preview/<name>.jpg     optional pictures (the website's; the import dialog shows the first)
 //! ```
+//!
+//! Export kit writes the same layout from library items (`theme_kit_export`) and checks the result
+//! with the importer's own validation before saving it under its real name.
 //!
 //! Every theme and breaker id is `kit:<kit id>:<key>`, so importing a newer version of a kit
 //! updates its items in place instead of adding "(imported)" copies. A kit can only write ids
@@ -124,6 +129,38 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
+fn base64_decode(s: &str) -> Option<Vec<u8>> {
+    let val = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        } as u32)
+    };
+    let s = s.trim().trim_end_matches('=').as_bytes();
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    for chunk in s.chunks(4) {
+        if chunk.len() == 1 {
+            return None;
+        }
+        let mut n = 0u32;
+        for (i, &c) in chunk.iter().enumerate() {
+            n |= val(c)? << (18 - 6 * i);
+        }
+        out.push((n >> 16) as u8);
+        if chunk.len() > 2 {
+            out.push((n >> 8) as u8);
+        }
+        if chunk.len() > 3 {
+            out.push(n as u8);
+        }
+    }
+    Some(out)
+}
+
 /// Validate a kit completely and return what it contains. Nothing is written anywhere.
 fn validate(path: &Path) -> AppResult<(ThemeKitInspect, Verified)> {
     let mut v = package::verify_archive(path, &spec())?;
@@ -136,6 +173,21 @@ fn validate(path: &Path) -> AppResult<(ThemeKitInspect, Verified)> {
     let version = text(&manifest, "version").unwrap_or_else(|| "1.0.0".into());
     let prefix = format!("kit:{id}:");
 
+    let kit = match v.docs.get("kit.json") {
+        Some(b) => package::parse_json("kit.json", b)?,
+        None => Value::Null,
+    };
+    if !kit.is_object() {
+        return Err(AppError::invalid("kit.json in the theme kit must be an object"));
+    }
+    // A breaker's role (logo, welcome, stand…) travels with it, so a kit exported from the library keeps it.
+    let role_of: HashMap<String, String> = kit
+        .get("breakers")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(role, rid)| rid.as_str().map(|r| (r.to_string(), role.clone())))
+        .collect();
     let mut resources = package::json_list(&v, "resources.json")?;
     let mut seen = HashSet::new();
     for r in resources.iter_mut() {
@@ -153,16 +205,13 @@ fn validate(path: &Path) -> AppResult<(ThemeKitInspect, Verified)> {
         }
         let data = r.get_mut("data").and_then(Value::as_object_mut).ok_or_else(|| AppError::invalid(format!("The theme kit item \"{rid}\" has no data")))?;
         // Where the item came from, for Kits filters and updates; stamped here so it always matches the id.
-        data.insert("kit".into(), json!({ "id": id, "name": name, "version": version, "key": key }));
+        let mut stamp = json!({ "id": id, "name": name, "version": version, "key": key });
+        if let Some(role) = role_of.get(&rid).filter(|_| kind == "breaker") {
+            stamp["role"] = json!(role);
+        }
+        data.insert("kit".into(), stamp);
     }
 
-    let kit = match v.docs.get("kit.json") {
-        Some(b) => package::parse_json("kit.json", b)?,
-        None => Value::Null,
-    };
-    if !kit.is_object() {
-        return Err(AppError::invalid("kit.json in the theme kit must be an object"));
-    }
     let kind_of: HashMap<String, String> = resources.iter().map(|r| (text(r, "id").unwrap_or_default(), text(r, "kind").unwrap_or_default())).collect();
     for (part, rid) in kit.get("defaults").and_then(Value::as_object).into_iter().flatten() {
         if !DEFAULT_PARTS.contains(&part.as_str()) {
@@ -256,6 +305,29 @@ fn installed(ws: &Workspace, inspect: &mut ThemeKitInspect) -> AppResult<()> {
     Ok(())
 }
 
+/// Keep each photo's credit with the photo (asset meta `credit`), matched by hash, so Export kit
+/// can credit it again. Credits without a hash, or for files the kit doesn't carry, stay in the kit only.
+fn keep_credits(ws: &Workspace, credits: &[Value], verified: &Verified) -> AppResult<()> {
+    let hashes: HashSet<&str> = verified.assets.iter().map(|a| a.hash.as_str()).collect();
+    ws.with(|c| {
+        for credit in credits {
+            let Some(hash) = credit.get("hash").and_then(Value::as_str).map(str::to_ascii_lowercase) else { continue };
+            if !hashes.contains(hash.as_str()) {
+                continue;
+            }
+            let meta: Option<String> = c.query_row("SELECT meta FROM assets WHERE hash = ?1", params![hash], |r| r.get(0)).optional()?;
+            let Some(meta) = meta else { continue };
+            let mut meta: Value = serde_json::from_str(&meta).unwrap_or(Value::Null);
+            if !meta.is_object() {
+                meta = json!({});
+            }
+            meta["credit"] = credit.clone();
+            c.execute("UPDATE assets SET meta = ?2 WHERE hash = ?1", params![hash, serde_json::to_string(&meta)?])?;
+        }
+        Ok(())
+    })
+}
+
 fn import_kit(ws: &Workspace, path: &Path) -> AppResult<ThemeKitImport> {
     let (mut inspect, verified) = validate(path)?;
     installed(ws, &mut inspect)?;
@@ -266,6 +338,7 @@ fn import_kit(ws: &Workspace, path: &Path) -> AppResult<ThemeKitImport> {
     for a in &verified.assets {
         package::import_asset(ws, &mut zip, a)?;
     }
+    keep_credits(ws, &inspect.credits, &verified)?;
 
     let mut parsed = Vec::with_capacity(inspect.resources.len());
     for r in &inspect.resources {
@@ -332,6 +405,133 @@ fn import_kit(ws: &Workspace, path: &Path) -> AppResult<ThemeKitImport> {
 }
 
 /* ------------------------------------------------------------------ */
+/* Export                                                              */
+/* ------------------------------------------------------------------ */
+
+/// What Export kit sends: the kit as the control window assembled it from library items.
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeKitExport {
+    /// id, name, version, author, description, license…; format, entries and checksums are added here.
+    pub manifest: Value,
+    pub kit: Value,
+    /// Themes and breakers, every id already `kit:<id>:<key>`.
+    pub resources: Vec<Value>,
+    pub sample: Option<Value>,
+    /// The kit's lower-third pack (.altarlt bytes), base64.
+    pub lower_thirds: Option<String>,
+    /// Media the themes, breakers and sample service use.
+    pub asset_hashes: Vec<String>,
+    /// An image asset to show as the kit's picture in the import dialog.
+    pub preview_hash: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeKitExportResult {
+    pub size: u64,
+    pub entries: u32,
+    pub assets: usize,
+    /// Photos carried with a credit (kept from the kit they were imported with).
+    pub credited: usize,
+    pub missing_assets: Vec<String>,
+}
+
+fn export_kit(ws: &Workspace, path: &Path, req: ThemeKitExport) -> AppResult<ThemeKitExportResult> {
+    let id = text(&req.manifest, "id").unwrap_or_default();
+    if !valid_kit_id(&id) {
+        return Err(AppError::invalid("The kit id may use lowercase letters, digits, dots, dashes and underscores only"));
+    }
+    if text(&req.manifest, "name").is_none() {
+        return Err(AppError::invalid("The kit needs a name"));
+    }
+    if req.resources.is_empty() {
+        return Err(AppError::invalid("Choose at least one theme or breaker for the kit"));
+    }
+    let resources: Vec<Value> = req
+        .resources
+        .into_iter()
+        .map(|mut r| {
+            // Where an item came from is stamped again on import, from the kit's own manifest.
+            if let Some(d) = r.get_mut("data").and_then(Value::as_object_mut) {
+                d.remove("kit");
+            }
+            r
+        })
+        .collect();
+
+    let mut hashes: Vec<String> = Vec::new();
+    let mut credits = Vec::new();
+    let mut seen = HashSet::new();
+    for h in &req.asset_hashes {
+        let h = h.trim().to_ascii_lowercase();
+        if !seen.insert(h.clone()) {
+            continue;
+        }
+        if package::is_sha256_hex(&h) {
+            if let Some(a) = crate::assets::get_asset(ws, &h)? {
+                if let Some(credit) = a.meta.get("credit").filter(|c| c.is_object()) {
+                    let mut credit = credit.clone();
+                    credit["hash"] = json!(a.hash);
+                    credit["file"] = json!(a.name);
+                    credits.push(credit);
+                }
+            }
+        }
+        hashes.push(h);
+    }
+
+    let mut docs: Vec<(String, Vec<u8>)> = vec![
+        ("kit.json".into(), serde_json::to_vec_pretty(&req.kit)?),
+        ("resources.json".into(), serde_json::to_vec_pretty(&resources)?),
+    ];
+    if let Some(sample) = &req.sample {
+        docs.push((SAMPLE.into(), serde_json::to_vec_pretty(sample)?));
+    }
+    if let Some(lt) = &req.lower_thirds {
+        let bytes = base64_decode(lt).ok_or_else(|| AppError::invalid("The kit's lower-third pack is not valid base64"))?;
+        docs.push((LOWER_THIRDS.into(), bytes));
+    }
+    if !credits.is_empty() {
+        docs.push(("credits.json".into(), serde_json::to_vec_pretty(&credits)?));
+    }
+    if let Some(h) = req.preview_hash.as_deref().map(str::to_ascii_lowercase).filter(|h| package::is_sha256_hex(h)) {
+        if let Some(a) = crate::assets::get_asset(ws, &h)? {
+            let ext = a.ext.to_ascii_lowercase();
+            if matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp") {
+                if let Ok(bytes) = std::fs::read(&a.path) {
+                    if bytes.len() <= MAX_PREVIEW_BYTES {
+                        docs.push((format!("preview/cover.{ext}"), bytes));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut manifest = req.manifest;
+    manifest["app"] = json!("Altar Studio");
+    if manifest.get("createdAt").is_none() {
+        manifest["createdAt"] = json!(chrono::Utc::now().to_rfc3339());
+    }
+    let asset_count = hashes.len();
+    let credited = credits.len();
+    let mut missing_assets = Vec::new();
+    let res = package::save_atomically(
+        path,
+        "altartheme",
+        "Theme kits",
+        |p| package::write_archive(ws, p, manifest, FORMAT, &docs, &hashes),
+        |p| {
+            // The importer's own checks: a kit that wouldn't import is never saved.
+            let (inspect, _) = validate(p).map_err(|e| AppError::invalid(format!("The exported kit failed its check: {e}")))?;
+            missing_assets = inspect.assets.iter().filter(|a| !a.present).map(|a| a.hash.clone()).collect();
+            Ok(())
+        },
+    )?;
+    Ok(ThemeKitExportResult { size: res.size, entries: res.entries, assets: asset_count - missing_assets.len(), credited, missing_assets })
+}
+
+/* ------------------------------------------------------------------ */
 /* Commands                                                            */
 /* ------------------------------------------------------------------ */
 
@@ -351,6 +551,14 @@ pub async fn theme_kit_inspect(state: State<'_, AppState>, path: String) -> AppR
 pub async fn theme_kit_import(state: State<'_, AppState>, path: String) -> AppResult<ThemeKitImport> {
     let ws = state.workspace()?;
     tauri::async_runtime::spawn_blocking(move || import_kit(&ws, Path::new(&path)))
+        .await
+        .map_err(|e| AppError::invalid(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn theme_kit_export(state: State<'_, AppState>, path: String, kit: ThemeKitExport) -> AppResult<ThemeKitExportResult> {
+    let ws = state.workspace()?;
+    tauri::async_runtime::spawn_blocking(move || export_kit(&ws, Path::new(&path), kit))
         .await
         .map_err(|e| AppError::invalid(e.to_string()))?
 }
@@ -402,7 +610,7 @@ mod tests {
             ("resources.json", serde_json::to_vec(&resources).unwrap()),
             ("assets.json", serde_json::to_vec(&json!([{ "hash": hash, "name": "sky - Photo by A on Unsplash.jpg", "ext": "jpg", "kind": "image" }])).unwrap()),
             (Box::leak(format!("assets/{hash}.jpg").into_boxed_str()), photo),
-            ("credits.json", serde_json::to_vec(&json!([{ "file": "sky.jpg", "photographer": "A" }])).unwrap()),
+            ("credits.json", serde_json::to_vec(&json!([{ "file": "sky.jpg", "hash": hash, "photographer": "A" }])).unwrap()),
             ("sample/service.json", serde_json::to_vec(&json!({ "name": "Test Kit · Sample service", "data": { "items": [] } })).unwrap()),
             ("preview/cover.jpg", b"\xff\xd8\xff".to_vec()),
         ]
@@ -426,6 +634,8 @@ mod tests {
         assert!(inspect.preview.as_deref().is_some_and(|p| p.starts_with("data:image/jpeg;base64,")));
         assert_eq!(inspect.installed_version, None);
         assert_eq!(inspect.resources[0]["data"]["kit"]["key"], "theme:song");
+        assert_eq!(inspect.resources[1]["data"]["kit"]["role"], "logo");
+        assert!(inspect.resources[0]["data"]["kit"].get("role").is_none());
 
         let first = import_kit(&ws, &v1).unwrap();
         assert_eq!((first.added, first.updated, first.sample_added), (2, 0, true));
@@ -520,7 +730,8 @@ mod tests {
             let first = import_kit(&ws, kit).unwrap();
             assert!(first.sample_added && first.updated == 0, "{}", kit.display());
             for a in &v.assets {
-                assert!(crate::assets::get_asset(&ws, &a.hash).unwrap().is_some(), "{}: photo not imported", kit.display());
+                let asset = crate::assets::get_asset(&ws, &a.hash).unwrap();
+                assert!(asset.as_ref().is_some_and(|x| x.meta["credit"]["photographer"].is_string()), "{}: photo or its credit not imported", kit.display());
             }
             let again = import_kit(&ws, kit).unwrap();
             assert_eq!((again.added, again.updated, again.sample_added), (0, first.added, false), "{}", kit.display());
@@ -529,6 +740,107 @@ mod tests {
         let items: i64 = ws.with(|c| Ok(c.query_row("SELECT COUNT(*) FROM resources WHERE title LIKE '%(imported)'", [], |r| r.get(0))?)).unwrap();
         assert_eq!(items, 0);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn library(ws: &Workspace) -> Vec<Value> {
+        ws.with(|c| {
+            let mut st = c.prepare("SELECT id, kind, title, data FROM resources ORDER BY id")?;
+            let rows = st.query_map([], |r| {
+                let data: String = r.get(3)?;
+                Ok(json!({ "id": r.get::<_, String>(0)?, "kind": r.get::<_, String>(1)?, "title": r.get::<_, String>(2)?, "subtitle": "", "searchText": "", "data": serde_json::from_str::<Value>(&data).unwrap() }))
+            })?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn exports_from_the_library_and_imports_elsewhere_in_place() {
+        let a_root = temp("a");
+        let a = Workspace::open(&a_root).unwrap();
+        let kit = json!({ "defaults": { "song": "kit:test.kit:theme:song" }, "breakers": { "logo": "kit:test.kit:breaker:logo" } });
+        let photo_hash = package::sha256_hex(b"\xff\xd8\xff not really a jpeg");
+        let mut song = theme("kit:test.kit:theme:song", "Songs", "#111");
+        song["data"]["background"] = json!({ "type": "image", "assetHash": photo_hash });
+        let breaker = json!({ "id": "kit:test.kit:breaker:logo", "kind": "breaker", "title": "Logo", "data": { "mode": "held", "background": { "type": "color", "color": "#000" }, "isLogo": true } });
+        let src = temp("src.altartheme");
+        write_kit(&src, &kit_files("#111", json!([song, breaker]), kit.clone()), json!({}));
+        import_kit(&a, &src).unwrap();
+        let asset = crate::assets::get_asset(&a, &photo_hash).unwrap().unwrap();
+        assert_eq!(asset.meta["credit"]["photographer"], "A", "credit kept with the photo");
+
+        // Export a new version from workspace A's library (data.kit is dropped and stamped again).
+        let out = temp("out.altartheme");
+        let lt = b"PK fake pack";
+        let res = export_kit(
+            &a,
+            &out,
+            ThemeKitExport {
+                manifest: json!({ "id": "test.kit", "name": "Test Kit", "version": "1.1.0", "author": "Grace Church" }),
+                kit: kit.clone(),
+                resources: library(&a),
+                sample: Some(json!({ "name": "Test Kit · Sample service", "data": { "items": [] } })),
+                lower_thirds: Some(base64(lt)),
+                asset_hashes: vec![photo_hash.clone(), "0".repeat(64)],
+                preview_hash: Some(photo_hash.clone()),
+            },
+        )
+        .unwrap();
+        assert_eq!((res.assets, res.credited), (1, 1));
+        assert_eq!(res.missing_assets, vec!["0".repeat(64)]);
+        assert!(!out.with_extension("altartheme.partial").exists());
+
+        let (inspect, v) = validate(&out).unwrap();
+        assert_eq!(inspect.manifest["version"], "1.1.0");
+        assert_eq!(inspect.credits[0]["hash"], json!(photo_hash));
+        assert!(inspect.preview.is_some() && inspect.has_lower_thirds && inspect.sample.is_some());
+        assert_eq!(v.docs[LOWER_THIRDS], lt.to_vec());
+        assert_eq!(inspect.resources[0]["data"]["kit"]["version"], "1.1.0");
+
+        // Workspace B had 1.0.0: the export updates it in place, with no copies.
+        let b_root = temp("b");
+        let b = Workspace::open(&b_root).unwrap();
+        import_kit(&b, &src).unwrap();
+        let again = import_kit(&b, &out).unwrap();
+        assert_eq!((again.added, again.updated), (0, 2));
+        assert_eq!(library(&b).len(), 2);
+        for p in [src, out] {
+            let _ = std::fs::remove_file(p);
+        }
+        let _ = std::fs::remove_dir_all(&a_root);
+        let _ = std::fs::remove_dir_all(&b_root);
+    }
+
+    #[test]
+    fn export_refuses_what_import_would_refuse() {
+        let root = temp("ws");
+        let ws = Workspace::open(&root).unwrap();
+        let out = temp("bad.altartheme");
+        let req = |id: &str, resources: Value, kit: Value| ThemeKitExport {
+            manifest: json!({ "id": id, "name": "Bad" }),
+            kit,
+            resources: serde_json::from_value(resources).unwrap(),
+            sample: None,
+            lower_thirds: None,
+            asset_hashes: vec![],
+            preview_hash: None,
+        };
+        let err = export_kit(&ws, &out, req("Bad Id", json!([theme("kit:Bad Id:theme:song", "S", "#000")]), json!({}))).unwrap_err();
+        assert!(err.to_string().contains("kit id"));
+        let err = export_kit(&ws, &out, req("test.kit", json!([theme("kit:test.kit:theme:song", "S", "#000")]), json!({ "defaults": { "song": "kit:test.kit:theme:gone" } }))).unwrap_err();
+        assert!(err.to_string().contains("failed its check"), "{err}");
+        assert!(!out.exists() && !out.with_extension("altartheme.partial").exists(), "nothing left behind");
+        let err = export_kit(&ws, &temp("x.zip"), req("test.kit", json!([theme("kit:test.kit:theme:song", "S", "#000")]), json!({}))).unwrap_err();
+        assert!(err.to_string().contains(".altartheme"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn base64_round_trips() {
+        for s in [&b""[..], b"f", b"fo", b"foo", b"foob", b"fooba", b"foobar", &[0u8, 255, 128, 7]] {
+            assert_eq!(base64_decode(&base64(s)).unwrap(), s);
+        }
+        assert!(base64_decode("Zm9v!").is_none());
     }
 
     #[test]

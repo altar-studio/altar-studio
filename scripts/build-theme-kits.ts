@@ -273,7 +273,8 @@ for (const kit of themeKitDesigns()) {
     templates: built.lowerThirds,
     assets: {},
   });
-  const credits = used.map((p) => ({ ...p.credit, source: "Unsplash", licence: "https://unsplash.com/license" }));
+  // The hash ties each credit to its photo, so the app keeps the credit with the photo and an exported kit carries it on.
+  const credits = used.map((p) => ({ ...p.credit, hash: p.hash, source: "Unsplash", licence: "https://unsplash.com/license" }));
   const webImage = new Map<string, string>();
   for (const p of used) {
     const web = resolve(photosDir, kit.slug, `${p.key}-web.jpg`);

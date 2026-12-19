@@ -176,9 +176,12 @@ async function mockReadKit(path: string) {
   if (manifest?.format !== "altar-theme/1") throw `Unsupported format "${manifest?.format ?? ""}"; this version of Altar Studio reads altar-theme/1`;
   const prefix = `kit:${manifest.id}:`;
   const resources = (await json("resources.json", [])) as Resource[];
+  const kitJson = (await json("kit.json", {})) as { breakers?: Record<string, string> };
+  const roleOf = Object.fromEntries(Object.entries(kitJson.breakers ?? {}).map(([role, id]) => [id, role]));
   for (const r of resources) {
     if (!r.id.startsWith(prefix) || !["theme", "breaker"].includes(r.kind)) throw `The theme kit has an item "${r.id}" outside its own id (${prefix}…)`;
-    (r.data as Record<string, unknown>).kit = { id: manifest.id, name: manifest.name, version: manifest.version, key: r.id.slice(prefix.length) };
+    const role = r.kind === "breaker" ? roleOf[r.id] : undefined;
+    (r.data as Record<string, unknown>).kit = { id: manifest.id, name: manifest.name, version: manifest.version, key: r.id.slice(prefix.length), ...(role ? { role } : {}) };
   }
   const assets = ((await json("assets.json", [])) as { hash: string; name: string; ext: string }[]).map((x) => ({ hash: x.hash, name: x.name, present: !!zip.file(`assets/${x.hash}.${x.ext}`) }));
   const sample = await json("sample/service.json");
@@ -201,6 +204,55 @@ async function mockReadKit(path: string) {
   };
   return { zip, inspect };
 }
+/** Export kit in the browser preview: the same layout as the desktop writes, downloaded. */
+async function mockExportKit(path: string, kit: { manifest: Record<string, unknown>; kit: unknown; resources: Resource[]; sample: unknown; lowerThirds: string | null; assetHashes: string[]; previewHash: string | null }) {
+  const { default: JSZip } = await import("jszip");
+  const zip = new JSZip();
+  const entries: { path: string; size: number; sha256: string }[] = [];
+  const add = async (name: string, bytes: Uint8Array) => {
+    zip.file(name, bytes);
+    entries.push({ path: name, size: bytes.length, sha256: await sha(bytes) });
+  };
+  const json = (v: unknown) => new TextEncoder().encode(JSON.stringify(v, null, 2));
+  const bytesOf = async (hash: string) => {
+    const x = db.assets[hash];
+    return x?.path ? new Uint8Array(await (await fetch(x.path)).arrayBuffer()) : null;
+  };
+  await add("kit.json", json(kit.kit));
+  await add("resources.json", json(kit.resources.map((r) => ({ ...r, data: { ...(r.data as object), kit: undefined } }))));
+  if (kit.sample) await add("sample/service.json", json(kit.sample));
+  if (kit.lowerThirds) await add("lowerthirds.altarlt", Uint8Array.from(atob(kit.lowerThirds), (c) => c.charCodeAt(0)));
+  const listed = [];
+  const credits = [];
+  const missing = [];
+  for (const h of new Set(kit.assetHashes)) {
+    const x = db.assets[h];
+    const b = await bytesOf(h);
+    if (!x || !b) {
+      missing.push(h);
+      continue;
+    }
+    await add(`assets/${h}.${x.ext}`, b);
+    listed.push({ hash: h, name: x.name, ext: x.ext, kind: x.kind });
+    const credit = (x.meta as { credit?: object })?.credit;
+    if (credit) credits.push({ ...credit, hash: h, file: x.name });
+  }
+  await add("assets.json", json(listed));
+  if (credits.length) await add("credits.json", json(credits));
+  const cover = kit.previewHash ? db.assets[kit.previewHash] : null;
+  if (cover?.kind === "image") {
+    const b = await bytesOf(cover.hash);
+    if (b) await add(`preview/cover.${cover.ext}`, b);
+  }
+  zip.file("manifest.json", JSON.stringify({ ...kit.manifest, app: "Altar Studio", format: "altar-theme/1", checksumsAlgorithm: "sha256", missingAssets: missing, entries }, null, 2));
+  const out = await zip.generateAsync({ type: "uint8array" });
+  (window as unknown as { __lastKitExport?: Uint8Array }).__lastKitExport = out;
+  const url = URL.createObjectURL(new Blob([out as BlobPart], { type: "application/zip" }));
+  Object.assign(document.createElement("a"), { href: url, download: path }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return { size: out.length, entries: entries.length + 1, assets: listed.length, credited: credits.length, missingAssets: missing };
+}
+
 export async function mockPickFiles(opts: { multiple?: boolean; filters?: { name: string; extensions: string[] }[] }): Promise<string[]> {
   return new Promise((resolve) => {
     const input = document.createElement("input");
@@ -664,6 +716,8 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
         const f = zip.file(`assets/${x.hash}.${x.ext}`);
         if (f) await mockImportBytes(x.name, await f.async("uint8array"));
       }
+      // As the desktop does: each photo keeps its credit, for Export kit.
+      for (const c of inspect.credits as { hash?: string }[]) if (c.hash && db.assets[c.hash]) db.assets[c.hash].meta = { ...db.assets[c.hash].meta, credit: c } as never;
       let added = 0;
       let updated = 0;
       for (const r of inspect.resources as Resource[]) {
@@ -682,6 +736,8 @@ async function handle(cmd: string, a: Record<string, any>): Promise<unknown> {
       persist();
       return { ...inspect, added, updated, sampleServiceId: sampleId, sampleAdded };
     }
+    case "theme_kit_export":
+      return mockExportKit(a.path, a.kit);
     case "speech_model_install":
     case "package_export":
     case "package_inspect":

@@ -123,20 +123,25 @@ fn add_bytes<W: Write + Seek>(
     Ok(())
 }
 
-fn write_package(
+/// Write an archive in the package layout: `docs` in order, then each asset under
+/// `assets/<hash>.<ext>` with `assets.json`, then `manifest.json` carrying `format`, the
+/// checksums of every entry and the hashes of assets the workspace no longer has. Returns the
+/// number of entries.
+pub(crate) fn write_archive(
     ws: &Workspace,
     target: &Path,
     mut manifest: Value,
-    service: &Value,
-    resources: &[Value],
+    format: &str,
+    docs: &[(String, Vec<u8>)],
     asset_hashes: &[String],
 ) -> AppResult<u32> {
     let file = File::create(target)?;
     let mut zip = ZipWriter::new(BufWriter::new(file));
     let mut entries: Vec<Value> = Vec::new();
 
-    add_bytes(&mut zip, &mut entries, "service.json", &serde_json::to_vec_pretty(service)?)?;
-    add_bytes(&mut zip, &mut entries, "resources.json", &serde_json::to_vec_pretty(resources)?)?;
+    for (name, bytes) in docs {
+        add_bytes(&mut zip, &mut entries, name, bytes)?;
+    }
 
     let mut seen = HashSet::new();
     let mut listed = Vec::new();
@@ -182,7 +187,7 @@ fn write_package(
     let obj = manifest
         .as_object_mut()
         .ok_or_else(|| AppError::invalid("The package manifest must be a JSON object"))?;
-    obj.insert("format".into(), json!(FORMAT));
+    obj.insert("format".into(), json!(format));
     obj.insert("checksumsAlgorithm".into(), json!("sha256"));
     obj.insert("missingAssets".into(), json!(missing));
     let entry_count = entries.len() as u32 + 1; // + manifest.json itself
@@ -198,22 +203,24 @@ fn write_package(
     Ok(entry_count)
 }
 
-fn export_package(
-    ws: &Workspace,
+/// Write to `<path>.partial`, then move it into place, so a failed or interrupted export never
+/// leaves a broken file under the real name. `write` returns the entry count; `check` may reject
+/// the finished file before it is moved.
+pub(crate) fn save_atomically(
     path: &Path,
-    manifest: Value,
-    service: &Value,
-    resources: &[Value],
-    asset_hashes: &[String],
+    ext: &str,
+    noun: &str,
+    write: impl FnOnce(&Path) -> AppResult<u32>,
+    check: impl FnOnce(&Path) -> AppResult<()>,
 ) -> AppResult<PackageExportResult> {
-    let ok_ext = path.extension().map(|e| e.eq_ignore_ascii_case("altar")).unwrap_or(false);
+    let ok_ext = path.extension().map(|e| e.eq_ignore_ascii_case(ext)).unwrap_or(false);
     if !ok_ext {
-        return Err(AppError::invalid("Service packages must be saved with the .altar extension"));
+        return Err(AppError::invalid(format!("{noun} must be saved with the .{ext} extension")));
     }
     let mut partial: OsString = path.as_os_str().to_os_string();
     partial.push(".partial");
     let partial = PathBuf::from(partial);
-    let entries = match write_package(ws, &partial, manifest, service, resources, asset_hashes) {
+    let entries = match write(&partial).and_then(|n| check(&partial).map(|_| n)) {
         Ok(n) => n,
         Err(e) => {
             let _ = std::fs::remove_file(&partial);
@@ -225,6 +232,21 @@ fn export_package(
         return Err(e.into());
     }
     Ok(PackageExportResult { size: std::fs::metadata(path)?.len(), entries })
+}
+
+fn export_package(
+    ws: &Workspace,
+    path: &Path,
+    manifest: Value,
+    service: &Value,
+    resources: &[Value],
+    asset_hashes: &[String],
+) -> AppResult<PackageExportResult> {
+    let docs = [
+        ("service.json".to_string(), serde_json::to_vec_pretty(service)?),
+        ("resources.json".to_string(), serde_json::to_vec_pretty(resources)?),
+    ];
+    save_atomically(path, "altar", "Service packages", |p| write_archive(ws, p, manifest, FORMAT, &docs, asset_hashes), |_| Ok(()))
 }
 
 /* ------------------------------------------------------------------ */

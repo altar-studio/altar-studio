@@ -2,22 +2,11 @@
  * assets; import with validation and conflict-safe IDs (spec "Portable package format"). */
 import { toast } from "sonner";
 import { api, errorMessage, inTauri, pickFiles, pickSavePath } from "@/lib/api";
+import { collectAssetHashes } from "@/lib/assetRefs";
 import { flattenItems } from "@/lib/items";
 import type { BreakerData, DeckData, FeedData, LowerThirdData, MediaSnapshot, PresentationData, Resource, ScheduleItem, SongData, ThemeData } from "@/lib/types";
 import { useService } from "@/state/service";
 import { useWorkspace } from "@/state/workspace";
-
-function collectAssetHashes(v: unknown, out: Set<string>) {
-  if (!v || typeof v !== "object") return;
-  if (Array.isArray(v)) {
-    v.forEach((x) => collectAssetHashes(x, out));
-    return;
-  }
-  for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
-    if ((k === "assetHash" || k === "logoHash" || k === "imageHash" || k === "sourceHash") && typeof val === "string") out.add(val);
-    else collectAssetHashes(val, out);
-  }
-}
 
 export async function exportServicePackage(serviceId: string) {
   if (!inTauri) {

@@ -1,6 +1,6 @@
 /* Reusable themes with workspace defaults and per-item overrides (FR13). */
 import * as React from "react";
-import { Check, Copy, MoreHorizontal, Package, Palette, Pencil, Plus, Sparkles, Star, Trash2, Wand2 } from "lucide-react";
+import { Check, Copy, MoreHorizontal, Package, PackageOpen, Palette, Pencil, Plus, Sparkles, Star, Trash2, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge, EmptyState, ScrollArea } from "@/components/ui/misc";
@@ -16,6 +16,7 @@ import { useService } from "@/state/service";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
 import { SearchBox } from "./common";
+import { ExportKitDialog } from "./ExportKitDialog";
 import { ImportKitDialog } from "./ImportKitDialog";
 import { KitFilter, KitHeading, useInstalledKits } from "./KitFilter";
 import { applyKit, groupByKit, lookFromLibrary, pickThemeKit, useKitFilter } from "./themeKits";
@@ -33,6 +34,7 @@ export function ThemesPanel() {
   const headings = filter === "all" && kits.length > 0;
 
   const [kit, setKit] = React.useState<{ path: string; inspect: ThemeKitInspect } | null>(null);
+  const [exporting, setExporting] = React.useState(false);
   const importKit = async () => {
     const path = await pickThemeKit();
     if (!path) return;
@@ -46,12 +48,25 @@ export function ThemesPanel() {
   return (
     <div className="flex h-full flex-col">
       {kit && <ImportKitDialog path={kit.path} inspect={kit.inspect} onClose={() => setKit(null)} />}
+      {exporting && <ExportKitDialog initialKit={filter} onClose={() => setExporting(false)} />}
       <div className="flex items-center gap-2 p-2">
         <SearchBox value={q} onChange={setQ} placeholder="Search themes" section="themes" className="flex-1" />
         <KitFilter />
-        <Button size="sm" variant="secondary" onClick={() => void importKit()}>
-          <Package /> Import kit…
-        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="sm" variant="secondary">
+              <Package /> Kits
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => void importKit()}>
+              <PackageOpen /> Import kit…
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setExporting(true)}>
+              <Package /> Export kit…
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button size="sm">
