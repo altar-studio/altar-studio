@@ -1,0 +1,18 @@
+Altar Studio lyrics library: licence
+
+This collection is free for any church or ministry to install and present
+with Altar Studio, in services, live streams and recordings.
+
+You may not copy the collection, or large parts of it, into other software,
+websites or datasets, and you may not sell it.
+
+Public-domain texts stay in the public domain. This licence covers the
+collection itself: our selection, the way songs are split into sections and
+ordered, our edits and metadata. It does not cover the old words themselves.
+
+Songs shared with permission follow the permission their writer gave, which is
+shown in each song's Copyright line. Do not copy those songs outside Altar
+Studio.
+
+Found a mistake, or have a question about a song's rights? Tell us at
+https://altarstudio.org/contact and we will correct or remove it.
