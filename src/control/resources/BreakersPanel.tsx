@@ -27,8 +27,10 @@ import { usePresent } from "@/state/present";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
 import { addToSchedule, stageLibraryItem } from "./common";
+import { KitFilter, KitHeading, useInstalledKits } from "./KitFilter";
 import { ensureVideoThumb } from "./media";
 import { gridColumns, useMultiSelect } from "./multiselect";
+import { groupByKit, useKitFilter } from "./themeKits";
 
 const scheduleItems = (list: Resource<BreakerData>[]) => list.map((b) => itemFromResource(b)).filter((x): x is ScheduleItem => !!x);
 
@@ -52,7 +54,12 @@ async function duplicateBreakers(list: Resource<BreakerData>[]) {
 export function BreakersPanel() {
   const breakers = useWorkspace((s) => s.breakers);
   const church = useWorkspace((s) => s.settings.church);
-  const list = Object.values(breakers).sort((a, b) => a.title.localeCompare(b.title));
+  const kits = useInstalledKits();
+  const filter = useKitFilter((s) => s.value);
+  const groups = groupByKit(Object.values(breakers).sort((a, b) => a.title.localeCompare(b.title)), kits, filter);
+  const headings = filter === "all" && kits.length > 0;
+  // In display order, so keyboard selection follows the groups.
+  const list = groups.flatMap((g) => g.items);
   const gridRef = React.useRef<HTMLDivElement>(null);
   const ms = useMultiSelect(
     list.map((b) => b.id),
@@ -71,6 +78,7 @@ export function BreakersPanel() {
         <div className="flex-1 text-[11.5px] text-muted-foreground">
           Held breakers stay on screen until you continue. Timed breakers bridge section changes (e.g. a 1.5 s logo).
         </div>
+        <KitFilter />
         <Button size="sm" onClick={() => useUI.getState().openEditor({ kind: "breaker" })}>
           <Plus /> New breaker
         </Button>
@@ -98,18 +106,23 @@ export function BreakersPanel() {
                 onContextMenuCapture={() => setMenu([])}
                 className="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-2 px-2 pb-2 outline-none"
               >
-                {list.map((b) => (
-                  <BreakerCard
-                    key={b.id}
-                    breaker={b}
-                    isLogo={church.logoBreakerId === b.id}
-                    isTransition={church.transitionBreakerId === b.id}
-                    selected={ms.has(b.id)}
-                    onClick={(e) => {
-                      if (ms.click(b.id, e)) stage(b);
-                    }}
-                    onContextMenu={() => setMenu(byId(ms.contextOn(b.id)))}
-                  />
+                {groups.map((g) => (
+                  <React.Fragment key={g.kit?.id ?? "own"}>
+                    {headings && <KitHeading kit={g.kit} count={g.items.length} />}
+                    {g.items.map((b) => (
+                      <BreakerCard
+                        key={b.id}
+                        breaker={b}
+                        isLogo={church.logoBreakerId === b.id}
+                        isTransition={church.transitionBreakerId === b.id}
+                        selected={ms.has(b.id)}
+                        onClick={(e) => {
+                          if (ms.click(b.id, e)) stage(b);
+                        }}
+                        onContextMenu={() => setMenu(byId(ms.contextOn(b.id)))}
+                      />
+                    ))}
+                  </React.Fragment>
                 ))}
               </div>
             </ContextMenuTrigger>

@@ -101,6 +101,17 @@ export interface BackgroundRef {
   fallbackColor?: string;
 }
 
+/** Where a theme or breaker came from when a theme kit (.altartheme) installed it. */
+export interface KitRef {
+  id: string;
+  name: string;
+  version: string;
+  /** The item's key in the kit: its id is `kit:<id>:<key>`. */
+  key: string;
+  /** A breaker's role in its kit (logo, welcome, stand, offering, countdown, moment). */
+  role?: string;
+}
+
 export interface ThemeData {
   appliesTo: ("song" | "scripture" | "presentation" | "announcement")[];
   background: BackgroundRef;
@@ -110,6 +121,7 @@ export interface ThemeData {
   margins: Margins;
   minFontSize: number;
   verseNumbers: boolean;
+  kit?: KitRef;
 }
 
 /* ---------------- Songs ---------------- */
@@ -284,6 +296,7 @@ export interface BreakerData {
   subtitle?: string;
   titleColor?: string;
   isLogo?: boolean;
+  kit?: KitRef;
 }
 
 /* ---------------- Lower thirds ---------------- */

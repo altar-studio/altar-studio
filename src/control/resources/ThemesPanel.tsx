@@ -1,6 +1,6 @@
 /* Reusable themes with workspace defaults and per-item overrides (FR13). */
 import * as React from "react";
-import { Check, Copy, MoreHorizontal, Palette, Pencil, Plus, Star, Trash2, Wand2 } from "lucide-react";
+import { Check, Copy, MoreHorizontal, Package, PackageOpen, Palette, Pencil, Plus, Sparkles, Star, Trash2, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge, EmptyState, ScrollArea } from "@/components/ui/misc";
@@ -16,6 +16,9 @@ import { useService } from "@/state/service";
 import { useUI } from "@/state/ui";
 import { useWorkspace } from "@/state/workspace";
 import { SearchBox } from "./common";
+import { ExportKitDialog } from "./ExportKitDialog";
+import { KitFilter, KitHeading, useInstalledKits } from "./KitFilter";
+import { applyKit, groupByKit, lookFromLibrary, importKitFromFile, useKitFilter } from "./themeKits";
 
 export function ThemesPanel() {
   const themes = useWorkspace((s) => s.themes);
@@ -24,11 +27,34 @@ export function ThemesPanel() {
   const list = Object.values(themes)
     .filter((t) => !q || t.title.toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => a.title.localeCompare(b.title));
+  const kits = useInstalledKits();
+  const filter = useKitFilter((s) => s.value);
+  const groups = groupByKit(list, kits, filter);
+  const headings = filter === "all" && kits.length > 0;
+
+  const [exporting, setExporting] = React.useState(false);
 
   return (
     <div className="flex h-full flex-col">
+      {exporting && <ExportKitDialog initialKit={filter} onClose={() => setExporting(false)} />}
       <div className="flex items-center gap-2 p-2">
         <SearchBox value={q} onChange={setQ} placeholder="Search themes" section="themes" className="flex-1" />
+        <KitFilter />
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="sm" variant="secondary">
+              <Package /> Kits
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => void importKitFromFile()}>
+              <PackageOpen /> Import kit…
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setExporting(true)}>
+              <Package /> Export kit…
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button size="sm">
@@ -45,12 +71,17 @@ export function ThemesPanel() {
         </DropdownMenu>
       </div>
       <ScrollArea className="min-h-0 flex-1">
-        {list.length === 0 ? (
+        {groups.every((g) => !g.items.length) ? (
           <EmptyState icon={<Palette />} title="No themes" description="Themes set backgrounds, fonts and safe margins for songs, scripture and slides." />
         ) : (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2 px-2 pb-2">
-            {list.map((t) => (
-              <ThemeCard key={t.id} theme={t} defaults={defaults} />
+            {groups.map((g) => (
+              <React.Fragment key={g.kit?.id ?? "own"}>
+                {headings && <KitHeading kit={g.kit} count={g.items.length} />}
+                {g.items.map((t) => (
+                  <ThemeCard key={t.id} theme={t} defaults={defaults} />
+                ))}
+              </React.Fragment>
             ))}
           </div>
         )}
@@ -134,6 +165,16 @@ function ThemeCard({ theme, defaults }: { theme: Resource<ThemeData>; defaults: 
             <DropdownMenuItem onSelect={() => useUI.getState().openEditor({ kind: "theme", id: theme.id })}>
               <Pencil /> Edit
             </DropdownMenuItem>
+            {theme.data.kit && (
+              <DropdownMenuItem
+                onSelect={async () => {
+                  await applyKit(lookFromLibrary(theme.data.kit!.id));
+                  toast.success(`Applied “${theme.data.kit!.name}”`, { description: "Its themes are the workspace defaults. Existing service items keep the theme they were prepared with." });
+                }}
+              >
+                <Sparkles /> Apply kit “{theme.data.kit.name}”
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem
               onSelect={async () => {
                 await api.librarySave({ ...theme, id: uid(), title: `${theme.title} (copy)` });
